@@ -751,8 +751,19 @@ describe("muxSpans", () => {
         report: (line) => reported.push(line),
       });
       expect(outcome.muxed[0]?.kept).toBe(true);
-      expect(reported).toHaveLength(1);
-      expect(reported[0]).toContain("ENOSPC");
+      // Each line by what it says: the write-back's refusal, once, and on
+      // a machine whose frames are converted on the CPU (no GPU, as CI's
+      // runners) the mux's one note saying so. Nothing else.
+      const writeBack = reported.filter((l) => l.includes("ENOSPC"));
+      const conversion = reported.filter((l) =>
+        l.startsWith("mux: frames converted to BT.709 on the cpu ("),
+      );
+      const said = reported.join("\n");
+      expect(writeBack, said).toHaveLength(1);
+      expect(conversion.length, said).toBeLessThanOrEqual(1);
+      expect(reported, said).toEqual(
+        reported.filter((l) => writeBack.includes(l) || conversion.includes(l)),
+      );
     } finally {
       await launched.close();
     }
