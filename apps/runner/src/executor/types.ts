@@ -45,6 +45,9 @@ export interface ExecutorOptions {
   projectDir?: string;
   /** Where `DEMOMAN_SECRET_*` are read: `process.env` in production. */
   env?: NodeJS.ProcessEnv;
+  /** The deployment `VERCEL_AUTOMATION_BYPASS_SECRET` (from `env`) is sent
+   *  to before each run: refresh's --base-url. Absent: it goes nowhere. */
+  protectionOrigin?: string;
   /** One line to stderr. Never stdout: stdout belongs to MCP. */
   log: (line: string) => void;
   /** The machine this records on (`recorderPlatform`); `process` unless a

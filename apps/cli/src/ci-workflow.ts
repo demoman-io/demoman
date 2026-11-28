@@ -6,7 +6,11 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { APP_FILE, type AppSpec, parseApp } from "@demoman/run-core";
-import type { AppProposal, GitRunner } from "@demoman/runner/package";
+import {
+  type AppProposal,
+  BYPASS_ENV as BYPASS_SECRET,
+  type GitRunner,
+} from "@demoman/runner/package";
 import { SETUP_BRANCH } from "./ci-pr.js";
 import { envFileNames, type SecretValues } from "./ci-secrets.js";
 import {
@@ -501,10 +505,12 @@ function refreshSteps(
     environment === null
       ? ""
       : ` --base-url "\${DEMOMAN_BASE_URL:?the deployment named no environment_url, so there is no deployed app to record}"`;
+  // Vercel's bypass secret, for a protected preview: empty when the repo
+  // sets none, and then not sent. Only refresh is given it, never deliver.
   const baseUrlEnv =
     environment === null
       ? ""
-      : `\n          DEMOMAN_BASE_URL: ${expr(deliver ? "github.event.deployment_status.environment_url" : "steps.deployed.outputs.url")}`;
+      : `\n          DEMOMAN_BASE_URL: ${expr(deliver ? "github.event.deployment_status.environment_url" : "steps.deployed.outputs.url")}\n          ${BYPASS_SECRET}: ${expr(`secrets.${BYPASS_SECRET}`)}`;
   const deployedStep =
     deliver || environment === null
       ? ""

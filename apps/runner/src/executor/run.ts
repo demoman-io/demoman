@@ -150,6 +150,9 @@ export interface RunDeps {
   sessionStore: SessionStore;
   /** What `signedOut` tells the user to run. */
   signinCommand: string;
+  /** Vercel's bypass secret and the one origin it is sent to, before the
+   *  first navigation (`sendProtectionBypass`). */
+  protectionBypass?: { origin: string; secret: string };
   /** Launch C2: the account the run films as. When the session lapses
    *  mid-run, the repo's steps sign in again and the report says so. */
   account?: {

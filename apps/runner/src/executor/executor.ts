@@ -64,7 +64,7 @@ import {
   unreadableOf,
 } from "./kept-flows.js";
 import { readKits } from "./kits.js";
-import { DEFAULT_SIGNIN_COMMAND } from "./landing.js";
+import { BYPASS_ENV, DEFAULT_SIGNIN_COMMAND } from "./landing.js";
 import { createLibrary, ownHome } from "./library.js";
 import { ensureVideos, startPage } from "./migrate-videos.js";
 import { installExecutorEntry } from "./page-ops.js";
@@ -192,6 +192,15 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
     );
   });
   const env = options.env ?? process.env;
+  // Vercel's bypass secret: swept from everything this executor says
+  // whether or not it is sent, and sent only to the origin the caller
+  // named (refresh's --base-url), never to a script's own target.
+  const bypassSecret = env[BYPASS_ENV] ?? "";
+  if (bypassSecret !== "") sweep.add(BYPASS_ENV, bypassSecret);
+  const protectionBypass =
+    options.protectionOrigin === undefined || bypassSecret === ""
+      ? undefined
+      : { origin: options.protectionOrigin, secret: bypassSecret };
   // The project the client says it opened before the folder it started this
   // server in: Claude Code names it (measured 2026-10-24), and a client that
   // starts servers elsewhere (Cursor: home) would point at the wrong repo.
@@ -376,9 +385,13 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         f.account.name === c.account.name &&
         f.account.definition === accountDefinition(c.account),
     );
-  /** A run that stopped on a sign-in page before filming. */
+  /** A run that stopped on a sign-in page before filming. Not Vercel's
+   *  protection: signing in again cannot pass it, and the retry's refusal
+   *  would say the account could not open the page instead. */
   const stoppedAtStart = (report: RunReport) =>
-    report.stopped?.reason === "signedOut" && report.steps.length === 0;
+    report.stopped?.reason === "signedOut" &&
+    report.steps.length === 0 &&
+    !(report.landing !== undefined && "protected" in report.landing);
   const stillSignedOut = (c: Chosen, target: string) =>
     `signed in as ${c.account.name} just now, but ${target} still sends this browser to its sign-in page: this account cannot open that page, or the sign-in did not really sign in (checkUrl is public, or the password is wrong) — choose another account, or record a page it can see`;
 
@@ -1172,6 +1185,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
             loadSessions: (context) => sessions.load(context, choiceOf(choice)),
             sessionStore,
             signinCommand,
+            ...(protectionBypass === undefined ? {} : { protectionBypass }),
             scrub: sweep.scrubValue,
             finalStill: finalStillFor({
               session,

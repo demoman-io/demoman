@@ -55,6 +55,7 @@ import { closedShadowHolds, targetWords } from "./closed-shadow.js";
 import { readDatesOnScreen } from "./dates-on-screen.js";
 import { HELD_CARET_SCRIPT, heldClockAsked, shouldHold } from "./held.js";
 import {
+  type BypassSent,
   fileForLanding,
   fileIsForLanding,
   type LandingFacts,
@@ -62,6 +63,7 @@ import {
   landingVerdict,
   originAndPath,
   readLandingFacts,
+  sendProtectionBypass,
 } from "./landing.js";
 import { measureViewport, pageCapture } from "./page-ops.js";
 import { pinnedClockSource, pinnedOffsetMs } from "./pinned-clock.js";
@@ -93,6 +95,7 @@ export type PlayDeps = Pick<
   | "flowScaleUnread"
   | "recordingFrameRate"
   | "motionBudgetBytes"
+  | "protectionBypass"
 >;
 
 export type Prepared =
@@ -116,6 +119,9 @@ export type Prepared =
       region: RunRegion;
       /** The held clock, already holding the page, and what feeds it. */
       held?: { clock: HeldClock; network: NetworkWatch };
+      /** Whether Vercel's bypass secret went to the deployment first, for
+       *  the landing check to say. */
+      bypass: BypassSent;
     }
   | { ok: false; reason: ReplayStopReason; detail: string };
 
@@ -245,6 +251,17 @@ export async function prepareStage(
     sessions = reloaded.files;
   }
 
+  // After the sessions: loading them replaces the context's cookies, the
+  // bypass cookie among them. Before the first navigation, which is the
+  // walk's.
+  const bypass =
+    deps.protectionBypass === undefined
+      ? "none"
+      : await sendProtectionBypass(launched.context, deps.protectionBypass);
+  if (typeof bypass === "object") {
+    log(`the deployment protection bypass was not sent: ${bypass.failed}`);
+  }
+
   // The size this run films at — the script's, its device's, or the screen
   // the window is on (`run-size.ts`). The CLI has no size setting, so it is
   // the default. A headless screen that is Chrome's stand-in is not read as
@@ -356,6 +373,7 @@ export async function prepareStage(
     ...(browser === null ? {} : { browser }),
     region: pinned.region,
     ...(held === undefined ? {} : { held }),
+    bypass,
   };
 }
 
@@ -576,9 +594,18 @@ export async function playOnStage(
       );
       return null;
     }
-    const verdict = landingVerdict(facts, sessions, deps.signinCommand);
+    const verdict = landingVerdict(
+      facts,
+      sessions,
+      deps.signinCommand,
+      prepared.bypass,
+    );
     arrival = { facts, verdict };
-    if (verdict.kind === "signedOut") return verdict.detail;
+    if (verdict.kind === "signedOut") {
+      // Read by the executor: signing in again cannot pass this wall.
+      if (verdict.protection === true) landingNote = { protected: "vercel" };
+      return verdict.detail;
+    }
     if (verdict.startedElsewhere) {
       // Origin and path only, like `signin`'s sign-in page: a redirect's
       // query can carry a token, a nonce or an invite code, and its path a

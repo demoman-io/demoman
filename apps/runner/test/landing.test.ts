@@ -1,13 +1,21 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   fileForLanding,
   fileIsForLanding,
+  isDeploymentProtection,
   landingVerdict,
   readLandingFacts,
+  sendProtectionBypass,
 } from "../src/executor/landing.js";
 import type { SessionFile } from "../src/executor/sessions.js";
 import { launch } from "../src/launch.js";
 import { type LoginApp, serveLoginApp } from "./login-app.js";
+import {
+  type ProtectedDeployment,
+  serveProtectedDeployment,
+} from "./vercel-deployment.js";
 
 const CMD = "npx demoman signin";
 const kl = (over: Partial<SessionFile> = {}): SessionFile => ({
@@ -29,6 +37,7 @@ describe("landingVerdict", () => {
         landedUrl:
           "https://app.kitchenlink.com/users/log-in?return_to=%2Forders",
         passwordFieldVisible: false,
+        protectionPage: false,
       },
       [kl()],
       CMD,
@@ -53,6 +62,7 @@ describe("landingVerdict", () => {
         landedUrl:
           "https://app.kitchenlink.com/auth/verify/q3Xv9_Lk2mP-wR7tYb4NcA",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [kl()],
       CMD,
@@ -71,6 +81,7 @@ describe("landingVerdict", () => {
         askedUrl: "https://app.kitchenlink.com/orders",
         landedUrl: "https://accounts.google.com/v3/signin/identifier?y=2",
         passwordFieldVisible: false,
+        protectionPage: false,
       },
       [
         kl({
@@ -91,6 +102,7 @@ describe("landingVerdict", () => {
         askedUrl: "https://shop.example.com/admin",
         landedUrl: "https://shop.example.com/login",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [kl()],
       CMD,
@@ -106,6 +118,7 @@ describe("landingVerdict", () => {
         askedUrl: "https://shop.example.com/signup",
         landedUrl: "https://shop.example.com/signup",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [],
       CMD,
@@ -124,6 +137,7 @@ describe("landingVerdict", () => {
         askedUrl: "http://app.kitchenlink.com/",
         landedUrl: "https://app.kitchenlink.com/en/",
         passwordFieldVisible: false,
+        protectionPage: false,
       },
       [kl()],
       CMD,
@@ -142,6 +156,7 @@ describe("landingVerdict", () => {
         askedUrl: "https://app.kitchenlink.com/users/log-in",
         landedUrl: "https://app.kitchenlink.com/users/log-in",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [kl()],
       CMD,
@@ -157,6 +172,7 @@ describe("landingVerdict", () => {
         askedUrl: "http://localhost:5173/app",
         landedUrl: "http://localhost:5173/login",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [
         kl({
@@ -185,6 +201,7 @@ describe("landingVerdict", () => {
       askedUrl: url,
       landedUrl: url,
       passwordFieldVisible,
+      protectionPage: false,
     });
 
     it("stops its start page showing a password field as an expired session", () => {
@@ -251,6 +268,7 @@ describe("landingVerdict", () => {
         askedUrl: "https://shop.example.com/admin?a=1&b=2",
         landedUrl: "https://shop.example.com/login",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [],
       CMD,
@@ -268,6 +286,7 @@ describe("landingVerdict", () => {
         askedUrl: "https://a.example.com/",
         landedUrl: "not a url",
         passwordFieldVisible: true,
+        protectionPage: false,
       },
       [],
       CMD,
@@ -291,6 +310,7 @@ describe("a sign-in page two files share", () => {
     askedUrl,
     landedUrl: `${GOOGLE}?continue=x`,
     passwordFieldVisible: false,
+    protectionPage: false,
   });
 
   it("belongs to the asked site's file, whichever is listed first", () => {
@@ -341,6 +361,7 @@ describe("readLandingFacts", () => {
       askedUrl: `${app.url}/app`,
       landedUrl: `${app.url}/login?return_to=%2Fapp`,
       passwordFieldVisible: true,
+      protectionPage: false,
     });
   });
 
@@ -356,5 +377,166 @@ describe("readLandingFacts", () => {
     const gone = await browser.context.newPage();
     await gone.close();
     await expect(readLandingFacts(gone, `${app.url}/app`)).rejects.toThrow();
+  });
+});
+
+// Vercel's deployment protection, from its own pages recorded 2026-11-28
+// off two protected previews (host and nonce replaced): one served its
+// protection page in place with a 401 (test/fixtures), the other sent the
+// browser to Vercel's sign-in.
+const PREVIEW = "https://myapp-git-feature-team.vercel.app/";
+const NONCE = "0".repeat(64);
+const VERCEL_SIGN_IN = `https://vercel.com/login?next=%2Fsso-api%3Furl%3D${encodeURIComponent(encodeURIComponent(PREVIEW))}%26nonce%3D${NONCE}`;
+const SECRET = "bypass-secret-0123456789abcdef";
+
+describe("Vercel's deployment protection", () => {
+  const sentTo = (landedUrl: string, protectionPage = false) => ({
+    askedUrl: PREVIEW,
+    landedUrl,
+    passwordFieldVisible: false,
+    protectionPage,
+  });
+
+  it("names Vercel's sign-in, which the deployment sent the browser to", () => {
+    const facts = sentTo(VERCEL_SIGN_IN);
+    expect(isDeploymentProtection(facts)).toBe(true);
+    const v = landingVerdict(facts, [], CMD);
+    if (v.kind !== "signedOut")
+      throw new Error(`expected signedOut, got ${v.kind}`);
+    expect(v.protection).toBe(true);
+    expect(v.detail).toContain(
+      "myapp-git-feature-team.vercel.app is behind Vercel's deployment protection",
+    );
+    expect(v.detail).toContain("no bypass secret was sent");
+    expect(v.detail).toContain(
+      "Set the VERCEL_AUTOMATION_BYPASS_SECRET secret",
+    );
+    // Not the app's sign-in: no signin command can pass it.
+    expect(v.detail).not.toContain(CMD);
+  });
+
+  it("says a secret that was sent did not pass, and one that could not be sent", () => {
+    const facts = sentTo(VERCEL_SIGN_IN);
+    const sent = landingVerdict(facts, [], CMD, "sent");
+    if (sent.kind !== "signedOut") throw new Error(sent.kind);
+    expect(sent.detail).toContain(
+      "though VERCEL_AUTOMATION_BYPASS_SECRET was sent",
+    );
+    const failed = landingVerdict(facts, [], CMD, { failed: "ECONNRESET" });
+    if (failed.kind !== "signedOut") throw new Error(failed.kind);
+    expect(failed.detail).toContain("failed (ECONNRESET)");
+  });
+
+  it("is not Vercel's own sign-in asked for, or reached on the way to anything but a deployment", () => {
+    expect(
+      isDeploymentProtection({
+        ...sentTo("https://vercel.com/login?next=%2Fdashboard"),
+        askedUrl: "https://vercel.com/dashboard",
+      }),
+    ).toBe(false);
+    expect(
+      isDeploymentProtection(
+        sentTo("https://vercel.com/login?next=%2Fdashboard"),
+      ),
+    ).toBe(false);
+    expect(
+      landingVerdict(
+        sentTo("https://vercel.com/login?next=%2Fdashboard"),
+        [],
+        CMD,
+      ).kind,
+    ).toBe("go");
+  });
+
+  describe("on a page", () => {
+    let browser: Awaited<ReturnType<typeof launch>>;
+    let deployment: ProtectedDeployment;
+    let origin = "";
+    beforeAll(async () => {
+      deployment = await serveProtectedDeployment(SECRET);
+      origin = deployment.origin;
+      browser = await launch({ headless: true });
+    }, 30_000);
+    afterAll(async () => {
+      await browser?.close();
+      await deployment?.close();
+    });
+    const seen = () => deployment.seen;
+
+    it("reads the recorded protection page as protection, password field and all", async () => {
+      await browser.context.clearCookies();
+      await browser.page.goto(`${origin}/app`);
+      const facts = await readLandingFacts(browser.page, `${origin}/app`);
+      expect(facts.protectionPage).toBe(true);
+      // Premise: the page is served in place, with a password field, so the
+      // sign-in rules alone would read it as the app's own start page.
+      expect(facts.landedUrl).toBe(`${origin}/app`);
+      expect(facts.passwordFieldVisible).toBe(true);
+      const v = landingVerdict(facts, [], CMD);
+      if (v.kind !== "signedOut") throw new Error(v.kind);
+      expect(v.protection).toBe(true);
+      expect(v.detail).toContain(
+        "shown Vercel's protection page instead of the app",
+      );
+    });
+
+    it("sends the secret once, to the deployment alone, and the cookie lets the app through", async () => {
+      await browser.context.clearCookies();
+      seen().length = 0;
+      expect(
+        await sendProtectionBypass(browser.context, { origin, secret: SECRET }),
+      ).toBe("sent");
+      await browser.page.goto(`${origin}/app`);
+      await browser.page.waitForLoadState("networkidle");
+      const facts = await readLandingFacts(browser.page, `${origin}/app`);
+      expect(facts.protectionPage, await browser.page.content()).toBe(false);
+      expect(landingVerdict(facts, [], CMD, "sent").kind).toBe("go");
+      expect(
+        seen().filter((s) => s.bypass !== null),
+        JSON.stringify(seen()),
+      ).toEqual([{ at: "deployment", path: "/", bypass: SECRET }]);
+      // Premise: the app's page did reach another origin, which was not
+      // sent the secret.
+      expect(
+        seen().some((s) => s.at === "other"),
+        JSON.stringify(seen()),
+      ).toBe(true);
+    });
+
+    it("leaves a wrong secret at the protection page, said as sent", async () => {
+      await browser.context.clearCookies();
+      expect(
+        await sendProtectionBypass(browser.context, {
+          origin,
+          secret: "not-it",
+        }),
+      ).toBe("sent");
+      await browser.page.goto(`${origin}/app`);
+      const v = landingVerdict(
+        await readLandingFacts(browser.page, `${origin}/app`),
+        [],
+        CMD,
+        "sent",
+      );
+      if (v.kind !== "signedOut") throw new Error(v.kind);
+      expect(v.detail).toContain(
+        "though VERCEL_AUTOMATION_BYPASS_SECRET was sent",
+      );
+    });
+
+    it("returns why it could not send, never the secret", async () => {
+      const closed = createServer();
+      await new Promise<void>((r) => closed.listen(0, "127.0.0.1", r));
+      const { port } = closed.address() as AddressInfo;
+      await new Promise((r) => closed.close(r));
+      const out = await sendProtectionBypass(browser.context, {
+        origin: `http://127.0.0.1:${port}`,
+        secret: SECRET,
+      });
+      if (typeof out !== "object")
+        throw new Error(`expected a failure, got ${out}`);
+      expect(out.failed).toMatch(/ECONNREFUSED/);
+      expect(out.failed).not.toContain(SECRET);
+    });
   });
 });

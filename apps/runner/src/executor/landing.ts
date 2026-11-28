@@ -2,8 +2,8 @@
 // spec 2026-10-15 §3.3). The facts are read off the page; the verdict is
 // pure, so every rule is a unit test.
 import { seenNow } from "@demoman/replay-engine/page";
-import { landedElsewhere, scrubUrl } from "@demoman/run-core";
-import type { Page } from "playwright";
+import { landedElsewhere, messageOf, scrubUrl } from "@demoman/run-core";
+import type { BrowserContext, Page } from "playwright";
 import { withinDeadline } from "../page-deadline.js";
 import { type SessionFile, samePage, siteOf } from "./sessions.js";
 
@@ -33,6 +33,9 @@ export interface LandingFacts {
   askedUrl: string;
   landedUrl: string;
   passwordFieldVisible: boolean;
+  /** The page carries Vercel's deployment-protection markers: its password
+   *  form's field or its "Log in with Vercel" link (`PROTECTION_MARKERS`). */
+  protectionPage: boolean;
 }
 
 export type LandingVerdict =
@@ -42,7 +45,59 @@ export type LandingVerdict =
       saved: boolean;
       startedElsewhere: boolean;
     }
-  | { kind: "signedOut"; site: string | null; detail: string };
+  | {
+      kind: "signedOut";
+      site: string | null;
+      detail: string;
+      /** The wall is Vercel's deployment protection, not the app's sign-in:
+       *  signing in again cannot pass it. */
+      protection?: true;
+    };
+
+/** What a protected deployment serves in place of the app (a recorded copy:
+ *  test/fixtures/vercel-protection-page.html). */
+const PROTECTION_MARKERS =
+  'input[name="_vercel_password"], a[href^="https://vercel.com/sso-api"]';
+
+/** The header Vercel reads the bypass secret from, and the env var that
+ *  carries it (Vercel's own name for it). Sent only to `--base-url`'s
+ *  origin. */
+export const BYPASS_HEADER = "x-vercel-protection-bypass";
+export const BYPASS_ENV = "VERCEL_AUTOMATION_BYPASS_SECRET";
+
+/** Whether a bypass secret went to the deployment before the run, and what
+ *  went wrong when the request did not complete. */
+export type BypassSent = "none" | "sent" | { failed: string };
+
+/**
+ * Asks the deployment for Vercel's bypass cookie: one request to `origin`,
+ * with the secret and `x-vercel-set-bypass-cookie`, whose redirect sets the
+ * cookie in this context. Not followed: a redirect elsewhere would carry the
+ * secret with it. Every later request to the deployment carries the cookie,
+ * and no request to any other origin carries the secret. Never throws: the
+ * failure is returned for the landing check to say.
+ */
+export async function sendProtectionBypass(
+  context: BrowserContext,
+  bypass: { origin: string; secret: string },
+): Promise<BypassSent> {
+  try {
+    const r = await context.request.get(bypass.origin, {
+      headers: {
+        [BYPASS_HEADER]: bypass.secret,
+        "x-vercel-set-bypass-cookie": "true",
+      },
+      maxRedirects: 0,
+      timeout: SETTLE_MS * 2,
+    });
+    await r.dispose();
+    return "sent";
+  } catch (error) {
+    // Playwright's call log lists the request's headers: the secret is
+    // never in what is said, whoever says it.
+    return { failed: messageOf(error).split(bypass.secret).join("{secret}") };
+  }
+}
 
 /** What the page shows. Throws when it cannot be read: the caller says so,
  *  never answers "no password field" in place of "could not look". */
@@ -52,17 +107,20 @@ export async function readLandingFacts(
 ): Promise<LandingFacts> {
   // The URL is read in the same evaluate as the field, so both describe one
   // document: `page.url()` after it could already name the next page.
-  const { landedUrl, passwordFieldVisible } = await withinDeadline(
-    // A string, not a function: `seenNow` is sent as source (it is
-    // self-contained for that), and a string runs where a page's CSP would
-    // refuse an `eval` of it.
-    page.evaluate<{
-      landedUrl: string;
-      passwordFieldVisible: boolean;
-    }>(`(() => {
+  const { landedUrl, passwordFieldVisible, protectionPage } =
+    await withinDeadline(
+      // A string, not a function: `seenNow` is sent as source (it is
+      // self-contained for that), and a string runs where a page's CSP would
+      // refuse an `eval` of it.
+      page.evaluate<{
+        landedUrl: string;
+        passwordFieldVisible: boolean;
+        protectionPage: boolean;
+      }>(`(() => {
       const seenNow = ${seenNow.toString()};
       return {
         landedUrl: location.href,
+        protectionPage: document.querySelector(${JSON.stringify(PROTECTION_MARKERS)}) !== null,
         passwordFieldVisible: [
           ...document.querySelectorAll('input[type="password" i]'),
         ].some((el) => {
@@ -77,9 +135,9 @@ export async function readLandingFacts(
         }),
       };
     })()`),
-    "checking the page for a sign-in form",
-  );
-  return { askedUrl, landedUrl, passwordFieldVisible };
+      "checking the page for a sign-in form",
+    );
+  return { askedUrl, landedUrl, passwordFieldVisible, protectionPage };
 }
 
 /** The page an address names, without query or hash; the address itself
@@ -139,6 +197,37 @@ export function fileIsForLanding(
   );
 }
 
+/** Whether this landing is Vercel's deployment protection: its page served
+ *  in place of the app, or Vercel's own sign-in, sent there by the
+ *  deployment (`/sso-api`, or `/login` on the way back to it). */
+export function isDeploymentProtection(facts: LandingFacts): boolean {
+  if (facts.protectionPage) return true;
+  if (!landedElsewhere(facts.askedUrl, facts.landedUrl)) return false;
+  try {
+    const u = new URL(facts.landedUrl);
+    if (u.hostname !== "vercel.com") return false;
+    return (
+      u.pathname === "/sso-api" ||
+      (u.pathname === "/login" &&
+        (u.searchParams.get("next") ?? "").startsWith("/sso-api"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+const protectionDetail = (facts: LandingFacts, bypass: BypassSent): string => {
+  const { host } = where(facts.askedUrl);
+  const what = `${host} is behind Vercel's deployment protection: this browser was shown Vercel's ${facts.protectionPage ? "protection page" : "sign-in"} instead of the app`;
+  if (bypass === "none") {
+    return `${what}, and no bypass secret was sent. Set the ${BYPASS_ENV} secret to the project's Protection Bypass for Automation secret (Vercel: Settings → Deployment Protection), then run again.`;
+  }
+  if (bypass === "sent") {
+    return `${what}, though ${BYPASS_ENV} was sent: it is not this project's secret, or it was regenerated since. Set it to the secret the project's Deployment Protection settings show now, then run again.`;
+  }
+  return `${what}: the request that sends ${BYPASS_ENV} failed (${bypass.failed}).`;
+};
+
 /**
  * Signed out when the app sent the browser somewhere other than where it was
  * asked (a page asked for directly is never a sign-in wall) AND that
@@ -155,8 +244,19 @@ export function landingVerdict(
   facts: LandingFacts,
   files: readonly SessionFile[],
   signinCommand: string,
+  bypass: BypassSent = "none",
 ): LandingVerdict {
   const site = siteOf(facts.landedUrl);
+  // First: the protection page shows a password field, and no session file
+  // can sign a browser past it.
+  if (isDeploymentProtection(facts)) {
+    return {
+      kind: "signedOut",
+      site,
+      detail: protectionDetail(facts, bypass),
+      protection: true,
+    };
+  }
   const file = fileForLanding(facts, files);
   const elsewhere = landedElsewhere(facts.askedUrl, facts.landedUrl);
   const onRecorded =

@@ -46,6 +46,7 @@ export {
   removeRepoFlow,
 } from "./executor/keep.js";
 export { readKeptFlows } from "./executor/kept-flows.js";
+export { BYPASS_ENV } from "./executor/landing.js";
 export {
   type RefreshDeps,
   type RefreshResult,

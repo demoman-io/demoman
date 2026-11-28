@@ -28,7 +28,7 @@ uses an app already answering at `url`, otherwise it runs `start`.
 
 | Flag | |
 | --- | --- |
-| `--base-url <origin>` | Record the app at this origin instead of the one each video was recorded at, such as a preview deployment. Ignores `app.json` |
+| `--base-url <origin>` | Record the app at this origin instead of the one each video was recorded at, such as a preview deployment. Ignores `app.json`. A Vercel deployment behind Deployment Protection needs its Protection Bypass for Automation secret in `VERCEL_AUTOMATION_BYPASS_SECRET` (the workflow passes the repository secret of that name to refresh, not to deliver): it is sent to this origin only. Without it the run stops on Vercel's page and says so |
 | `--hand-off <folder>` | After refreshing, leave the files that changed and the result in this new folder, for [`deliver`](/reference/deliver) to commit. Refresh itself commits and pushes nothing, and makes no GitHub call. A failed flow still exits 1 after the folder is written. Not with `--check` |
 | `--out-dir <folder>` | Write the flows added with `--deliver files` into this folder, with their receipts and `demoman-refresh.json`, which lists what each flow made. Nothing is committed. A `files` flow fails without it, and the others still refresh |
 | `--previous <folder>` | A copy of everything earlier `--out-dir` runs delivered, kept whole (such as your bucket synced back down), to compare `files` flows against. It may be the `--out-dir` itself |
