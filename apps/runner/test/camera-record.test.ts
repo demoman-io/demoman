@@ -101,7 +101,7 @@ beforeAll(async () => {
     const store = createFileFrameStore(dir);
     // The app is black, so a zoomed frame is black to its corners.
     const black = await fillJpeg(launched.page, "#000000", FRAME);
-    const base = await keyframeOnlyBundle(store, take("return"));
+    const base = await keyframeOnlyBundle(store, take("saved"));
     const at = (actionId: string | null, ms: number) =>
       actionId === "act-2" ? SECOND_MS : ms;
     const bundle = {
