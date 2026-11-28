@@ -311,6 +311,8 @@ describe("a return the walk recorded with no room for one", () => {
     // The take records the pan, and the camera draws one: in, and still in
     // at the second click.
     expect(second.arrives, evidence).toBe("pan");
+    // And stamped final, so the renderer draws the record as it is.
+    expect(document.arrivesFinal, evidence).toBe(true);
     const { cameraKeys } = resolvePlan(planScene(document), bundle, document);
     expect(
       cameraKeys.map((k) => (k.scale > 1 ? "in" : "out")),

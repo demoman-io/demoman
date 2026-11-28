@@ -59,10 +59,13 @@ const clockReturns = (secondMs: number) =>
     timings,
   );
 
+/** `final`: the take's records are final (`arrivesFinal`), as every take
+ *  `decideCamera` wrote is; false is a take saved before that. */
 const solve = (
   secondMs: number,
   arrives: "pan" | "return" | undefined,
   gapAfterActionIds: string[] = [],
+  final = true,
 ) =>
   solveCamera(
     [zoomOn("z1", "first"), zoomOn("z2", "second", arrives)],
@@ -78,6 +81,7 @@ const solve = (
     undefined,
     [],
     gapAfterActionIds,
+    final,
   );
 const scales = (r: ReturnType<typeof solve>) => r.keys.map((k) => k.scale);
 const PANNED = [1, 1.8, 1.8, 1];
@@ -200,7 +204,11 @@ const cutOut = (startMs: number, endMs: number): Timeline => ({
   ],
 });
 
-const solveCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
+const solveCut = (
+  cut: Timeline,
+  arrives: "pan" | "return" | undefined,
+  final = true,
+) =>
   solveCamera(
     [zoomOn("z1", "first"), zoomOn("z2", "second", arrives)],
     rectOf,
@@ -210,6 +218,12 @@ const solveCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
       ["second", RETURN_AT],
     ]),
     viewport,
+    null,
+    undefined,
+    undefined,
+    [],
+    [],
+    final,
   );
 
 describe("a zoom with a removed piece before it", () => {
@@ -242,6 +256,41 @@ describe("a zoom with a removed piece before it", () => {
     expect(cut.cuts).toHaveLength(1);
     expect(clockReturns(RETURN_AT)).toBe(true);
     expect(solveCut(cut, "pan").decided.get("z2")).toBe("pan");
+  });
+});
+
+// The author's decision (2026-11-28): a take saved before records were
+// final renders exactly as it did when it was saved. Its keys are drawn by
+// `decidedArrives`, the rule the renderer drew it by then. Red if
+// `solveCamera`'s `drawnOf` draws the record on a take that is not
+// `arrivesFinal`.
+describe("a take saved before records were final", () => {
+  it("draws a recorded return the gap has no room for as the clock's pan", () => {
+    expect(clockReturns(PAN_AT)).toBe(false); // premise
+    // Premise: under the final rule the same record draws a return.
+    expect(scales(solve(PAN_AT, "return"))).toEqual(RETURNED);
+    const clock = solve(PAN_AT, undefined, [], false);
+    expect(scales(clock)).toEqual(PANNED);
+    expect(solve(PAN_AT, "return", [], false).keys).toEqual(clock.keys);
+  });
+
+  it("asks the clock across an authored gap, not the record", () => {
+    expect(clockReturns(RETURN_AT)).toBe(true); // premise
+    // Premise: under the final rule the record's pan is drawn across it.
+    expect(scales(solve(RETURN_AT, "pan", ["first"]))).toEqual(PANNED);
+    expect(scales(solve(RETURN_AT, "pan", ["first"], false))).toEqual(RETURNED);
+  });
+
+  it("asks the clock across a removed piece, not the record", () => {
+    const cut = cutOut(3_000, 5_000);
+    expect(clockReturns(RETURN_AT - 2_000)).toBe(true); // premise
+    expect(scales(solveCut(cut, "pan"))).toEqual(PANNED); // premise
+    expect(scales(solveCut(cut, "pan", false))).toEqual(RETURNED);
+  });
+
+  it("draws a record that fits and the author left alone as recorded", () => {
+    expect(clockReturns(RETURN_AT)).toBe(true); // premise
+    expect(scales(solve(RETURN_AT, "pan", [], false))).toEqual(PANNED);
   });
 });
 

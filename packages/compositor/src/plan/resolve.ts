@@ -989,6 +989,7 @@ export function resolvePlan(
     actEnds,
     holdOutputMs,
     (scene?.edits.gaps ?? []).map((gap) => gap.afterActionId),
+    scene?.arrivesFinal === true,
   );
   const intentAction = new Map(
     plan.cameraIntents.map((intent) => [intent.id, intent.actionId] as const),
@@ -1184,6 +1185,11 @@ export { sampleCamera };
  * (no marker, no target, or the first, with no zoom before it) keeps what it
  * carried.
  *
+ * Stamps the take `arrivesFinal`, so the renderer draws these records as
+ * they are. A take saved before 2026-11-28 is drawn with this same rule
+ * (`decidedArrives`) until then, so deciding it here changes no frame of
+ * the pairs the edit leaves alone.
+ *
  * `before` is the take before such an edit. A pair one of its gaps or
  * removed pieces lay across is decided again from the clock too, so a gap
  * cleared or a piece restored does not leave the choice made across it.
@@ -1208,6 +1214,7 @@ export function decideCamera(
   const { cameraDecided } = resolvePlan(planScene(asked), bundle, asked);
   return {
     ...scene,
+    arrivesFinal: true,
     camera: scene.camera.map((c) => {
       const arrives = cameraDecided.get(c.id);
       return arrives === undefined ? c : { ...c, arrives };

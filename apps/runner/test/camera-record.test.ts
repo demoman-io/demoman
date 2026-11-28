@@ -18,18 +18,23 @@ import { sampleMp4 } from "./mp4-probe.js";
 import { fillJpeg, keyframeOnlyBundle } from "./render-small.js";
 
 // The record is final (author's ruling 2026-11-28): the renderer draws a
-// zoom's recorded `arrives` and never decides over it. Before, a recorded
-// return the take's gap had no room for was drawn as a pan; it is now drawn
-// as a return squeezed into that gap. This is that change, on decoded frames.
+// zoom's recorded `arrives` on a take whose records `decideCamera` wrote
+// (`arrivesFinal`), and never decides over it. A take saved before then
+// renders exactly as it did (the author's decision on the same day): the
+// renderer still draws a recorded return its gap has no room for as a pan.
 //
-// Two renders of one take, two zooms 2.2 s apart (the clock pans between
-// them: a return needs 2725 ms at the default smoothness), differing only
-// in the second zoom's record: "pan" is the control, and the picture the
-// old renderer drew for "return" too.
+// One take, two zooms 2.2 s apart (the clock pans between them: a return
+// needs 2725 ms at the default smoothness), rendered three times, differing
+// only in the second zoom's record and the stamp:
+// - "pan": the control, and what the renderer drew for "saved" before.
+// - "saved": record "return", no stamp: a take saved before the change.
+// - "final": record "return", stamped: the squeezed return the record says.
 //
-// Two renders at 640x360; the compare lane's 320x180 film takes 3.5 s
-// here and up to 25 s on a macOS runner (`compare-measure.test.ts`).
-const RENDER_MS = 60_000;
+// Three renders at 640x360 and six decodes. The compare lane's 320x180
+// film takes 3.5 s here and up to 25 s on a macOS runner
+// (`compare-measure.test.ts`); three renders at four times the pixels and
+// their decodes get twice the earlier two-render budget.
+const RENDER_MS = 120_000;
 const SMALL = { ...LANDSCAPE_1080P, width: 640, height: 360, fps: 30 };
 /** A corner of the frame: the backdrop at full frame, the app zoomed in. */
 const CORNER: [number, number] = [0.03, 0.03];
@@ -41,8 +46,22 @@ const SECOND_MS = 2600;
  *  whose frames are smaller than the zoom draws them at full frame. */
 const FRAME = { width: 1280, height: 800 };
 
+/** Instants the "saved" and "pan" renders are compared at: the whole
+ *  camera, both zooms and the pull-out after them. */
+const SWEEP_SECS = Array.from({ length: 46 }, (_, i) => i / 10);
+/** Where those are compared: the corners, the edges' middles, the centre. */
+const SWEEP_POINTS: [number, number][] = [
+  [0.03, 0.03],
+  [0.97, 0.97],
+  [0.5, 0.04],
+  [0.04, 0.5],
+  [0.5, 0.5],
+];
+type Render = "pan" | "saved" | "final";
+
 /** Two zooms on the viewport's centre, so zoomed in the app fills the frame. */
-function take(second: "pan" | "return"): SceneDocument {
+function take(render: Render): SceneDocument {
+  const second = render === "pan" ? "pan" : "return";
   const zoom = (id: string, actionId: string) => ({
     id,
     kind: "zoom" as const,
@@ -53,6 +72,7 @@ function take(second: "pan" | "return"): SceneDocument {
   const scene = readonlyScene();
   return {
     ...scene,
+    ...(render === "final" ? { arrivesFinal: true as const } : {}),
     // The step's own time paces the take, so it moves with the marker.
     actions: scene.actions.map((a) =>
       a.id === "act-2" ? { ...a, timestamp: SECOND_MS } : a,
@@ -65,11 +85,14 @@ function take(second: "pan" | "return"): SceneDocument {
 }
 
 let dir: string;
-const corner = new Map<string, [number, number, number]>();
+const corner = new Map<Render, [number, number, number]>();
+const sweep = new Map<Render, number[][][]>();
 let atSec = 0;
 let decided: string | undefined;
-/** The return render's camera keys, as evidence for a red run. */
+/** The "final" render's camera keys, as evidence for a red run. */
 let keys = "";
+/** The "saved" render's, likewise. */
+let savedKeys = "";
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "demoman-camera-record-"));
@@ -99,12 +122,20 @@ beforeAll(async () => {
         sourceTimeMs: at(m.actionId, m.sourceTimeMs),
       })),
     };
-    const returned = take("return");
-    const plan = resolvePlan(planScene(returned), bundle, returned);
-    decided = plan.cameraDecided.get("z2");
-    keys = JSON.stringify(
-      plan.cameraKeys.map((k) => [k.outputTimeMs, k.scale, k.transitionMs]),
-    );
+    const keysOf = (render: Render) => {
+      const scene = take(render);
+      const plan = resolvePlan(planScene(scene), bundle, scene);
+      return {
+        plan,
+        keys: JSON.stringify(
+          plan.cameraKeys.map((k) => [k.outputTimeMs, k.scale, k.transitionMs]),
+        ),
+      };
+    };
+    const final = keysOf("final");
+    decided = final.plan.cameraDecided.get("z2");
+    keys = final.keys;
+    savedKeys = keysOf("saved").keys;
     // Read at the middle of the squeezed return's plateau at full frame:
     // the pull-out lands where the second push-in must set off, a plateau
     // before it (`insertNeutralKeys`' `latestMs`), and holds that plateau.
@@ -117,8 +148,8 @@ beforeAll(async () => {
       motionTimings(MOTION_DEFAULTS.smoothness).zoomInMs -
       minPlateauMs;
     atSec = (landsMs + minPlateauMs / 2) / 1000;
-    for (const second of ["pan", "return"] as const) {
-      const scene = take(second);
+    for (const render of ["pan", "saved", "final"] as const) {
+      const scene = take(render);
       const rendered = await renderToFiles({
         wallpaper: null,
         scene,
@@ -139,7 +170,16 @@ beforeAll(async () => {
       const block = read.readings[0]?.blocks[0];
       if (block === undefined)
         throw new Error(`no reading at ${atSec}s: ${JSON.stringify(read)}`);
-      corner.set(second, block);
+      corner.set(render, block);
+      const swept = await sampleMp4(bytes, {
+        colors: [],
+        blockPoints: SWEEP_POINTS,
+        atSecs: SWEEP_SECS,
+      });
+      sweep.set(
+        render,
+        swept.readings.map((r) => r.blocks.map((b) => [...b])),
+      );
     }
   } finally {
     await launched.close();
@@ -186,14 +226,51 @@ describe("a recorded return the gap has no room for", () => {
     expect(pan, `at ${atSec}s`).toBeDefined();
     expect(
       brightness(pan as [number, number, number]),
-      `${pan} at ${atSec}s, keys ${keys}`,
+      `${pan} at ${atSec}s`,
     ).toBeLessThan(40);
   });
 
-  // Red if `arrivesOf` puts back its `!fits` override: the return would be
-  // drawn as the pan, and its corner would read black like the control's.
-  it("is drawn as a return: the corner is the backdrop, at full frame", () => {
-    const returned = corner.get("return");
+  // Premise for the sweep: the control's picture moves (it zooms in and
+  // out), so two sweeps that match are matching a camera, not a still.
+  it("the control's sweep sees the camera move", () => {
+    const rows = sweep.get("pan") ?? [];
+    expect(rows).toHaveLength(SWEEP_SECS.length);
+    const corners = rows.map((r) =>
+      brightness(r[0] as [number, number, number]),
+    );
+    expect(Math.min(...corners), JSON.stringify(corners)).toBeLessThan(40);
+    expect(Math.max(...corners), JSON.stringify(corners)).toBeGreaterThan(180);
+  });
+
+  // A take saved before the change renders as it did: the pan, frame for
+  // frame. Red if `solveCamera` draws the record on a take that is not
+  // `arrivesFinal` (`drawnOf`): its corner would read the backdrop at
+  // `atSec`, where the control's reads black.
+  it("saved before the change, is drawn as the pan it always was", () => {
+    const saved = sweep.get("saved") ?? [];
+    const pan = sweep.get("pan") ?? [];
+    expect(saved).toHaveLength(SWEEP_SECS.length);
+    let worst = 0;
+    let where = "";
+    saved.forEach((row, t) =>
+      row.forEach((block, p) =>
+        block.forEach((v, c) => {
+          const d = Math.abs(v - (pan[t]?.[p]?.[c] ?? Number.NaN));
+          if (!(d <= worst)) {
+            worst = d;
+            where = `${SWEEP_SECS[t]}s at ${SWEEP_POINTS[p]}: ${row[p]} against ${pan[t]?.[p]}`;
+          }
+        }),
+      ),
+    );
+    expect(worst, `${where}; saved keys ${savedKeys}`).toBeLessThanOrEqual(2);
+  });
+
+  // Red if `arrivesOf` puts back its `!fits` override on a final take: the
+  // return would be drawn as the pan, and its corner would read black like
+  // the control's.
+  it("with final records, is drawn as a return: the corner is the backdrop", () => {
+    const returned = corner.get("final");
     expect(returned, `at ${atSec}s`).toBeDefined();
     expect(
       brightness(returned as [number, number, number]),
