@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppSpec, serializeApp } from "@demoman/run-core";
-import type { Verified } from "@demoman/runner/package";
+import { execGit, type Verified } from "@demoman/runner/package";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import type { GithubFacts } from "../src/ci-github.js";
@@ -25,7 +25,9 @@ import {
   expr,
   foundWorkflow,
   HANDOFF_SCRIPT,
+  olderPinLine,
   ciWorkflow as workflow,
+  workflowPin,
 } from "../src/ci-workflow.js";
 
 const ciWorkflow = (
@@ -101,6 +103,101 @@ const BEFORE_SPLIT = readFileSync(
   "utf8",
 );
 const npx = (y: string) => lines(y).filter((l) => l.includes("npx --prefix"));
+
+// What `refresh` and `status` say of the release CI records with. Red if an
+// older pin goes unsaid, a same or newer one or an unreadable file is called
+// older, or the checkout's copy is read instead of the default branch's.
+describe("workflowPin", () => {
+  const PATH = ".github/workflows/demoman.yml";
+  const g = (cwd: string, ...a: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+  /** A repo whose origin/main holds `onMain` (null: no workflow), its
+   *  origin/HEAD naming it unless `noHead`. */
+  const repoWith = (onMain: string | null, o: { noHead?: boolean } = {}) => {
+    const root = mkdtempSync(join(tmpdir(), "pin-"));
+    g(root, "init", "-q");
+    if (onMain !== null) {
+      mkdirSync(join(root, ".github/workflows"), { recursive: true });
+      writeFileSync(join(root, PATH), onMain);
+      g(root, "add", "-A");
+    }
+    g(root, "commit", "-q", "--allow-empty", "-m", "main");
+    g(root, "remote", "add", "origin", "https://example.invalid/r.git");
+    g(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    if (o.noHead !== true)
+      g(
+        root,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+      );
+    return root;
+  };
+  const at = (version: string) =>
+    workflow({
+      version,
+      trigger: "daily",
+      route: "pr",
+      app: null,
+      secrets: { accounts: [], app: [] },
+    });
+
+  it("reads the default branch's copy, and says an older release, only an older one", async () => {
+    const root = repoWith(at("0.9.7"));
+    // The checkout is a branch whose copy is already updated: CI still runs main's.
+    writeFileSync(join(root, PATH), at("0.9.9"));
+    // Premise: the workflow names the release it was written by.
+    expect(foundWorkflow(at("0.9.7"))).toMatchObject({ release: "0.9.7" });
+    const older = await workflowPin(root, "0.9.9", execGit);
+    expect(older).toEqual({
+      file: PATH,
+      ref: "origin/main",
+      release: "0.9.7",
+      older: true,
+    });
+    expect(olderPinLine(older, "0.9.9")).toBe(
+      `${PATH} on origin/main (as last fetched) records with demoman@0.9.7, older than this demoman 0.9.9, and CI keeps that release until the workflow is updated: run npx demoman setup --ci, or Update CI in the Studio`,
+    );
+    for (const v of ["0.9.7", "0.9.6"]) {
+      const pin = await workflowPin(root, v, execGit);
+      expect(pin).toMatchObject({ older: false });
+      expect(olderPinLine(pin, v)).toBeNull();
+    }
+  });
+
+  it("tells no workflow from one it cannot read", async () => {
+    // On main: none, though the checkout has one.
+    const none = repoWith(null);
+    mkdirSync(join(none, ".github/workflows"), { recursive: true });
+    writeFileSync(join(none, PATH), at("0.9.7"));
+    expect(await workflowPin(none, "0.9.9", execGit)).toEqual({ file: null });
+    const notOurs = await workflowPin(
+      repoWith("name: Other\n"),
+      "0.9.9",
+      execGit,
+    );
+    expect(notOurs).toMatchObject({ unreadable: expect.any(String) });
+    expect(olderPinLine(notOurs, "0.9.9")).toBeNull();
+    // No origin/HEAD: which branch CI runs is not known, and it says so.
+    expect(
+      await workflowPin(
+        repoWith(at("0.9.7"), { noHead: true }),
+        "0.9.9",
+        execGit,
+      ),
+    ).toMatchObject({
+      file: PATH,
+      unreadable: expect.stringContaining("git remote set-head origin --auto"),
+    });
+    // No origin at all: no CI runs.
+    const local = mkdtempSync(join(tmpdir(), "pin-"));
+    g(local, "init", "-q");
+    expect(await workflowPin(local, "0.9.9", execGit)).toEqual({ file: null });
+  });
+});
 
 // An update keeps how the workflow on the default branch runs.
 // Red if foundWorkflow misreads any trigger, route or artifact it writes.
@@ -487,7 +584,8 @@ exit 0
     const none = shell(art, ours, {});
     expect(none.status, none.stderr).toBe(0);
     expect(none.stdout).toContain(
-      "None of this workflow's newest 50 runs here has a demoman-videos artifact",
+      // The listing asks for per_page=100: the line counts what it read.
+      "None of this workflow's newest 100 runs here has a demoman-videos artifact",
     );
     expect(none.log).not.toContain("run download");
     const getFails = shell(art, ours, { 500: "ok" }, { GET: "fail" });
@@ -1058,7 +1156,7 @@ describe("refresh hands off; a job that never runs the app delivers", () => {
       expect(deliver?.steps).toHaveLength(4);
       expect(deliver?.steps.map((s) => s.uses).filter(Boolean)).toEqual([
         "actions/checkout@v4",
-        "actions/setup-node@v4",
+        "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
         "actions/download-artifact@v4",
       ]);
       const text = stringify(deliver);
@@ -2814,6 +2912,19 @@ describe("the app's package manager is there in both jobs", () => {
       "uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0",
     );
     expect(bunApp).not.toMatch(/setup-bun@v\d/);
+  });
+  // Red when either job's setup-node goes back to a tag.
+  it("pins setup-node by commit in every job, naming its tag", () => {
+    for (const y of [push, bunApp]) {
+      expect(
+        y.match(/actions\/setup-node@\S+.*/g),
+        "the refresh, deliver and check jobs",
+      ).toEqual(
+        Array(3).fill(
+          "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0",
+        ),
+      );
+    }
   });
 
   it("adds neither when no app is started", () => {

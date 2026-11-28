@@ -28,6 +28,7 @@ import {
   recordEncodeLosses,
   runScript,
 } from "../src/executor/run.js";
+import { createSecretSweep } from "../src/executor/secrets-env.js";
 import {
   createSessionStore,
   type SessionFile,
@@ -277,6 +278,54 @@ describe("runScript's saved sessions", () => {
     expect(lines).toContain(
       "the session for localhost changed during the run; it was not written back",
     );
+  }, 60_000);
+
+  it("are not written back when the app stored a known secret in them", async () => {
+    const sweep = createSecretSweep();
+    sweep.add("DEMO", "hunter2-hunter2");
+    // The app keeps the password in a cookie: the staged context holds it.
+    const held: SessionFile = {
+      ...fileFor(SAVED),
+      state: {
+        cookies: [
+          {
+            name: "pw",
+            value: "hunter2-hunter2",
+            domain: "localhost",
+            path: "/",
+            expires: -1,
+            httpOnly: false,
+            secure: false,
+            sameSite: "Lax",
+          },
+        ],
+        origins: [],
+      },
+    };
+    await createSessionStore(sessionsHome).save(held);
+    const report = await runScript(
+      script() as never,
+      {
+        ...deps(
+          [],
+          async (context) => {
+            await context.addCookies(held.state.cookies);
+            return { ok: true, files: [held] };
+          },
+          {} as BrowserContext,
+        ),
+        scrub: sweep.scrubValue,
+      },
+      () => undefined,
+    );
+    expect(report.outcome, JSON.stringify({ report, lines })).toBe("complete");
+    // Red: drop the check, and the run's write-back stamps refreshedAt.
+    expect(await onDisk()).toEqual(held);
+    const said =
+      "the app stored {secret:DEMO} in its cookie pw during the run, so the saved session for localhost was kept as it was — a saved session never holds a password";
+    expect(lines).toContain(said);
+    // Red: log it only, and the report reads as a write-back that worked.
+    expect(report.notStored).toEqual([{ what: "session", error: said }]);
   }, 60_000);
 });
 

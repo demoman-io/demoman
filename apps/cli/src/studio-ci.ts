@@ -25,45 +25,7 @@ import {
   redact,
 } from "./ci-setup.js";
 import { runOf } from "./ci-tool.js";
-import { foundWorkflow, watchedLines } from "./ci-workflow.js";
-
-/** Whether release `a` is older than `b` (x.y.z, a pre-release before its
- *  release); null when either is not one (`latest`, `next`). Never a plain
- *  string difference, which would offer a newer workflow a downgrade. */
-export function releaseOlder(a: string, b: string): boolean | null {
-  const parse = (v: string) => {
-    const m = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(v);
-    return m === null
-      ? null
-      : { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? null };
-  };
-  const x = parse(a);
-  const y = parse(b);
-  if (x === null || y === null) return null;
-  for (let i = 0; i < 3; i++) {
-    const d = (x.n[i] ?? 0) - (y.n[i] ?? 0);
-    if (d !== 0) return d < 0;
-  }
-  if (x.pre === y.pre) return false;
-  if (x.pre === null) return false;
-  if (y.pre === null) return true;
-  // Per semver: dot-separated parts, numbers as numbers (rc.9 < rc.10).
-  const xs = x.pre.slice(1).split(".");
-  const ys = y.pre.slice(1).split(".");
-  for (let i = 0; i < Math.max(xs.length, ys.length); i++) {
-    const p = xs[i];
-    const q = ys[i];
-    if (p === undefined) return true;
-    if (q === undefined) return false;
-    if (p === q) continue;
-    const pn = /^\d+$/.test(p);
-    const qn = /^\d+$/.test(q);
-    if (pn && qn) return Number(p) < Number(q);
-    if (pn !== qn) return pn;
-    return p < q;
-  }
-  return false;
-}
+import { foundWorkflow, releaseOlder, watchedLines } from "./ci-workflow.js";
 
 export function createStudioCi(io: {
   /** Everything the plan reads and does; `progress` is the watch's. */

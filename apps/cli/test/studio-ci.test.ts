@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CiDeps, CiPlan } from "../src/ci-setup.js";
-import { ciWorkflow } from "../src/ci-workflow.js";
-import { createStudioCi, releaseOlder } from "../src/studio-ci.js";
+import { ciWorkflow, releaseOlder } from "../src/ci-workflow.js";
+import { createStudioCi } from "../src/studio-ci.js";
 
 const ROOT = "/work/app";
 const TYPED = "s3cret-value";
