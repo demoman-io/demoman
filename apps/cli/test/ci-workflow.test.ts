@@ -2560,7 +2560,13 @@ describe("the workflow starts nothing, passes named secrets, runs services, and 
   });
 
   it("names no secret and keeps no commented secret lines when there are none", () => {
-    for (const y of [push, deploy, releaseY, dailyY]) {
+    // A deployment's one exception: Vercel's optional bypass secret, empty
+    // and unsent until the repo sets it (its own test above).
+    const bypass = `secrets.VERCEL_AUTOMATION_BYPASS_SECRET`;
+    expect(deploy, "premise: the exception is there to strip").toContain(
+      bypass,
+    );
+    for (const y of [push, deploy.replaceAll(bypass, ""), releaseY, dailyY]) {
       expect(y).not.toContain("secrets.");
       expect(y).not.toContain("# DEMOMAN_SECRET");
       expect(y).not.toContain("Secrets on a fork's pull request");
