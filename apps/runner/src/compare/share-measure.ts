@@ -572,7 +572,12 @@ export function encoderCheck(
   if (typeof used !== "object") {
     return { text: String(used), ok: false, rateControl: "NOT REPORTED" };
   }
-  const { rateControl, ...asked } = used as Record<string, unknown>;
+  // `conversion` is how the frames became Y'CbCr, not a hint asked for.
+  const {
+    rateControl,
+    conversion: _,
+    ...asked
+  } = used as Record<string, unknown>;
   if (typeof rateControl !== "string") {
     return {
       text: `${JSON.stringify(asked)}, and no rate control: the encoder was never opened`,

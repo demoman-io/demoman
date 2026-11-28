@@ -18,22 +18,41 @@ export const BT709_LIMITED = {
   fullRange: false,
 } as const satisfies VideoColorSpaceInit;
 
+/**
+ * The same in full range, for a recording's motion spans alone: only this
+ * Chromium reads them back, drawing each decoded frame onto the export's
+ * canvas, and where that drawing is done on the CPU (no GPU: CI's runners,
+ * the test lanes) libyuv's BT.709 limited-range constants clamp Cb's weight
+ * on blue, so pure blue paints as 243 and pure green carries 11 of blue
+ * (measured 2026-11-28, Chromium 151, the same on SwiftShader on the Mac and
+ * on ubuntu-24.04), and an export made from the span carries it. Full range
+ * paints within 1. Exports stay limited, the range players expect.
+ */
+export const BT709_FULL = {
+  ...BT709_LIMITED,
+  fullRange: true,
+} as const satisfies VideoColorSpaceInit;
+
 const KR = 0.2126;
 const KB = 0.0722;
 const KG = 1 - KR - KB;
-// Y' in [16, 235], Cb and Cr in [16, 240], from 8-bit R'G'B'. Both
-// converters below read these numbers, so they differ only in rounding.
-const Y_SCALE = 219 / 255;
-const C_SCALE = 224 / 255;
-const YR = KR * Y_SCALE;
-const YG = KG * Y_SCALE;
-const YB = KB * Y_SCALE;
-const CBR = (-KR / (2 * (1 - KB))) * C_SCALE;
-const CBG = (-KG / (2 * (1 - KB))) * C_SCALE;
-const CBB = 0.5 * C_SCALE;
-const CRR = 0.5 * C_SCALE;
-const CRG = (-KG / (2 * (1 - KR))) * C_SCALE;
-const CRB = (-KB / (2 * (1 - KR))) * C_SCALE;
+
+/**
+ * Code values from 8-bit R'G'B' (code = offset + dot(weights, rgb)): Y' in
+ * [16, 235] and Cb, Cr in [16, 240] in limited range, all in [0, 255] in
+ * full. Both converters below read these numbers, so they differ only in
+ * rounding.
+ */
+function matrix(fullRange: boolean) {
+  const y = fullRange ? 1 : 219 / 255;
+  const c = fullRange ? 1 : 224 / 255;
+  return {
+    yOffset: fullRange ? 0 : 16,
+    y: [KR * y, KG * y, KB * y],
+    cb: [(-KR / (2 * (1 - KB))) * c, (-KG / (2 * (1 - KB))) * c, 0.5 * c],
+    cr: [0.5 * c, (-KG / (2 * (1 - KR))) * c, (-KB / (2 * (1 - KR))) * c],
+  } as const;
+}
 
 /** Bytes an NV12 frame of this size takes: Y, then Cb and Cr interleaved. */
 export function nv12Size(width: number, height: number): number {
@@ -42,16 +61,22 @@ export function nv12Size(width: number, height: number): number {
 
 /**
  * Packed RGBX (4 bytes a pixel, the fourth ignored) to NV12 in
- * `BT709_LIMITED`, written into `out` (`nv12Size` bytes, planes tight).
- * Chroma is the mean of each 2x2 block; an odd last column or row repeats
- * its edge pixel.
+ * `BT709_LIMITED`, or `BT709_FULL` with `fullRange`, written into `out`
+ * (`nv12Size` bytes, planes tight). Chroma is the mean of each 2x2 block;
+ * an odd last column or row repeats its edge pixel.
  */
 export function rgbxToNv12Bt709(
   rgbx: Uint8Array,
   width: number,
   height: number,
   out: Uint8Array,
+  fullRange = false,
 ): void {
+  const m = matrix(fullRange);
+  const Y0 = m.yOffset + 0.5;
+  const [YR, YG, YB] = m.y;
+  const [CBR, CBG, CBB] = m.cb;
+  const [CRR, CRG, CRB] = m.cr;
   const cw = (width + 1) >> 1;
   const uvAt = width * height;
   for (let y = 0; y < height; y += 2) {
@@ -77,24 +102,41 @@ export function rgbxToNv12Bt709(
       const r3 = rgbx[d] as number;
       const g3 = rgbx[d + 1] as number;
       const b3 = rgbx[d + 2] as number;
-      // Every value lands in [16, 240], so `+ 0.5 | 0` rounds.
-      out[row0 + x] = (16.5 + YR * r0 + YG * g0 + YB * b0) | 0;
-      out[row0 + x1] = (16.5 + YR * r1 + YG * g1 + YB * b1) | 0;
-      out[row1 + x] = (16.5 + YR * r2 + YG * g2 + YB * b2) | 0;
-      out[row1 + x1] = (16.5 + YR * r3 + YG * g3 + YB * b3) | 0;
+      // Every value is at least 0, so `+ 0.5 | 0` rounds; full-range
+      // chroma can round up to 256, which `Math.min` keeps a byte.
+      out[row0 + x] = (Y0 + YR * r0 + YG * g0 + YB * b0) | 0;
+      out[row0 + x1] = (Y0 + YR * r1 + YG * g1 + YB * b1) | 0;
+      out[row1 + x] = (Y0 + YR * r2 + YG * g2 + YB * b2) | 0;
+      out[row1 + x1] = (Y0 + YR * r3 + YG * g3 + YB * b3) | 0;
       const r = (r0 + r1 + r2 + r3) / 4;
       const g = (g0 + g1 + g2 + g3) / 4;
       const bl = (b0 + b1 + b2 + b3) / 4;
       const ci = crow + x;
-      out[ci] = (128.5 + CBR * r + CBG * g + CBB * bl) | 0;
-      out[ci + 1] = (128.5 + CRR * r + CRG * g + CRB * bl) | 0;
+      out[ci] = Math.min(255, (128.5 + CBR * r + CBG * g + CBB * bl) | 0);
+      out[ci + 1] = Math.min(255, (128.5 + CRR * r + CRG * g + CRB * bl) | 0);
     }
   }
 }
 
 /**
- * Turns drawn canvases into NV12 in `BT709_LIMITED`, in the order given.
- * A returned buffer is the converter's own, valid until its next call.
+ * Composites RGBA (not premultiplied) over black in place, as an encoder
+ * that drops alpha did; opaque pixels are left as they are.
+ */
+export function overBlack(rgba: Uint8Array): void {
+  for (let i = 3; i < rgba.length; i += 4) {
+    const a = rgba[i] as number;
+    if (a === 255) continue;
+    rgba[i - 3] = ((rgba[i - 3] as number) * a + 127) / 255;
+    rgba[i - 2] = ((rgba[i - 2] as number) * a + 127) / 255;
+    rgba[i - 1] = ((rgba[i - 1] as number) * a + 127) / 255;
+  }
+}
+
+/**
+ * Turns drawn canvases into NV12 in `BT709_LIMITED` (`BT709_FULL` when made
+ * with `fullRange`), in the order given,
+ * any transparency composited over black. A returned buffer is the
+ * converter's own, valid until its next call.
  */
 export interface Bt709Converter {
   /** `"gpu"`: a WebGL2 pass. `"cpu"`: `rgbxToNv12Bt709` on a copy, with
@@ -106,6 +148,9 @@ export interface Bt709Converter {
   push(canvas: OffscreenCanvas): Promise<Uint8Array | null>;
   /** The frame still converting, or null when there is none. */
   flush(): Promise<Uint8Array | null>;
+  /** Lets go of what it holds (the GPU pass's context and its buffers);
+   *  the converter is not used again. */
+  dispose(): void;
 }
 
 /**
@@ -116,47 +161,52 @@ export interface Bt709Converter {
  * WebGL2 pass read back at once ~8 ms, doubling an export; read back a frame
  * later, the GPU's work overlaps the next frame's drawing, as the encoder's
  * own conversion did. A runner without a GPU draws on the CPU, where the
- * copy is cheap.
+ * copy is cheap, so a WebGL2 that is itself software (SwiftShader) is not
+ * used.
  */
 export function createBt709Converter(
   width: number,
   height: number,
+  fullRange: boolean,
 ): Bt709Converter {
   // Slower, never wrong: a GPU pass that cannot be set up costs speed, and
   // `kind` says why.
   let why: string;
   try {
-    const gpu = gpuConverter(width, height);
+    const gpu = gpuBt709Converter(width, height, fullRange, false);
     if (typeof gpu !== "string") return gpu;
     why = gpu;
   } catch (error) {
     why = error instanceof Error ? error.message : String(error);
   }
-  return cpuConverter(width, height, why);
+  return cpuConverter(width, height, fullRange, why);
 }
 
 function cpuConverter(
   width: number,
   height: number,
+  fullRange: boolean,
   why: string,
 ): Bt709Converter {
-  const rgbx = new Uint8Array(width * height * 4);
+  const rgba = new Uint8Array(width * height * 4);
   const out = new Uint8Array(nv12Size(width, height));
   return {
     kind: `cpu (${why})`,
     async push(canvas) {
       const drawn = new VideoFrame(canvas, { timestamp: 0 });
       try {
-        await drawn.copyTo(rgbx, { format: "RGBX", colorSpace: "srgb" });
+        await drawn.copyTo(rgba, { format: "RGBA", colorSpace: "srgb" });
       } finally {
         drawn.close();
       }
-      rgbxToNv12Bt709(rgbx, width, height, out);
+      overBlack(rgba);
+      rgbxToNv12Bt709(rgba, width, height, out, fullRange);
       return out;
     },
     async flush() {
       return null;
     },
+    dispose() {},
   };
 }
 
@@ -165,18 +215,20 @@ in vec2 p;
 void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
 
 const f = (n: number) => n.toFixed(10);
+const vec = (w: readonly number[]) => `vec3(${w.map(f).join(", ")})`;
 // texelFetch at the fragment's own texel: framebuffer row 0 is texture row
 // 0 is the canvas's top row, and readPixels hands rows back from row 0, so
-// nothing flips. Codes are written as code/255 into unorm8 targets.
-const LUMA = `#version 300 es
+// nothing flips. Codes are written as code/255 into unorm8 targets, which
+// clamp.
+const lumaShader = (m: ReturnType<typeof matrix>) => `#version 300 es
 precision highp float;
 uniform sampler2D t;
 out vec4 o;
 void main() {
   vec3 c = texelFetch(t, ivec2(gl_FragCoord.xy), 0).rgb * 255.0;
-  o = vec4((16.0 + dot(c, vec3(${f(YR)}, ${f(YG)}, ${f(YB)}))) / 255.0, 0.0, 0.0, 1.0);
+  o = vec4((${f(m.yOffset)} + dot(c, ${vec(m.y)})) / 255.0, 0.0, 0.0, 1.0);
 }`;
-const CHROMA = `#version 300 es
+const chromaShader = (m: ReturnType<typeof matrix>) => `#version 300 es
 precision highp float;
 uniform sampler2D t;
 uniform ivec2 last;
@@ -187,19 +239,52 @@ void main() {
   vec3 c = (texelFetch(t, a, 0).rgb + texelFetch(t, ivec2(b.x, a.y), 0).rgb
     + texelFetch(t, ivec2(a.x, b.y), 0).rgb + texelFetch(t, b, 0).rgb) * (255.0 / 4.0);
   o = vec4(
-    (128.0 + dot(c, vec3(${f(CBR)}, ${f(CBG)}, ${f(CBB)}))) / 255.0,
-    (128.0 + dot(c, vec3(${f(CRR)}, ${f(CRG)}, ${f(CRB)}))) / 255.0,
+    (128.0 + dot(c, ${vec(m.cb)})) / 255.0,
+    (128.0 + dot(c, ${vec(m.cr)})) / 255.0,
     0.0, 1.0);
 }`;
 
-/** The GPU pass, or why this page cannot run it. */
-function gpuConverter(width: number, height: number): Bt709Converter | string {
+/**
+ * The GPU pass, or why this page will not run it. `software` takes a WebGL2
+ * that is itself drawn on the CPU (the tests, which check the shaders
+ * wherever they run).
+ */
+export function gpuBt709Converter(
+  width: number,
+  height: number,
+  fullRange: boolean,
+  software: boolean,
+): Bt709Converter | string {
   const gl = new OffscreenCanvas(1, 1).getContext("webgl2", {
     antialias: false,
     depth: false,
     premultipliedAlpha: false,
   });
   if (gl === null) return "no WebGL2 context";
+  const release = () => gl.getExtension("WEBGL_lose_context")?.loseContext();
+  try {
+    const made = setUp(gl, width, height, fullRange, software);
+    if (typeof made === "string") release();
+    return made;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+function setUp(
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+  fullRange: boolean,
+  software: boolean,
+): Bt709Converter | string {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = String(
+    gl.getParameter(info === null ? gl.RENDERER : info.UNMASKED_RENDERER_WEBGL),
+  );
+  if (!software && /swiftshader|llvmpipe|software/i.test(renderer))
+    return `WebGL2 is drawn on the CPU here: ${renderer}`;
   const program = (fragment: string) => {
     const p = gl.createProgram();
     for (const [type, source] of [
@@ -220,8 +305,9 @@ function gpuConverter(width: number, height: number): Bt709Converter | string {
       throw new Error(`bt709: program: ${gl.getProgramInfoLog(p)}`);
     return p;
   };
-  const luma = program(LUMA);
-  const chroma = program(CHROMA);
+  const m = matrix(fullRange);
+  const luma = program(lumaShader(m));
+  const chroma = program(chromaShader(m));
   const cw = (width + 1) >> 1;
   const ch = (height + 1) >> 1;
   gl.useProgram(chroma);
@@ -264,6 +350,8 @@ function gpuConverter(width: number, height: number): Bt709Converter | string {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+  // Over black, as `overBlack` composites the CPU pass's copy.
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   const size = nv12Size(width, height);
   const pack = gl.createBuffer();
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
@@ -326,5 +414,8 @@ function gpuConverter(width: number, height: number): Bt709Converter | string {
       return ready;
     },
     flush: collect,
+    dispose() {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    },
   };
 }

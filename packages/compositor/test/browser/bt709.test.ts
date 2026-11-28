@@ -1,11 +1,13 @@
 import { ALL_FORMATS, BufferSource, Input, VideoSampleSink } from "mediabunny";
 import { describe, expect, it } from "vitest";
 import {
-  createBt709Converter,
+  type Bt709Converter,
+  gpuBt709Converter,
   nv12Size,
+  overBlack,
   rgbxToNv12Bt709,
 } from "../../src/ports/bt709";
-import { createMp4Sink } from "../../src/ports/sink-mp4";
+import { createMp4Sink, ENCODER_USED_GLOBAL } from "../../src/ports/sink-mp4";
 import { LANDSCAPE_1080P } from "../../src/render/target";
 
 const W = 320;
@@ -32,43 +34,57 @@ describe("BT.709 conversion in a browser", () => {
   // The GPU pass and the CPU reference read the same coefficients and
   // differ only in rounding. Red if the shader's matrix, range, orientation
   // or chroma siting drift from `rgbxToNv12Bt709`.
-  it("the GPU pass writes what the CPU reference does, within 1", async () => {
-    const canvas = new OffscreenCanvas(W, H);
-    const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, "#ff2200");
-    g.addColorStop(0.5, "#22ff88");
-    g.addColorStop(1, "#1100ff");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-    // Not symmetric top to bottom, so a flipped read cannot match.
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(10, 10, 60, 30);
-    const rgbx = ctx.getImageData(0, 0, W, H).data;
-    const expected = new Uint8Array(nv12Size(W, H));
-    rgbxToNv12Bt709(new Uint8Array(rgbx.buffer), W, H, expected);
-    // The fixture's premise: many distinct codes, so agreement means
-    // something.
-    expect(new Set(expected).size).toBeGreaterThan(100);
+  it.each([
+    ["limited", false],
+    ["full", true],
+  ])(
+    "the GPU pass writes what the CPU reference does in %s range, within 1",
+    async (_, fullRange) => {
+      const canvas = new OffscreenCanvas(W, H);
+      const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, "#ff2200");
+      g.addColorStop(0.5, "#22ff88");
+      g.addColorStop(1, "#1100ff");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      // Not symmetric top to bottom, so a flipped read cannot match.
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(10, 10, 60, 30);
+      // Half transparent, which both passes composite over black.
+      ctx.clearRect(W - 60, H - 40, 50, 30);
+      ctx.fillStyle = "rgba(40, 200, 255, 0.5)";
+      ctx.fillRect(W - 60, H - 40, 50, 30);
+      const rgba = new Uint8Array(ctx.getImageData(0, 0, W, H).data.buffer);
+      expect(rgba[((H - 30) * W + W - 40) * 4 + 3]).toBe(128);
+      overBlack(rgba);
+      const expected = new Uint8Array(nv12Size(W, H));
+      rgbxToNv12Bt709(rgba, W, H, expected, fullRange);
+      // The fixture's premise: many distinct codes, so agreement means
+      // something.
+      expect(new Set(expected).size).toBeGreaterThan(100);
 
-    const converter = createBt709Converter(W, H);
-    // This lane's Chromium has WebGL2; if it stops having it, the GPU pass
-    // goes untested, and that is said here, not passed over.
-    expect(converter.kind).toBe("gpu");
-    expect(await converter.push(canvas)).toBeNull();
-    const got = await converter.flush();
-    expect(got).not.toBeNull();
-    let worst = 0;
-    for (let i = 0; i < expected.length; i++)
-      worst = Math.max(
+      // Software WebGL2 too: the shaders are what is under test, and a lane
+      // without WebGL2 at all fails here rather than passing over them.
+      const made = gpuBt709Converter(W, H, fullRange, true);
+      expect(typeof made, `no GPU pass: ${made}`).toBe("object");
+      const converter = made as Bt709Converter;
+      expect(await converter.push(canvas)).toBeNull();
+      const got = await converter.flush();
+      converter.dispose();
+      expect(got).not.toBeNull();
+      let worst = 0;
+      for (let i = 0; i < expected.length; i++)
+        worst = Math.max(
+          worst,
+          Math.abs(((got as Uint8Array)[i] ?? 0) - (expected[i] ?? 0)),
+        );
+      expect(
         worst,
-        Math.abs(((got as Uint8Array)[i] ?? 0) - (expected[i] ?? 0)),
-      );
-    expect(
-      worst,
-      "largest code difference, GPU against CPU",
-    ).toBeLessThanOrEqual(1);
-  });
+        "largest code difference, GPU against CPU",
+      ).toBeLessThanOrEqual(1);
+    },
+  );
 
   // What the issue asked: the file says BT.709 limited, and a decoded
   // swatch carries BT.709's codes, not BT.601's.
@@ -83,6 +99,12 @@ describe("BT.709 conversion in a browser", () => {
     const canvas = swatches();
     for (let i = 0; i < 10; i++) await sink.addFrame(canvas, i / 30, 1 / 30);
     const bytes = await sink.finish();
+    // Red if the canvas went to the encoder as RGB, whose matrix the
+    // machine picks (on a Mac BT.709 too, so the codes below alone would
+    // not tell).
+    expect(
+      (globalThis as Record<string, unknown>)[ENCODER_USED_GLOBAL],
+    ).toMatchObject({ conversion: expect.stringMatching(/^(gpu|cpu \()/) });
 
     const input = new Input({
       formats: ALL_FORMATS,
@@ -130,6 +152,51 @@ describe("BT.709 conversion in a browser", () => {
         off,
         `${name} decoded as ${yuv.join(",")}, BT.709 is ${bt709.join(",")}`,
       ).toBeLessThanOrEqual(3);
+    });
+  }, 60_000);
+
+  // Why spans are full range: this lane paints on the CPU, as CI's
+  // runners do, and a span is read back by drawing it. Red if a full-range
+  // span stops painting its swatches back (a sink that ignores the hint, or
+  // a Chromium whose painter changes).
+  it("a full-range span paints its swatches back within 2", async () => {
+    const target = {
+      ...LANDSCAPE_1080P,
+      width: W,
+      height: H,
+      bitrate: 4_000_000,
+      encoder: { fullRange: true as const },
+    };
+    const sink = createMp4Sink(target);
+    const canvas = swatches();
+    for (let i = 0; i < 10; i++) await sink.addFrame(canvas, i / 30, 1 / 30);
+    const input = new Input({
+      formats: ALL_FORMATS,
+      source: new BufferSource(await sink.finish()),
+    });
+    const track = await input.getPrimaryVideoTrack();
+    expect((await track?.getDecoderConfig())?.colorSpace).toMatchObject({
+      matrix: "bt709",
+      fullRange: true,
+    });
+    const sample = await new VideoSampleSink(track as never).getSample(5 / 30);
+    const frame = sample?.toVideoFrame() as VideoFrame;
+    sample?.close();
+    const paint = new OffscreenCanvas(W, H);
+    const ctx = paint.getContext("2d") as OffscreenCanvasRenderingContext2D;
+    ctx.drawImage(frame, 0, 0);
+    frame.close();
+    SWATCHES.forEach(([name, colour], i) => {
+      const want = [1, 3, 5].map((k) =>
+        Number.parseInt(colour.slice(k, k + 2), 16),
+      );
+      const x = Math.round(((i + 0.5) * W) / 4);
+      const got = [...ctx.getImageData(x, H / 2, 1, 1).data.slice(0, 3)];
+      const off = Math.max(...want.map((v, k) => Math.abs(v - (got[k] ?? 0))));
+      expect(
+        off,
+        `${name} painted as ${got.join(",")}, drawn as ${want.join(",")}`,
+      ).toBeLessThanOrEqual(2);
     });
   }, 60_000);
 });

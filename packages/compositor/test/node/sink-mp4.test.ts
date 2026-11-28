@@ -31,6 +31,9 @@ const muxer = vi.hoisted(() => ({
 const converter = vi.hoisted(() => ({
   /** Set to make `flush` lose the frame it holds. */
   loseLast: false,
+  /** Set to make `push` throw. */
+  failPush: false,
+  disposed: 0,
 }));
 vi.mock("../../src/ports/bt709", () => ({
   BT709_LIMITED: { matrix: "bt709" },
@@ -39,6 +42,7 @@ vi.mock("../../src/ports/bt709", () => ({
     return {
       kind: "gpu",
       async push(canvas: { id?: number }) {
+        if (converter.failPush) throw new Error("readback refused");
         const ready = held;
         held = new Uint8Array([canvas.id ?? 0]);
         return ready;
@@ -47,6 +51,9 @@ vi.mock("../../src/ports/bt709", () => ({
         const ready = converter.loseLast ? null : held;
         held = null;
         return ready;
+      },
+      dispose() {
+        converter.disposed += 1;
       },
     };
   },
@@ -165,6 +172,36 @@ describe("createMp4Sink.finish", () => {
     } finally {
       converter.loseLast = false;
     }
+  });
+
+  // The GPU pass holds a WebGL2 context and frame-sized buffers: red if a
+  // finished or failed sink keeps them.
+  it("lets the converter go at finish, and when a frame fails", async () => {
+    muxer.buffer = new Uint8Array([1]).buffer;
+    converter.disposed = 0;
+    const done = createMp4Sink(LANDSCAPE_1080P);
+    await done.addFrame(canvas(), 0, 1 / 30);
+    expect(converter.disposed).toBe(0);
+    await done.finish();
+    expect(converter.disposed).toBe(1);
+    const failing = createMp4Sink(LANDSCAPE_1080P);
+    converter.failPush = true;
+    try {
+      await expect(failing.addFrame(canvas(), 0, 1 / 30)).rejects.toThrow(
+        /readback refused/,
+      );
+    } finally {
+      converter.failPush = false;
+    }
+    expect(converter.disposed).toBe(2);
+  });
+
+  it("refuses a frame of another size, naming both", async () => {
+    const sink = createMp4Sink(LANDSCAPE_1080P);
+    await sink.addFrame(canvas(), 0, 1 / 30);
+    await expect(
+      sink.addFrame({ width: 6, height: 2 } as never, 1 / 30, 1 / 30),
+    ).rejects.toThrow("frame size changed from 4x2 to 6x2");
   });
 
   it("records the conversion that ran once a frame is in", async () => {

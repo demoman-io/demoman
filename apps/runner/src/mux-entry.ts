@@ -20,7 +20,12 @@
  * every real replay run for a codepath no run ever calls. The probe now
  * lives in `decode-probe-entry.ts`, its own bundle, which no run injects.
  */
-import { createMp4Sink, type RenderTarget } from "@demoman/compositor";
+import {
+  createMp4Sink,
+  ENCODER_USED_GLOBAL,
+  type EncoderUsed,
+  type RenderTarget,
+} from "@demoman/compositor";
 import { MUX_ENTRY_GLOBAL } from "./entry-globals.js";
 
 /** One parked frame, described rather than carried: `url` is a same-origin
@@ -50,7 +55,11 @@ export interface MuxSpanManifest {
 }
 
 export interface MuxEntry {
-  muxSpan(manifest: MuxSpanManifest): Promise<{ byteLength: number }>;
+  /** `conversion`: how the span's frames became Y'CbCr
+   *  (`EncoderUsed.conversion`). */
+  muxSpan(
+    manifest: MuxSpanManifest,
+  ): Promise<{ byteLength: number; conversion: string }>;
   /** `packages/compositor/scripts/render-fixture.ts`'s `readChunk`
    *  transport, reused: the finished mp4 can be tens of megabytes, so node
    *  pulls it back in bounded base64 slices instead of risking the same
@@ -71,7 +80,7 @@ const RENDER_TARGET_DEFAULTS = {
 
 async function muxSpan(
   manifest: MuxSpanManifest,
-): Promise<{ byteLength: number }> {
+): Promise<{ byteLength: number; conversion: string }> {
   const target: RenderTarget = {
     ...RENDER_TARGET_DEFAULTS,
     width: manifest.width,
@@ -82,7 +91,9 @@ async function muxSpan(
     // Mac, GPU on headless too, otherwise muxes on VideoToolbox (CABAC, a
     // span's SPS read on 2026-11-28) and a runner without a GPU on
     // openh264, so one script's spans differ by machine.
-    encoder: { hardwareAcceleration: "prefer-software" },
+    // Full range: only this Chromium reads a span back, and it paints full
+    // range exactly on the CPU (`BT709_FULL` says why).
+    encoder: { hardwareAcceleration: "prefer-software", fullRange: true },
   };
   const sink = createMp4Sink(target);
   const canvas = new OffscreenCanvas(manifest.width, manifest.height);
@@ -119,7 +130,13 @@ async function muxSpan(
   // span with no usable frames throws here rather than handing back a
   // deliverable nobody produced.
   output = await sink.finish();
-  return { byteLength: output.byteLength };
+  const used = (globalThis as Record<string, unknown>)[ENCODER_USED_GLOBAL] as
+    | EncoderUsed
+    | undefined;
+  return {
+    byteLength: output.byteLength,
+    conversion: used?.conversion ?? "not recorded",
+  };
 }
 
 function readChunk(offset: number, length: number): string {

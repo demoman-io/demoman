@@ -81,6 +81,8 @@ describe("share-measure's pure parts", () => {
           quality: 0.5,
           hardwareAcceleration: "prefer-software",
           rateControl: "bitrate 3225600",
+          // Not a hint: red if it is compared as one.
+          conversion: "gpu",
         },
         want,
       ),

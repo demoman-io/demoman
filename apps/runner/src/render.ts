@@ -403,7 +403,7 @@ export async function renderToFiles(input: {
     const split =
       sink === null
         ? `${s(rest)} drawing, encoding and finishing`
-        : `${s(rest - sink.copyMs - sink.encodeMs - sink.finishMs)} drawing, ${s(sink.copyMs)} copying ${sink.frames} frames to the encoder, ${s(sink.encodeMs)} waiting on the encoder, ${s(sink.finishMs)} finishing the file`;
+        : `${s(rest - sink.copyMs - sink.encodeMs - sink.finishMs)} drawing, ${s(sink.copyMs)} copying ${sink.frames} frames to the encoder (converted on ${sink.conversion ?? "no converter"}), ${s(sink.encodeMs)} waiting on the encoder, ${s(sink.finishMs)} finishing the file`;
     times?.note(
       `in page: render ${s(renderMs)}, of it ${s(framesMs)} waiting on ${frameReads} frame reads, ${split} (${facts.rendered.width}x${facts.rendered.height} ${facts.rendered.fps}fps)`,
     );
