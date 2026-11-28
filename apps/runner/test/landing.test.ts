@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  clearBypassCookies,
   fileForLanding,
   fileIsForLanding,
   isDeploymentProtection,
@@ -407,20 +408,30 @@ describe("Vercel's deployment protection", () => {
     expect(v.detail).toContain(
       "myapp-git-feature-team.vercel.app is behind Vercel's deployment protection",
     );
-    expect(v.detail).toContain("no bypass secret was sent");
+    // Asked from a door that never sends the secret: it names the one
+    // that does, rather than to set what this door would not send.
     expect(v.detail).toContain(
-      "Set the VERCEL_AUTOMATION_BYPASS_SECRET secret",
+      "Only `demoman refresh --base-url <origin>` sends VERCEL_AUTOMATION_BYPASS_SECRET",
     );
     // Not the app's sign-in: no signin command can pass it.
     expect(v.detail).not.toContain(CMD);
   });
 
+  it("says the secret was empty where refresh would have sent it", () => {
+    const v = landingVerdict(sentTo(VERCEL_SIGN_IN), [], CMD, "noSecret");
+    if (v.kind !== "signedOut") throw new Error(v.kind);
+    expect(v.detail).toContain(
+      "VERCEL_AUTOMATION_BYPASS_SECRET was empty, so no bypass secret was sent",
+    );
+    expect(v.detail).toContain("a pull request from a fork");
+  });
+
   it("says a secret that was sent did not pass, and one that could not be sent", () => {
     const facts = sentTo(VERCEL_SIGN_IN);
-    const sent = landingVerdict(facts, [], CMD, "sent");
+    const sent = landingVerdict(facts, [], CMD, { sent: 401, cookies: [] });
     if (sent.kind !== "signedOut") throw new Error(sent.kind);
     expect(sent.detail).toContain(
-      "though VERCEL_AUTOMATION_BYPASS_SECRET was sent",
+      "though VERCEL_AUTOMATION_BYPASS_SECRET was sent and the deployment answered it with 401",
     );
     const failed = landingVerdict(facts, [], CMD, { failed: "ECONNRESET" });
     if (failed.kind !== "signedOut") throw new Error(failed.kind);
@@ -483,14 +494,19 @@ describe("Vercel's deployment protection", () => {
     it("sends the secret once, to the deployment alone, and the cookie lets the app through", async () => {
       await browser.context.clearCookies();
       seen().length = 0;
-      expect(
-        await sendProtectionBypass(browser.context, { origin, secret: SECRET }),
-      ).toBe("sent");
+      const sent = await sendProtectionBypass(browser.context, {
+        origin,
+        secret: SECRET,
+      });
+      expect(sent).toEqual({
+        sent: 307,
+        cookies: [{ name: "_vercel_jwt", domain: "127.0.0.1" }],
+      });
       await browser.page.goto(`${origin}/app`);
       await browser.page.waitForLoadState("networkidle");
       const facts = await readLandingFacts(browser.page, `${origin}/app`);
       expect(facts.protectionPage, await browser.page.content()).toBe(false);
-      expect(landingVerdict(facts, [], CMD, "sent").kind).toBe("go");
+      expect(landingVerdict(facts, [], CMD, sent).kind).toBe("go");
       expect(
         seen().filter((s) => s.bypass !== null),
         JSON.stringify(seen()),
@@ -503,25 +519,41 @@ describe("Vercel's deployment protection", () => {
       ).toBe(true);
     });
 
+    it("takes the bypass cookie back out, and only it, before storage is saved", async () => {
+      await browser.context.clearCookies();
+      await browser.context.addCookies([
+        { name: "app_session", value: "keep", url: origin },
+      ]);
+      const sent = await sendProtectionBypass(browser.context, {
+        origin,
+        secret: SECRET,
+      });
+      // Premise: the bypass set its cookie beside the app's own.
+      expect(
+        (await browser.context.cookies(origin)).map((c) => c.name).sort(),
+      ).toEqual(["_vercel_jwt", "app_session"]);
+      await clearBypassCookies(browser.context, sent);
+      expect(
+        (await browser.context.cookies(origin)).map((c) => c.name),
+      ).toEqual(["app_session"]);
+    });
+
     it("leaves a wrong secret at the protection page, said as sent", async () => {
       await browser.context.clearCookies();
-      expect(
-        await sendProtectionBypass(browser.context, {
-          origin,
-          secret: "not-it",
-        }),
-      ).toBe("sent");
+      const sent = await sendProtectionBypass(browser.context, {
+        origin,
+        secret: "not-it",
+      });
+      expect(sent).toEqual({ sent: 401, cookies: [] });
       await browser.page.goto(`${origin}/app`);
       const v = landingVerdict(
         await readLandingFacts(browser.page, `${origin}/app`),
         [],
         CMD,
-        "sent",
+        sent,
       );
       if (v.kind !== "signedOut") throw new Error(v.kind);
-      expect(v.detail).toContain(
-        "though VERCEL_AUTOMATION_BYPASS_SECRET was sent",
-      );
+      expect(v.detail).toContain("the deployment answered it with 401");
     });
 
     it("returns why it could not send, never the secret", async () => {
@@ -533,8 +565,8 @@ describe("Vercel's deployment protection", () => {
         origin: `http://127.0.0.1:${port}`,
         secret: SECRET,
       });
-      if (typeof out !== "object")
-        throw new Error(`expected a failure, got ${out}`);
+      if (typeof out !== "object" || !("failed" in out))
+        throw new Error(`expected a failure, got ${JSON.stringify(out)}`);
       expect(out.failed).toMatch(/ECONNREFUSED/);
       expect(out.failed).not.toContain(SECRET);
     });

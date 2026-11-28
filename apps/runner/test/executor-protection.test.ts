@@ -44,12 +44,9 @@ const run = async (secret: string | undefined) => {
     home,
     headless: true,
     log: () => undefined,
-    env: {
-      ...process.env,
-      ...(secret === undefined
-        ? {}
-        : { VERCEL_AUTOMATION_BYPASS_SECRET: secret }),
-    },
+    // Set either way: an outer VERCEL_AUTOMATION_BYPASS_SECRET must not
+    // stand in for "none set".
+    env: { ...process.env, VERCEL_AUTOMATION_BYPASS_SECRET: secret ?? "" },
     protectionOrigin: deployment.origin,
   });
   const out = await executor.request("run", {
@@ -81,7 +78,9 @@ it("stops on the protection page before any frame, naming it, with no secret set
   expect(report.stopped?.detail).toContain(
     "is behind Vercel's deployment protection",
   );
-  expect(report.stopped?.detail).toContain("no bypass secret was sent");
+  expect(report.stopped?.detail).toContain(
+    "VERCEL_AUTOMATION_BYPASS_SECRET was empty, so no bypass secret was sent",
+  );
   expect(report.landing).toEqual({ protected: "vercel" });
   expect(report.provenance?.takeId ?? null).toBeNull();
   expect(await readdir(join(home, "takes")).catch(() => [])).toEqual([]);
@@ -112,6 +111,34 @@ it("says a secret that was sent and did not pass", async () => {
   const { report } = await run("not-this-projects-secret");
   expect(report.stopped?.reason, JSON.stringify(report)).toBe("signedOut");
   expect(report.stopped?.detail).toContain(
-    "though VERCEL_AUTOMATION_BYPASS_SECRET was sent",
+    "though VERCEL_AUTOMATION_BYPASS_SECRET was sent and the deployment answered it with 401",
   );
+}, 120_000);
+
+it("answers a snapshot of the protection page as protection, naming the door that sends the secret", async () => {
+  home = await mkdtemp(join(tmpdir(), "demoman-protection-"));
+  // Snapshot never sends the secret, set or not.
+  executor = createLocalExecutor({
+    wallpapersDir: WALLPAPERS_DIR,
+    home,
+    headless: true,
+    log: () => undefined,
+    env: { ...process.env, VERCEL_AUTOMATION_BYPASS_SECRET: SECRET },
+  });
+  deployment.seen.length = 0;
+  const out = await executor.request("snapshot", {
+    url: `${deployment.origin}/app`,
+  });
+  expect(out.ok, JSON.stringify(out)).toBe(true);
+  const value = (
+    out as {
+      value: { session: string; sessionDetail: string; protection?: string };
+    }
+  ).value;
+  expect(value.session).toBe("signedOut");
+  expect(value.protection).toBe("vercel");
+  expect(value.sessionDetail).toContain(
+    "Only `demoman refresh --base-url <origin>` sends",
+  );
+  expect(deployment.seen.every((s) => s.bypass === null)).toBe(true);
 }, 120_000);

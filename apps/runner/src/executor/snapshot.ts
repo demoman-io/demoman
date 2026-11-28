@@ -108,6 +108,7 @@ export async function snapshotOp(
   if (!outcome.ok) return outcome;
   let session: "saved" | "none" | "signedOut" | "unchecked";
   let sessionDetail: string | null = null;
+  let protection: "vercel" | undefined;
   try {
     const verdict = landingVerdict(
       await readLandingFacts(page, url),
@@ -117,6 +118,7 @@ export async function snapshotOp(
     if (verdict.kind === "signedOut") {
       session = "signedOut";
       sessionDetail = verdict.detail;
+      if (verdict.protection === true) protection = "vercel";
     } else {
       session = verdict.saved ? "saved" : "none";
     }
@@ -130,6 +132,8 @@ export async function snapshotOp(
       ...outcome.value,
       session,
       sessionDetail,
+      // No sign-in passes Vercel's protection: the account is not retried.
+      ...(protection === undefined ? {} : { protection }),
       kits: kitsForSnapshot(await readKits(deps.home)),
     },
   };

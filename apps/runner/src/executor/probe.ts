@@ -84,6 +84,9 @@ export interface ProbeDeps extends PlayDeps {
 export interface ProbeReply extends Snapshot {
   session: "saved" | "none" | "signedOut" | "unchecked";
   sessionDetail: string | null;
+  /** The arrival was Vercel's deployment protection, which no sign-in
+   *  passes (snapshot's field too). */
+  protection?: "vercel";
   kits: SnapshotKits;
   steps: { played: number; of: number };
   stopped: null | {
@@ -236,6 +239,7 @@ export async function probeOp(
   // a step that opens "change password" is not a sign-in wall.
   let session: ProbeReply["session"];
   let sessionDetail: string | null = null;
+  let protection: "vercel" | undefined;
   let landedUrl: string | null = null;
   if (arrival === null) {
     session = "unchecked";
@@ -248,6 +252,7 @@ export async function probeOp(
     if (arrival.verdict.kind === "signedOut") {
       session = "signedOut";
       sessionDetail = arrival.verdict.detail;
+      if (arrival.verdict.protection === true) protection = "vercel";
     } else {
       session = arrival.verdict.saved ? "saved" : "none";
     }
@@ -287,6 +292,7 @@ export async function probeOp(
     size,
     session,
     sessionDetail,
+    ...(protection === undefined ? {} : { protection }),
     kits: kitsForSnapshot(deps.kits),
     steps: { played: completed, of },
     stopped,

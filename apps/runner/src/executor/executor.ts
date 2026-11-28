@@ -197,8 +197,9 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
   // named (refresh's --base-url), never to a script's own target.
   const bypassSecret = env[BYPASS_ENV] ?? "";
   if (bypassSecret !== "") sweep.add(BYPASS_ENV, bypassSecret);
+  // Empty when unset: the landing check then says it was empty.
   const protectionBypass =
-    options.protectionOrigin === undefined || bypassSecret === ""
+    options.protectionOrigin === undefined
       ? undefined
       : { origin: options.protectionOrigin, secret: bypassSecret };
   // The project the client says it opened before the folder it started this
@@ -358,6 +359,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         ? {}
         : { installCommand: options.installCommand }),
       ...(since === undefined ? {} : { reuseSavedSince: since }),
+      ...(protectionBypass === undefined ? {} : { protectionBypass }),
     });
   };
   /** What a walk signs in again with when the session lapses mid-steps:
@@ -1334,10 +1336,12 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       }
     }
     let answer = await take(choice, chosen);
+    // Vercel's protection is answered as it is: no sign-in passes it.
     if (
       chosen !== null &&
       answer.ok &&
-      (answer.value as { session?: unknown }).session === "signedOut"
+      (answer.value as { session?: unknown }).session === "signedOut" &&
+      (answer.value as { protection?: unknown }).protection === undefined
     ) {
       if (signedIn !== undefined) {
         return failure("signInFailed", stillSignedOut(chosen, url));

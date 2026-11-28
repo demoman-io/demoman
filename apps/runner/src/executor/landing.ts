@@ -65,9 +65,15 @@ const PROTECTION_MARKERS =
 export const BYPASS_HEADER = "x-vercel-protection-bypass";
 export const BYPASS_ENV = "VERCEL_AUTOMATION_BYPASS_SECRET";
 
-/** Whether a bypass secret went to the deployment before the run, and what
- *  went wrong when the request did not complete. */
-export type BypassSent = "none" | "sent" | { failed: string };
+/** What became of Vercel's bypass secret before the page was opened:
+ *  this door never sends one (only refresh's --base-url does), it was empty,
+ *  the deployment answered it with `sent` and set `cookies`, or the request
+ *  could not be made. */
+export type BypassSent =
+  | "notOffered"
+  | "noSecret"
+  | { sent: number; cookies: { name: string; domain: string }[] }
+  | { failed: string };
 
 /**
  * Asks the deployment for Vercel's bypass cookie: one request to `origin`,
@@ -81,7 +87,11 @@ export async function sendProtectionBypass(
   context: BrowserContext,
   bypass: { origin: string; secret: string },
 ): Promise<BypassSent> {
+  if (bypass.secret === "") return "noSecret";
   try {
+    const key = (c: { name: string; domain: string; value: string }) =>
+      `${c.name}\t${c.domain}\t${c.value}`;
+    const before = new Set((await context.cookies(bypass.origin)).map(key));
     const r = await context.request.get(bypass.origin, {
       headers: {
         [BYPASS_HEADER]: bypass.secret,
@@ -90,12 +100,30 @@ export async function sendProtectionBypass(
       maxRedirects: 0,
       timeout: SETTLE_MS * 2,
     });
+    const sent = r.status();
     await r.dispose();
-    return "sent";
+    const cookies = (await context.cookies(bypass.origin))
+      .filter((c) => !before.has(key(c)))
+      .map((c) => ({ name: c.name, domain: c.domain }));
+    return { sent, cookies };
   } catch (error) {
     // Playwright's call log lists the request's headers: the secret is
     // never in what is said, whoever says it.
     return { failed: messageOf(error).split(bypass.secret).join("{secret}") };
+  }
+}
+
+/** Takes the cookies the bypass set back out of the context, before its
+ *  storage is saved: a saved session never holds a credential the secret
+ *  bought, which would pass protection after the secret is rotated. Throws
+ *  what the browser throws; the caller then saves nothing. */
+export async function clearBypassCookies(
+  context: BrowserContext,
+  bypass: BypassSent,
+): Promise<void> {
+  if (typeof bypass !== "object" || !("sent" in bypass)) return;
+  for (const { name, domain } of bypass.cookies) {
+    await context.clearCookies({ name, domain });
   }
 }
 
@@ -219,11 +247,15 @@ export function isDeploymentProtection(facts: LandingFacts): boolean {
 const protectionDetail = (facts: LandingFacts, bypass: BypassSent): string => {
   const { host } = where(facts.askedUrl);
   const what = `${host} is behind Vercel's deployment protection: this browser was shown Vercel's ${facts.protectionPage ? "protection page" : "sign-in"} instead of the app`;
-  if (bypass === "none") {
-    return `${what}, and no bypass secret was sent. Set the ${BYPASS_ENV} secret to the project's Protection Bypass for Automation secret (Vercel: Settings → Deployment Protection), then run again.`;
+  const set = `Set it to the project's Protection Bypass for Automation secret (Vercel: Settings → Deployment Protection), then run again.`;
+  if (bypass === "notOffered") {
+    return `${what}. Only \`demoman refresh --base-url <origin>\` sends ${BYPASS_ENV}, to that origin alone: record the deployment that way, or record one that is not protected.`;
   }
-  if (bypass === "sent") {
-    return `${what}, though ${BYPASS_ENV} was sent: it is not this project's secret, or it was regenerated since. Set it to the secret the project's Deployment Protection settings show now, then run again.`;
+  if (bypass === "noSecret") {
+    return `${what}, and ${BYPASS_ENV} was empty, so no bypass secret was sent. ${set} GitHub gives no secrets to a pull request from a fork.`;
+  }
+  if ("sent" in bypass) {
+    return `${what}, though ${BYPASS_ENV} was sent and the deployment answered it with ${bypass.sent}: it is not this project's secret, or it was regenerated since. ${set}`;
   }
   return `${what}: the request that sends ${BYPASS_ENV} failed (${bypass.failed}).`;
 };
@@ -244,7 +276,7 @@ export function landingVerdict(
   facts: LandingFacts,
   files: readonly SessionFile[],
   signinCommand: string,
-  bypass: BypassSent = "none",
+  bypass: BypassSent = "notOffered",
 ): LandingVerdict {
   const site = siteOf(facts.landedUrl);
   // First: the protection page shows a password field, and no session file

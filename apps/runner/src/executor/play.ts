@@ -256,9 +256,9 @@ export async function prepareStage(
   // walk's.
   const bypass =
     deps.protectionBypass === undefined
-      ? "none"
+      ? "notOffered"
       : await sendProtectionBypass(launched.context, deps.protectionBypass);
-  if (typeof bypass === "object") {
+  if (typeof bypass === "object" && "failed" in bypass) {
     log(`the deployment protection bypass was not sent: ${bypass.failed}`);
   }
 
@@ -752,9 +752,18 @@ export async function playOnStage(
       };
     }
     if (facts !== null) {
-      const stoppedOn = signedOutMidRun(facts, sessions, deps.signinCommand);
+      const stoppedOn = signedOutMidRun(
+        facts,
+        sessions,
+        deps.signinCommand,
+        prepared.bypass,
+      );
       if (stoppedOn.kind === "signedOut") {
-        if (deps.account === undefined) {
+        // No sign-in passes Vercel's protection: said, not signed in again.
+        if (stoppedOn.protection) {
+          signedOutAfter = stoppedOn.detail;
+          landingNote ??= { protected: "vercel" };
+        } else if (deps.account === undefined) {
           signedOutAfter = stoppedOn.detail;
         } else {
           // Launch C2: the repo's steps sign in again now, so the agent's
@@ -903,21 +912,27 @@ function ownStop(result: AuthoredResult, why: string): string {
  * file: its RECORDED sign-in page, or — when it recorded none (`signInUrl`
  * null) — `landingVerdict`'s password-field rule. A password field anywhere
  * else is an in-app page (change password, sudo mode): the run's own stop
- * stands and its take is kept.
+ * stands and its take is kept. Vercel's deployment protection is said with
+ * or without a file: none passes it.
  */
 function signedOutMidRun(
   facts: LandingFacts,
   files: readonly SessionFile[],
   signinCommand: string,
+  bypass: BypassSent,
 ):
-  | { kind: "signedOut"; detail: string }
+  | { kind: "signedOut"; detail: string; protection?: true }
   | { kind: "passwordPage"; site: string; signInUrl: string }
   | { kind: "no" } {
+  const first = landingVerdict(facts, files, signinCommand, bypass);
+  if (first.kind === "signedOut" && first.protection === true) {
+    return { kind: "signedOut", detail: first.detail, protection: true };
+  }
   const file = fileForLanding(facts, files);
   if (file === undefined || !fileIsForLanding(facts, file)) {
     return { kind: "no" };
   }
-  const verdict = landingVerdict(facts, files, signinCommand);
+  const verdict = first;
   if (verdict.kind !== "signedOut") return { kind: "no" };
   if (file.signInUrl === null || samePage(facts.landedUrl, file.signInUrl)) {
     return { kind: "signedOut", detail: verdict.detail };
