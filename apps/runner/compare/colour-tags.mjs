@@ -14,8 +14,9 @@
 //   - ffprobe's pix_fmt and color_* fields, and the SPS VUI ffmpeg's
 //     trace_headers reads out of the bitstream itself;
 // and for the export only, decoded in this Playwright's Chromium:
-//   - the colour space of a `VideoFrame` made from a canvas (what the
-//     compositor hands the encoder) and of the decoded frame,
+//   - the colour space of a `VideoFrame` made from a canvas, which pass the
+//     sinks' BT.709 converter takes here, and the decoded frame's colour
+//     space,
 //   - per swatch, the most common Y'CbCr code values against BT.709 and
 //     BT.601 in limited and full range, and the most common RGB Chrome
 //     paints it as against the page's own value.
@@ -337,7 +338,16 @@ async function pixels(file) {
       "mediabunny.min.mjs",
     ),
   );
+  // The sinks' own converter, which imports nothing: which pass it picks in
+  // this browser is what the export's frames went through.
+  const bt709 = readFileSync(
+    join(repo, "packages", "compositor", "dist", "ports", "bt709.js"),
+  );
   const probe = createServer((req, res) => {
+    if (req.url === "/bt709.mjs")
+      return void res
+        .writeHead(200, { "content-type": "text/javascript" })
+        .end(bt709);
     if (req.url === "/mediabunny.mjs")
       return void res
         .writeHead(200, { "content-type": "text/javascript" })
@@ -365,6 +375,7 @@ async function pixels(file) {
     say(
       `encode input VideoFrame(canvas).colorSpace: ${JSON.stringify(r.canvasSpace)}`,
     );
+    say(`conversion to Y'CbCr (the sinks' converter here): ${r.conversion}`);
     say(
       `decoder config colorSpace (as mediabunny reads the container): ${JSON.stringify(r.configSpace)}`,
     );
@@ -408,6 +419,8 @@ async function readFrame(targets) {
     const input0 = new VideoFrame(drawn, { timestamp: 0 });
     const canvasSpace = input0.colorSpace.toJSON();
     input0.close();
+    const { createBt709Converter } = await import("/bt709.mjs");
+    const conversion = createBt709Converter(16, 16).kind;
     // WebCodecs through mediabunny, as the product's own decode probe reads
     // an export: a <video> here refused `new VideoFrame(video)` headless.
     const mb = await import("/mediabunny.mjs");
@@ -498,6 +511,7 @@ async function readFrame(targets) {
     });
     return {
       canvasSpace,
+      conversion,
       configSpace,
       decodedSpace,
       format,

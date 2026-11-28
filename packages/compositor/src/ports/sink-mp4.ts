@@ -7,6 +7,11 @@ import {
   VideoSampleSource,
 } from "mediabunny";
 import type { RenderTarget } from "../render/target.js";
+import {
+  BT709_LIMITED,
+  type Bt709Converter,
+  createBt709Converter,
+} from "./bt709.js";
 import type { VideoSink } from "./types.js";
 
 /**
@@ -27,7 +32,8 @@ export const SINK_TIMES_GLOBAL = "__demomanMp4SinkTimes";
 /** Milliseconds, summed over every sink a render opens (an MP4 cap
  *  re-renders). */
 export interface SinkTimes {
-  /** `new VideoSample(canvas)`: copying each drawn frame out of the canvas. */
+  /** Converting each drawn frame to BT.709 Y'CbCr (`Bt709Converter`) and
+   *  copying it out of the canvas. */
   copyMs: number;
   /** `source.add`: blocked while the encoder's queue is full. */
   encodeMs: number;
@@ -61,6 +67,9 @@ export interface EncoderUsed {
    * render at `quality: 0.5` and 1080p is a ~3.2 Mbps VBR file.
    */
   rateControl?: string;
+  /** How the frames became BT.709 Y'CbCr (`Bt709Converter.kind`). Absent
+   *  until the first frame. */
+  conversion?: Bt709Converter["kind"];
 }
 
 /**
@@ -127,6 +136,34 @@ export function createMp4Sink(target: RenderTarget): VideoSink {
   let started: Promise<void> | null = null;
   let finished = false;
   let frames = 0;
+  // Y'CbCr made here, not by the encoder, so every machine writes the same
+  // matrix and tags it (`BT709_LIMITED` says why). Made at the first frame,
+  // at its size: mediabunny refuses a size change. It may hand a frame back
+  // a call late, so each frame's times wait here until it does.
+  let converter: Bt709Converter | null = null;
+  const waiting: { width: number; height: number; at: number; for: number }[] =
+    [];
+
+  const encode = async (nv12: Uint8Array | null) => {
+    if (nv12 === null) return;
+    const frame = waiting.shift();
+    if (frame === undefined)
+      throw new Error("mp4 sink: the converter returned a frame never given");
+    // mediabunny copies a buffer-backed sample's bytes.
+    const sample = new VideoSample(nv12, {
+      format: "NV12",
+      codedWidth: frame.width,
+      codedHeight: frame.height,
+      timestamp: frame.at,
+      duration: frame.for,
+      colorSpace: BT709_LIMITED,
+    });
+    try {
+      await source.add(sample);
+    } finally {
+      sample.close();
+    }
+  };
 
   return {
     async addFrame(canvas, timestampSec, durationSec) {
@@ -136,13 +173,15 @@ export function createMp4Sink(target: RenderTarget): VideoSink {
       await started;
       const times = sinkTimes();
       const t0 = performance.now();
-      const sample = new VideoSample(canvas, {
-        timestamp: timestampSec,
-        duration: durationSec,
-      });
+      const { width, height } = canvas;
+      if (converter === null) {
+        converter = createBt709Converter(width, height);
+        used.conversion = converter.kind;
+      }
+      waiting.push({ width, height, at: timestampSec, for: durationSec });
+      const ready = await converter.push(canvas);
       const t1 = performance.now();
-      await source.add(sample);
-      sample.close();
+      await encode(ready);
       frames += 1;
       if (times !== undefined) {
         times.copyMs += t1 - t0;
@@ -161,6 +200,21 @@ export function createMp4Sink(target: RenderTarget): VideoSink {
       }
       started ??= output.start();
       await started;
+      if (converter !== null) {
+        const times = sinkTimes();
+        const t0 = performance.now();
+        const ready = await converter.flush();
+        const t1 = performance.now();
+        await encode(ready);
+        if (times !== undefined) {
+          times.copyMs += t1 - t0;
+          times.encodeMs += performance.now() - t1;
+        }
+      }
+      if (waiting.length > 0)
+        throw new Error(
+          `mp4 sink: ${waiting.length} frame${waiting.length === 1 ? "" : "s"} never came back from the converter`,
+        );
       const t = performance.now();
       await output.finalize();
       const times = sinkTimes();

@@ -78,6 +78,11 @@ async function muxSpan(
     height: manifest.height,
     fps: manifest.fps,
     bitrate: manifest.bitrate,
+    // Pinned as exports are (`render-entry.ts`'s `softwareEncoded`): the
+    // Mac, GPU on headless too, otherwise muxes on VideoToolbox (CABAC, a
+    // span's SPS read on 2026-11-28) and a runner without a GPU on
+    // openh264, so one script's spans differ by machine.
+    encoder: { hardwareAcceleration: "prefer-software" },
   };
   const sink = createMp4Sink(target);
   const canvas = new OffscreenCanvas(manifest.width, manifest.height);

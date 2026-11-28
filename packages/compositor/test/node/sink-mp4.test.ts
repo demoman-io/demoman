@@ -21,6 +21,35 @@ const muxer = vi.hoisted(() => ({
   sourceOptions: [] as unknown[],
   /** How long each `source.add` blocks, standing in for a full encoder. */
   addMs: 0,
+  /** Every `new VideoSample(data, init)`, in order. */
+  samples: [] as { data: Uint8Array; init: Record<string, unknown> }[],
+}));
+
+// WebGL2 and VideoFrame are the browser's, so the converter is a stand-in
+// that hands each frame back one call late, as the GPU one does: each
+// canvas's `id` comes back as the frame's one byte.
+const converter = vi.hoisted(() => ({
+  /** Set to make `flush` lose the frame it holds. */
+  loseLast: false,
+}));
+vi.mock("../../src/ports/bt709", () => ({
+  BT709_LIMITED: { matrix: "bt709" },
+  createBt709Converter: () => {
+    let held: Uint8Array | null = null;
+    return {
+      kind: "gpu",
+      async push(canvas: { id?: number }) {
+        const ready = held;
+        held = new Uint8Array([canvas.id ?? 0]);
+        return ready;
+      },
+      async flush() {
+        const ready = converter.loseLast ? null : held;
+        held = null;
+        return ready;
+      },
+    };
+  },
 }));
 
 vi.mock("mediabunny", () => ({
@@ -44,6 +73,9 @@ vi.mock("mediabunny", () => ({
     constructor(readonly options: unknown) {}
   },
   VideoSample: class {
+    constructor(data: Uint8Array, init: Record<string, unknown>) {
+      muxer.samples.push({ data, init: { ...init } });
+    }
     close() {}
   },
   VideoSampleSource: class {
@@ -56,6 +88,9 @@ vi.mock("mediabunny", () => ({
   },
 }));
 
+const canvas = (id = 0) =>
+  ({ width: 4, height: 2, id }) as unknown as OffscreenCanvas;
+
 describe("createMp4Sink.finish", () => {
   it("refuses to finish a file no frame was added to", async () => {
     muxer.buffer = new ArrayBuffer(8);
@@ -66,7 +101,7 @@ describe("createMp4Sink.finish", () => {
   it("refuses to hand back an empty file when the muxer produced nothing", async () => {
     muxer.buffer = null;
     const sink = createMp4Sink(LANDSCAPE_1080P);
-    await sink.addFrame({} as never, 0, 1 / 30);
+    await sink.addFrame(canvas(), 0, 1 / 30);
     await expect(sink.finish()).rejects.toThrow(/no bytes/i);
   });
 
@@ -82,7 +117,7 @@ describe("createMp4Sink.finish", () => {
       for (const frames of [2, 1]) {
         const sink = createMp4Sink(LANDSCAPE_1080P);
         for (let i = 0; i < frames; i++)
-          await sink.addFrame({} as never, i / 30, 1 / 30);
+          await sink.addFrame(canvas(), i / 30, 1 / 30);
         await sink.finish();
       }
     } finally {
@@ -95,10 +130,57 @@ describe("createMp4Sink.finish", () => {
     expect(times.copyMs).toBeLessThan(times.encodeMs);
   });
 
+  // The converter answers a frame late; red if a frame is encoded with the
+  // times of the frame after it, or the last one is never encoded.
+  it("encodes each frame with its own times, the last one at finish", async () => {
+    muxer.buffer = new Uint8Array([1]).buffer;
+    muxer.samples.length = 0;
+    const sink = createMp4Sink(LANDSCAPE_1080P);
+    for (const id of [7, 8, 9]) await sink.addFrame(canvas(id), id, 0.5);
+    expect(muxer.samples).toHaveLength(2);
+    await sink.finish();
+    expect(
+      muxer.samples.map(({ data, init }) => [data[0], init.timestamp]),
+    ).toEqual([
+      [7, 7],
+      [8, 8],
+      [9, 9],
+    ]);
+    expect(muxer.samples[0]?.init).toMatchObject({
+      format: "NV12",
+      codedWidth: 4,
+      codedHeight: 2,
+      duration: 0.5,
+      colorSpace: { matrix: "bt709" },
+    });
+  });
+
+  it("refuses to finish when the converter loses a frame", async () => {
+    muxer.buffer = new Uint8Array([1]).buffer;
+    converter.loseLast = true;
+    try {
+      const sink = createMp4Sink(LANDSCAPE_1080P);
+      await sink.addFrame(canvas(), 0, 1 / 30);
+      await expect(sink.finish()).rejects.toThrow(/1 frame never came back/);
+    } finally {
+      converter.loseLast = false;
+    }
+  });
+
+  it("records the conversion that ran once a frame is in", async () => {
+    delete (globalThis as Record<string, unknown>)[ENCODER_USED_GLOBAL];
+    const sink = createMp4Sink(LANDSCAPE_1080P);
+    const used = () =>
+      (globalThis as Record<string, unknown>)[ENCODER_USED_GLOBAL];
+    expect(used()).not.toHaveProperty("conversion");
+    await sink.addFrame(canvas(), 0, 1 / 30);
+    expect(used()).toMatchObject({ conversion: "gpu" });
+  });
+
   it("hands back the muxer's bytes when there are some", async () => {
     muxer.buffer = new Uint8Array([1, 2, 3]).buffer;
     const sink = createMp4Sink(LANDSCAPE_1080P);
-    await sink.addFrame({} as never, 0, 1 / 30);
+    await sink.addFrame(canvas(), 0, 1 / 30);
     expect(await sink.finish()).toEqual(new Uint8Array([1, 2, 3]));
   });
 });
