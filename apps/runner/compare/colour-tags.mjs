@@ -13,7 +13,7 @@
 //     complete colour space: mediabunny writes it only then),
 //   - ffprobe's pix_fmt and color_* fields, and the SPS VUI ffmpeg's
 //     trace_headers reads out of the bitstream itself;
-// and for the export only, decoded in this Playwright's Chromium:
+// and for the export and the first span, decoded in this Playwright's Chromium:
 //   - the colour space of a `VideoFrame` made from a canvas, which pass the
 //     sinks' BT.709 converter takes here, and the decoded frame's colour
 //     space,
@@ -174,7 +174,10 @@ try {
       copyFileSync(f, join(keep, basename(f)));
     say(`kept: ${keep}`);
   }
-  await pixels(exported);
+  await pixels(exported, "export");
+  // The span's own pixels too: the export decodes it and encodes again, so
+  // a shift seen only in the export came from that second round trip.
+  if (spans[0] !== undefined) await pixels(spans[0], "span 0");
 } catch (error) {
   failed = true;
   say(`failed: ${error instanceof Error ? error.stack : String(error)}`);
@@ -320,7 +323,7 @@ function expected(rgb) {
   return out;
 }
 
-async function pixels(file) {
+async function pixels(file, label) {
   const launched = await launch({
     headless: true,
     log: (l) => say(`launch: ${l}`),
@@ -380,7 +383,7 @@ async function pixels(file) {
       `decoder config colorSpace (as mediabunny reads the container): ${JSON.stringify(r.configSpace)}`,
     );
     say(
-      `decoded VideoFrame at ${r.tSec.toFixed(2)} s: ${r.format} ${r.width}x${r.height} colorSpace ${JSON.stringify(r.decodedSpace)}`,
+      `${label}: decoded VideoFrame at ${r.tSec.toFixed(2)} s: ${r.format} ${r.width}x${r.height} colorSpace ${JSON.stringify(r.decodedSpace)}`,
     );
     for (const s of r.swatches) {
       if (s.yuv === null || s.rgb === null) {
