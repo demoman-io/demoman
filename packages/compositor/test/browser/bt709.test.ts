@@ -2,9 +2,9 @@ import { ALL_FORMATS, BufferSource, Input, VideoSampleSink } from "mediabunny";
 import { describe, expect, it } from "vitest";
 import {
   type Bt709Converter,
+  createBt709Converter,
   gpuBt709Converter,
   nv12Size,
-  overBlack,
   rgbxToNv12Bt709,
 } from "../../src/ports/bt709";
 import { createMp4Sink, ENCODER_USED_GLOBAL } from "../../src/ports/sink-mp4";
@@ -18,6 +18,16 @@ const SWATCHES = [
   ["blue", "#0000ff", [32, 240, 118], [41, 240, 110]],
   ["teal", "#128c7e", [113, 134, 75], [104, 140, 75]],
 ] as const;
+
+/** getImageData's unpremultiplied RGBA composited over black in place:
+ *  what the converters are held to. */
+function overBlack(rgba: Uint8Array): void {
+  for (let i = 3; i < rgba.length; i += 4) {
+    const a = rgba[i] as number;
+    for (let k = i - 3; k < i; k++)
+      rgba[k] = Math.round(((rgba[k] as number) * a) / 255);
+  }
+}
 
 /** Four flat swatches side by side, each a quarter of the width. */
 function swatches(): OffscreenCanvas {
@@ -85,6 +95,44 @@ describe("BT.709 conversion in a browser", () => {
       ).toBeLessThanOrEqual(1);
     },
   );
+
+  // The pass this lane picks (the CPU one where WebGL2 is software): red
+  // if its copy reads the canvas's channels in the wrong order, or its
+  // transparency other than over black.
+  it("the pass this page picks writes what the CPU reference does, within 1", async () => {
+    const canvas = new OffscreenCanvas(W, H);
+    const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+    const g = ctx.createLinearGradient(0, 0, W, 0);
+    g.addColorStop(0, "#ff2200");
+    g.addColorStop(1, "#1100ff");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    ctx.clearRect(W - 60, H - 40, 50, 30);
+    ctx.fillStyle = "rgba(40, 200, 255, 0.5)";
+    ctx.fillRect(W - 60, H - 40, 50, 30);
+    const rgba = new Uint8Array(ctx.getImageData(0, 0, W, H).data.buffer);
+    overBlack(rgba);
+    const expected = new Uint8Array(nv12Size(W, H));
+    rgbxToNv12Bt709(rgba, W, H, expected);
+    const converter = createBt709Converter(W, H, false);
+    const first = await converter.push(canvas);
+    const got = first ?? (await converter.flush());
+    converter.dispose();
+    let worst = 0;
+    let at = 0;
+    for (let i = 0; i < expected.length; i++) {
+      const d = Math.abs(((got as Uint8Array)[i] ?? 0) - (expected[i] ?? 0));
+      if (d > worst) [worst, at] = [d, i];
+    }
+    const where =
+      at < W * H
+        ? `Y at ${at % W},${Math.floor(at / W)}`
+        : `chroma byte ${at - W * H}`;
+    expect(
+      worst,
+      `largest code difference, ${where}: ${got?.[at]} against ${expected[at]}, ${converter.kind}`,
+    ).toBeLessThanOrEqual(1);
+  });
 
   // What the issue asked: the file says BT.709 limited, and a decoded
   // swatch carries BT.709's codes, not BT.601's.

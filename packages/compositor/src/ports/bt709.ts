@@ -60,8 +60,8 @@ export function nv12Size(width: number, height: number): number {
 }
 
 /**
- * Packed RGBX (4 bytes a pixel, the fourth ignored) to NV12 in
- * `BT709_LIMITED`, or `BT709_FULL` with `fullRange`, written into `out`
+ * Packed RGBX (4 bytes a pixel, the fourth ignored; BGRX with `bgr`) to
+ * NV12 in `BT709_LIMITED`, or `BT709_FULL` with `fullRange`, written into `out`
  * (`nv12Size` bytes, planes tight). Chroma is the mean of each 2x2 block;
  * an odd last column or row repeats its edge pixel.
  */
@@ -71,7 +71,10 @@ export function rgbxToNv12Bt709(
   height: number,
   out: Uint8Array,
   fullRange = false,
+  bgr = false,
 ): void {
+  const R = bgr ? 2 : 0;
+  const B = bgr ? 0 : 2;
   const m = matrix(fullRange);
   const Y0 = m.yOffset + 0.5;
   const [YR, YG, YB] = m.y;
@@ -90,18 +93,18 @@ export function rgbxToNv12Bt709(
       const b = (row0 + x1) * 4;
       const c = (row1 + x) * 4;
       const d = (row1 + x1) * 4;
-      const r0 = rgbx[a] as number;
+      const r0 = rgbx[a + R] as number;
       const g0 = rgbx[a + 1] as number;
-      const b0 = rgbx[a + 2] as number;
-      const r1 = rgbx[b] as number;
+      const b0 = rgbx[a + B] as number;
+      const r1 = rgbx[b + R] as number;
       const g1 = rgbx[b + 1] as number;
-      const b1 = rgbx[b + 2] as number;
-      const r2 = rgbx[c] as number;
+      const b1 = rgbx[b + B] as number;
+      const r2 = rgbx[c + R] as number;
       const g2 = rgbx[c + 1] as number;
-      const b2 = rgbx[c + 2] as number;
-      const r3 = rgbx[d] as number;
+      const b2 = rgbx[c + B] as number;
+      const r3 = rgbx[d + R] as number;
       const g3 = rgbx[d + 1] as number;
-      const b3 = rgbx[d + 2] as number;
+      const b3 = rgbx[d + B] as number;
       // Every value is at least 0, so `+ 0.5 | 0` rounds; full-range
       // chroma can round up to 256, which `Math.min` keeps a byte.
       out[row0 + x] = (Y0 + YR * r0 + YG * g0 + YB * b0) | 0;
@@ -115,20 +118,6 @@ export function rgbxToNv12Bt709(
       out[ci] = Math.min(255, (128.5 + CBR * r + CBG * g + CBB * bl) | 0);
       out[ci + 1] = Math.min(255, (128.5 + CRR * r + CRG * g + CRB * bl) | 0);
     }
-  }
-}
-
-/**
- * Composites RGBA (not premultiplied) over black in place, as an encoder
- * that drops alpha did; opaque pixels are left as they are.
- */
-export function overBlack(rgba: Uint8Array): void {
-  for (let i = 3; i < rgba.length; i += 4) {
-    const a = rgba[i] as number;
-    if (a === 255) continue;
-    rgba[i - 3] = ((rgba[i - 3] as number) * a + 127) / 255;
-    rgba[i - 2] = ((rgba[i - 2] as number) * a + 127) / 255;
-    rgba[i - 1] = ((rgba[i - 1] as number) * a + 127) / 255;
   }
 }
 
@@ -194,13 +183,20 @@ function cpuConverter(
     kind: `cpu (${why})`,
     async push(canvas) {
       const drawn = new VideoFrame(canvas, { timestamp: 0 });
+      const bgr = drawn.format === "BGRA" || drawn.format === "BGRX";
       try {
-        await drawn.copyTo(rgba, { format: "RGBA", colorSpace: "srgb" });
+        // In the frame's own order: asking for RGBA from a BGRA canvas cost
+        // 5 ms a 2560x1758 frame, its own 0.8. Either copy comes back
+        // premultiplied (Chromium 151), which is transparency over black,
+        // as an encoder that drops alpha drew it; the browser test's
+        // half-transparent patch holds it to that.
+        if (bgr || drawn.format === "RGBA" || drawn.format === "RGBX")
+          await drawn.copyTo(rgba);
+        else await drawn.copyTo(rgba, { format: "RGBA", colorSpace: "srgb" });
       } finally {
         drawn.close();
       }
-      overBlack(rgba);
-      rgbxToNv12Bt709(rgba, width, height, out, fullRange);
+      rgbxToNv12Bt709(rgba, width, height, out, fullRange, bgr);
       return out;
     },
     async flush() {
@@ -350,7 +346,7 @@ function setUp(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
-  // Over black, as `overBlack` composites the CPU pass's copy.
+  // Over black, as the CPU pass's premultiplied copy is.
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   const size = nv12Size(width, height);
   const pack = gl.createBuffer();

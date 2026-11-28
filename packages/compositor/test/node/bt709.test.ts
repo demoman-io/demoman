@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nv12Size, overBlack, rgbxToNv12Bt709 } from "../../src/ports/bt709";
+import { nv12Size, rgbxToNv12Bt709 } from "../../src/ports/bt709";
 
 /** A width x height RGBX picture of one colour. */
 const flat = (rgb: number[], width: number, height: number) => {
@@ -70,15 +70,5 @@ describe("rgbxToNv12Bt709", () => {
       102,
       240,
     ]);
-  });
-
-  // What an encoder that drops alpha did with a premultiplied canvas: red
-  // if transparency is dropped (a full-colour edge) or opaque pixels move.
-  it("composites transparency over black and leaves opaque pixels", () => {
-    const px = new Uint8Array([
-      200, 100, 50, 255, 200, 100, 50, 128, 9, 9, 9, 0,
-    ]);
-    overBlack(px);
-    expect([...px]).toEqual([200, 100, 50, 255, 100, 50, 25, 128, 0, 0, 0, 0]);
   });
 });
