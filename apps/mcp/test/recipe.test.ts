@@ -53,7 +53,7 @@ const CLI_SOURCES = [
 ];
 /** Answered by tools.ts itself rather than spelled through a helper the
  *  scan reads. */
-const CLI_TOOL_REASONS = ["browserSilent", "unknownRun"];
+const CLI_TOOL_REASONS = ["browserSilent", "unknownRun", "requestKeyReused"];
 /** Every way a reason is spelled where it is answered: a helper's first
  *  argument (`failure(`, `refused(`, `refusal(`, `refuse(`, the door's
  *  `refuseBeforeRun(`, the setup check's `fail(` and setup's `stop(`), a

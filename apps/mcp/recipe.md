@@ -145,8 +145,7 @@ targets. Each entry is
   translate a name from another tool's accessibility tree: Demoman's roles
   are not Chrome's.
 - `landedElsewhere: true` - the app redirected, often to its sign-in page;
-  `landedUrl` says where. A sign-in page: see `session`
-  below. If not a sign-in page (a
+  `landedUrl` says where. A sign-in page: see `session` below. If not a sign-in page (a
   trailing slash, `https`, a locale prefix), use `landedUrl` as the
   script's `target`; this snapshot stands.
   `landedElsewhere: null`: the address was unreadable; not an all-clear.
@@ -223,7 +222,7 @@ to change and run again.
   kept), `stepDropped`, `actionAdded` (kept in place), `verbChanged` (the
   draft takes the verb in `scene.json` - check that step before running).
 - `videoNotFound` - no such id; `flows()` lists them.
-- `unreadable` - a stored video is unreadable; report its `reason`.
+- `unreadable` - report its `reason`.
 - `threw` - report its `error`.
 
 **Re-filming an edited video.** `run({ flow: { id } })` with no `script`
@@ -236,69 +235,23 @@ A flow in the repo (.demoman/flows) is rewritten by each run: commit that file w
 
 ## 4. Run and read
 
-0. Name the flow first: every run adds a video to one. If the repo
-   has an exported file of it, `flows({ file: <absolute path> })`. Else
-   `flows({ query: "<what the flow shows>" })`; `flows()` lists the repo's. Then `run({ script, flow:
-   { id } })` adds a video; `flow: { new: "<name>" }` starts one.
-   `possibleDuplicate` lists `matches`: use one's `id`, or repeat with
-   `confirmedNew: true` for a different flow. `nameTaken` names the
-   `holder`: use its `id` or another name. The report's `flow`
-   says what was made; `flow.otherRepo`: joined another
-   repo's flow; say so.
-1. `run(script, flow)` answers its report, or
-   `{ "outcome": "stillRunning", "id": … }` after about 50 s; then call
-   `report(id)` until the outcome is not `running` or `stillRunning`.
+0. Name the flow first: every run adds a video to one. If the repo has an exported file of it, `flows({ file: <absolute path> })`. Else `flows({ query: "<what the flow shows>" })`; `flows()` lists the repo's. Then `run({ script, flow: { id } })` adds a video; `flow: { new: "<name>" }` starts one. `possibleDuplicate` lists `matches`: use one's `id`, or repeat with `confirmedNew: true` for a different flow. `nameTaken` names the `holder`: use its `id` or another name. The report's `flow` says what was made; `flow.otherRepo`: joined another repo's flow; say so.
+1. `run(script, flow)` answers its report, or `{ "outcome": "stillRunning", "id": … }` after about 50 s; then call `report(id)` until the outcome is not `running` or `stillRunning`. A retry within 10 min of a clean run (same `requestKey`, or none and the same script and `flow`) records nothing: it answers that run's report, `repeated` first; no new video, not a run: say so. To record again, pass a new `requestKey`.
 2. The report's `outcome`, an error result unless `complete` with no `stopped`:
-   - `refusedBeforeRun` - refused before opening anything; `reason`
-     and `field` name what to fix (section 7).
-   - `refused` - the replay policy refused; `refused.routes` names the
-     user's move. Tell them.
-   - `stopped` - `stopped.at` names the step, `stopped.sentence` why.
-     A `steps[i].pageUrl` on a sign-in page: the app sent this browser
-     to sign in mid-run; tell the user, keep the targets.
-     (Stopped on the site's recorded sign-in page: relabelled
-     `signedOut`; its detail ends "The run itself stopped at script step N: ...".)
-   - `complete` - read `verdict`: `verdict.kind` is `"matches"` or
-     `"diverged"`, and `verdict.diverged[]` lists each step the video does not
-     show as the script asked. `still`, the image after the text, is
-     the last frame: the verdict says the actions happened; look at `still` against the brief before you export or run again.
-     `endPage`: the end page's `url`, `text` and `fields`.
-   - In any outcome, a step whose `textHidden` is set typed into a credential
-     field (`"credentialField"`, or `"credentialUnchecked"` if the page could
-     not say): its text is kept nowhere. Re-filming or deriving that video
-     asks for a demo value. `landing.startedElsewhere`: where the start URL went; `landing.unchecked`: no sign-in check. `notStored` with `what: "session"`: the saved
-     session could not be refreshed; name it to the user.
+   - `refusedBeforeRun` - refused before opening anything; `reason` and `field` name what to fix (section 7).
+   - `refused` - the replay policy refused; `refused.routes` names the user's move. Tell them.
+   - `stopped` - `stopped.at` names the step, `stopped.sentence` why. A `steps[i].pageUrl` on a sign-in page: the app sent this browser to sign in mid-run; tell the user, keep the targets. (Stopped on the site's recorded sign-in page: relabelled `signedOut`; its detail ends "The run itself stopped at script step N: ...".)
+   - `complete` - read `verdict`: `verdict.kind` is `"matches"` or `"diverged"`, and `verdict.diverged[]` lists each step the video does not show as the script asked. `still`, the image after the text, is the last frame: the verdict says the actions happened; look at `still` against the brief before you export or run again. `endPage`: the end page's `url`, `text` and `fields`.
+   - In any outcome, a step whose `textHidden` is set typed into a credential field (`"credentialField"`, or `"credentialUnchecked"` if the page could not say): its text is kept nowhere. Re-filming or deriving that video asks for a demo value. `landing.startedElsewhere`: where the start URL went; `landing.unchecked`: no sign-in check. `notStored` with `what: "session"`: the saved session could not be refreshed; name it to the user.
    - `threw` - a fault in the run; report `error`.
-   - Then read `frames.degradations` and `frames.storageRefused`, about the
-     video (`surfaceMismatch`: wrong-size frames; `dragPictureMissing`: a
-     drag's item jumps) or refresh screens (`step*`, `requestNotWaited`), not
-     the script. `notDragged`: a drag did nothing; `verdict.diverged` lists
-     it. Name them to the user; spend no run. `clickUnconfirmed`: a click
-     may not have reached its target; `frames.unconfirmedClicks` names each
-     step and why; check the video before saying so.
-   - A re-film's report has `rerecord`: `from` (the old video), `notes`
-     (as `report.skeleton` above; `stepDropped` with `why` `actionGone` or
-     `neverPerformed`; `migrated`, `trimClampedToStep`, `zoomNotWritten`: a `sentence`) and `notCarried` (each `removed`, `split`,
-     mask, hold, gap or trim the old video had and the new one lacks, and
-     each zoom added or moved in the editor, `zoom`; others are remade
-     from clicks). Name each
-     to the user; a mask not carried may show what the old video hid.
-3. **Read the video.** The report carries `video` and `recording`. Read
-   `video.summary` first (counts: `inside`, `atEdge`, `cutOff`,
-   `outOfFrame`, `strayArrival`, `detour`, `longStill`), then
-   `video.steps[i].framing.label`, and `video.journeys[j].arrival` /
-   `.detour` for the cursor.
-   - **Which script step a video step is:** `video.steps` lists the video's
-     actions, and a `pause` makes no action. Match `steps[k].actionId` to
-     `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
-   - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`,
-     `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise
-     `video.steps[i].unknown`, `video.noCursor: true`.
+   - Then read `frames.degradations` and `frames.storageRefused`, about the video (`surfaceMismatch`: wrong-size frames; `dragPictureMissing`: a drag's item jumps) or refresh screens (`step*`, `requestNotWaited`), not the script. `notDragged`: a drag did nothing; `verdict.diverged` lists it. Name them to the user; spend no run. `clickUnconfirmed`: a click may not have reached its target; `frames.unconfirmedClicks` names each step and why; check the video before saying so.
+   - A re-film's report has `rerecord`: `from` (the old video), `notes` (as `report.skeleton` above; `stepDropped` with `why` `actionGone` or `neverPerformed`; `migrated`, `trimClampedToStep`, `zoomNotWritten`: a `sentence`) and `notCarried` (each `removed`, `split`, mask, hold, gap or trim the old video had and the new one lacks, and each zoom added or moved in the editor, `zoom`; others are remade from clicks). Name each to the user; a mask not carried may show what the old video hid.
+3. **Read the video.** The report carries `video` and `recording`. Read `video.summary` first (counts: `inside`, `atEdge`, `cutOff`, `outOfFrame`, `strayArrival`, `detour`, `longStill`), then `video.steps[i].framing.label`, and `video.journeys[j].arrival` / `.detour` for the cursor.
+   - **Which script step a video step is:** `video.steps` lists the video's actions, and a `pause` makes no action. Match `steps[k].actionId` to `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
+   - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`, `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise `video.steps[i].unknown`, `video.noCursor: true`.
    - `video.pacing: "planned"`: `plannedMs` is its length before trim, `recordedMs` how long it ran. `video.unplacedBeats`: pauses played as recorded, named in `frames.unplacedBeats[].step`.
    - `dialogs` lists each dialog answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
-   - `recording` is `{ "unavailable": … }` or
-     `{ recordingVideoId, steps[], notInRecording[] }`: the run against
-     the video a derived script came from.
+   - `recording` is `{ "unavailable": … }` or `{ recordingVideoId, steps[], notInRecording[] }`: the run against the video a derived script came from.
 
    | Finding | Whose | The move |
    | --- | --- | --- |
@@ -311,11 +264,8 @@ A flow in the repo (.demoman/flows) is rewritten by each run: commit that file w
    | stray arrival, `detour`, `zoomDefault` | Demoman | leave it |
    | drift from the earlier video | the app | report it |
 
-   A finding that is Demoman's earns no run and is not passed on (the
-   user can change it in the Studio). A step's `roomMs` is pacing, not a stall.
-4. Tighten a step whose `candidates` is above 1 or whose `strategy` is weaker
-   than the target you named. `foundWeaker` names each anchor (`steps[k].anchorId`, or a drag's
-   end) the page changed under mid-step: check the video shows it.
+   A finding that is Demoman's earns no run and is not passed on (the user can change it in the Studio). A step's `roomMs` is pacing, not a stall.
+4. Tighten a step whose `candidates` is above 1 or whose `strategy` is weaker than the target you named. `foundWeaker` names each anchor (`steps[k].anchorId`, or a drag's end) the page changed under mid-step: check the video shows it.
 
 **Stop after three runs**, done or not, then export: each drives the
 user's real app. A video zooms on every click and starts from `look.kit`, else the
@@ -325,37 +275,10 @@ user's default brand kit; a derived draft keeps its video's branding. `look.bran
 
 ## 5. Export and hand back
 
-1. `export(videoId)` with the accepted run's `provenance.videoId`. It answers
-   the export report, or `stillRunning` with an `id`; then call `report(id)`
-   until the outcome is none of `exporting`, `stillRunning`; any other but `saved` is an error result.
-   `fileType`, only if asked: `mp4` (default), `gif` or `stills`. An MP4 follows Settings
-   (unset: ~1 MB/s); `quality: "full"` is largest.
-   `maxMB: 9.5` fits GitHub's 10 MB drag-in, or says it could not.
-   A GIF is as wide as fits 10 MB (`warnings.gifSize`: how wide, which widths were refused); one over 10 MB at its narrowest says so: offer the MP4.
-   Stills take optional `stills: { width, zoom }`; by
-   default a still is the whole window, up to 2560 px wide. `width` is px (320-3840) or `"native"`, the video's own size; `zoom` is `"none"` or `"step"`, which frames each step as the video zooms on it, all the way in. Only when asked.
-2. `saved` - the file is at `file.path`, absolute: in `status.exportsTo`. For `stills`, the answer carries `folder: { path, files }` instead of
-   `file`: give the user `folder.path`; `warnings.unplacedStills` lists steps
-   with no still. `summary` is one
-   sentence: what was saved and what was asked for but is missing (a logo, motion, a still, an edit). `warnings` holds more:
-   Demoman's calls (`zooms`, `detailViolations`, a size cap's `steps`,
-   a GIF's widths, `targetCheck`): not the user's to act on: do not pass them on. None is the script's.
-   Except `wallpaperWarning.sentence` (wallpaper left out: plain
-   gradient; or will look soft): quote it.
-   `warnings.editedSinceRecorded` lists steps whose `scene.json` no longer
-   matches the frames; the summary names the re-film
-   (`run({ flow: { id } })`; `derive` then `run` if a verb changed).
-   Re-record only on request. `untagged` and `taggedWithoutCommit` warnings: not the user's.
-   `links` holds one-click actions, each only where it works: `studio`, `file` and `copy` (to the
-   clipboard; none for stills). `linksError`, set instead, says
-   why: tell the user.
-3. `renderFailed` - export **once** more; never re-run the script.
-   `saveFailed` - its `error` names the folder and why it cannot be
-   written: tell the user; export again only once fixed. A stills export that
-   stopped partway carries `partial: { folder, written, notWritten }`;
-   those `written` are whole PNGs.
-4. `pathUnknown`, `refusedBeforeExport` or `threw` - quote `detail` or `error`;
-   do not retry.
+1. `export(videoId)` with the accepted run's `provenance.videoId`. It answers the export report, or `stillRunning` with an `id`; then call `report(id)` until the outcome is none of `exporting`, `stillRunning`; any other but `saved` is an error result. `fileType`, only if asked: `mp4` (default), `gif` or `stills`. An MP4 follows Settings (unset: ~1 MB/s); `quality: "full"` is largest. `maxMB: 9.5` fits GitHub's 10 MB drag-in, or says it could not. A GIF is as wide as fits 10 MB (`warnings.gifSize`: how wide, which widths were refused); one over 10 MB at its narrowest says so: offer the MP4. Stills take optional `stills: { width, zoom }`; by default a still is the whole window, up to 2560 px wide. `width` is px (320-3840) or `"native"`, the video's own size; `zoom` is `"none"` or `"step"`, which frames each step as the video zooms on it, all the way in. Only when asked.
+2. `saved` - the file is at `file.path`, absolute: in `status.exportsTo`. For `stills`, the answer carries `folder: { path, files }` instead of `file`: give the user `folder.path`; `warnings.unplacedStills` lists steps with no still. `summary` is one sentence: what was saved and what was asked for but is missing (a logo, motion, a still, an edit). `warnings` holds more: Demoman's calls (`zooms`, `detailViolations`, a size cap's `steps`, a GIF's widths, `targetCheck`): not the user's to act on: do not pass them on. None is the script's. Except `wallpaperWarning.sentence` (wallpaper left out: plain gradient; or will look soft): quote it. `warnings.editedSinceRecorded` lists steps whose `scene.json` no longer matches the frames; the summary names the re-film (`run({ flow: { id } })`; `derive` then `run` if a verb changed). Re-record only on request. `untagged` and `taggedWithoutCommit` warnings: not the user's. `links` holds one-click actions, each only where it works: `studio`, `file` and `copy` (to the clipboard; none for stills). `linksError`, set instead, says why: tell the user.
+3. `renderFailed` - export **once** more; never re-run the script. `saveFailed` - its `error` names the folder and why it cannot be written: tell the user; export again only once fixed. A stills export that stopped partway carries `partial: { folder, written, notWritten }`; those `written` are whole PNGs.
+4. `pathUnknown`, `refusedBeforeExport` or `threw` - quote `detail` or `error`; do not retry.
 5. An export is not one of the three runs.
 
 ### Pull requests
@@ -484,7 +407,8 @@ Studio exports go to the Export folder (Settings).
 | `windowDidNotOpen` | `snapshot`; `run`¹; `studio` | Retry once, unless `detail` says no display. |
 | `studioDidNotStart` | `studio` | `detail` quotes the end of `~/.demoman/studio.log`. Tell the user, quoting it. |
 | `alreadyRunning` | `snapshot`, `probe`, `run`, `derive` | A run, probe, snapshot or export is in progress. `report(id)` it; retry when it settles. |
-| `busy` | `export`¹ | A run, probe or snapshot is in progress. `report(id)` it first. |
+| `requestKeyReused` | `run` | That `requestKey` ran another script; nothing ran. Use a new one. |
+| `busy` | `export`¹ | A run, probe or snapshot is in progress; `report(id)` it first. |
 | `browserSilent` | `status`, `flows`, `derive`, `report` | No answer in about 50 s. Call `status` once; if again, tell the user. From `report` the run may still be going: call it again. |
 | `libraryUnreadable` | `flows`, `studio` | Report it. |
 | `libraryUnwritable` | `run` (in `notStored`) | Not a `reason`: `notStored` has `{ "what": "video", "error": … }`; `provenance.videoId` is null. Nothing saved; quote the `error`. |
@@ -499,7 +423,7 @@ Studio exports go to the Export folder (Settings).
 | `flowNotFound` | `run`¹ | No flow has that `id`; call `flows`. |
 | `wrongIdKind` | any | Wrong kind of id; see `detail`. |
 | `flowUnreadable`, `flowUnwritable` | `run`¹, `flows` | The flow records could not be read or written; quote `detail`. Nothing recorded. |
-| `noTag`, `unknownFlow`, `fileNotFound` | `flows` | The file has no Demoman tag; its flow is not in this library; no file there. Use `query` instead. |
+| `noTag`, `unknownFlow`, `fileNotFound` | `flows` | No Demoman tag; its flow is not in this library; no file there. Use `query`. |
 | `invalidArgs` | any | `file` with `query`, not absolute; an old name (`video`, `takeId`): `detail` gives the new. |
 | `videoExpired` | `export`¹ | The video's frames expired: `run({ flow: { id } })`, then export. |
 | `failed` | `status` (`expiry`) | Not a refusal: `expiry` is the last cleanup; say nothing unless `{ failed }` or `{ unreadable }`: quote it. |
