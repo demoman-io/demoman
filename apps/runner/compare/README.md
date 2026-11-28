@@ -214,26 +214,30 @@ sample, ten flows, two runs per build per flow.
 held take headless (a page of six flat swatches and a spinner, so the run
 muxes a motion span), exports it, and prints for the export and each span
 mp4 the `colr` box in `moov`, ffprobe's `pix_fmt` and `color_*` fields, and
-the SPS VUI (`trace_headers`); then, decoded through WebCodecs in this
-Playwright's Chromium, the colour space of a `VideoFrame` made from a canvas
-(what the compositor encodes) and of the decoded frame, and per swatch the
-most common Y'CbCr code values (nearest of BT.709 and BT.601, limited and
-full range) and the RGB Chrome paints it as, against the page's own. It
-exits 1 when a swatch is not found or the run left no span. Without ffmpeg
-on the PATH its two sections say so. `pnpm -r build` first.
+the SPS VUI (`trace_headers`); then, for the export and the first span,
+decoded through WebCodecs in this Playwright's Chromium: the colour space of
+a `VideoFrame` made from a canvas, which pass the sinks' BT.709 converter
+takes in this browser (`packages/compositor/src/ports/bt709.ts`), the
+decoded frame's colour space, and per swatch the most common Y'CbCr code
+values (nearest of BT.709 and BT.601, limited and full range) and the RGB
+Chrome paints it as, against the page's own. It exits 1 when a swatch is not
+found or the run left no span. Without ffmpeg on the PATH its two sections
+say so. `pnpm -r build` first.
 
-The same file on Linux, from the main checkout (a worktree's `.git` is a
-file the container cannot follow), with Docker running. It clones the
-checkout's committed HEAD, which must hold this file (`main` once it is
-merged; add `-b <branch>` to the clone for another), so nothing of the Mac's `node_modules` or `dist` is used,
-and `linux/amd64` is CI's architecture (emulated on Apple silicon):
+The Linux half runs on GitHub's ubuntu-24.04 runner (Docker on Apple
+silicon emulates x86_64, and Node aborted in it during `pnpm install`): push
+a throwaway `perf/` branch carrying a one-off workflow that copies
+`.github/workflows/export-variants.yml`'s trigger and setup, installs ffmpeg
+(`sudo apt-get install -y ffmpeg`), and runs this file; read the run's log,
+then delete the branch.
 
-```sh
-docker run --rm --platform linux/amd64 -v "$PWD":/src:ro node:22-bookworm bash -c 'git config --global --add safe.directory "*" && git clone -q /src /w && cd /w && apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null && corepack enable && pnpm install --frozen-lockfile >/dev/null && pnpm -r build >/dev/null && pnpm --filter @demoman/runner exec playwright install --with-deps chromium >/dev/null && node apps/runner/compare/colour-tags.mjs'
-```
-
-Measured on the Mac on 2026-11-28 (Chrome 151.0.7922.34, held, a 2560x1758
-export at the display's scale; a 1x take read the same): the export
-and the span both carry `colr` nclx 1/1/1 limited and the same VUI, ffprobe
-reads `bt709`/`tv`, the decoded frame is NV12 BT.709 limited, every swatch's
-code values are BT.709 limited within 1, and Chrome paints each within 2/255.
+Measured 2026-11-28 (Chrome 151.0.7922.34, held, a 2560x1758 export). Before
+the sinks converted for themselves, the Mac's export and span were BT.709
+limited and ubuntu's BT.601 (SMPTE 170M), each tagged as it was. Since, on
+both: the export carries `colr` nclx 1/1/1 limited, the span 1/1/1 full
+range, and every swatch's code values are the same within 1 (blue
+32,240,118 in the export, 18,255,116 in the span). The Mac paints every
+swatch within 1/255. Ubuntu paints the span within 1/255 and the export's
+pure blue and green 12/255 off: Chromium draws BT.709 limited range on the
+CPU with libyuv's Cb weight on blue clamped (`BT709_FULL` says more), which
+is why spans, read back that way, are full range.

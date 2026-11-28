@@ -22,8 +22,8 @@
 //     paints it as against the page's own value.
 // `--keep` copies the export and span mp4s there; otherwise the home goes.
 //
-// Linux: the Docker command in README.md's "Colour tags", which runs this
-// file unchanged in a fresh clone.
+// Linux: a throwaway perf/ branch on GitHub's ubuntu-24.04 runner, as
+// README.md's "Colour tags" says; this file runs there unchanged.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
