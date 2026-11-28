@@ -963,7 +963,7 @@ export function registerTools(
         if (earlier.sent !== sent) {
           return refused(
             "requestKeyReused",
-            `${by} already ran as ${earlier.id} with a different script, flow or project; nothing ran. Pass a new requestKey for a new run.`,
+            `${by} ${earlier.at === null ? "is running" : "already ran"} as ${earlier.id} with a different script, flow or project; nothing ran. Pass a new requestKey for a new run.`,
           );
         }
         if (earlier.at === null) {
