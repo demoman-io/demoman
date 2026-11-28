@@ -94,7 +94,10 @@ handed off with `--hand-off`, in a CI job of its own:
 - **`pr`**: force-pushes `demoman/refresh` and opens or updates one pull
   request, "Refresh demo videos", listing each changed video and any flow
   that failed, with its fix when the flow must be recorded again. Open its files
-  under "Files changed" to watch them.
+  under "Files changed" to watch them. GitHub starts no checks on a pull
+  request the workflow's own token opened, so a required check waits at
+  "Expected": close the pull request and reopen it to run them. The pull
+  request says so too.
 - **`main`**: one "Refresh demo videos" commit on the branch, pushed with no
   review.
 
