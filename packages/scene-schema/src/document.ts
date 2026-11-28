@@ -383,9 +383,13 @@ const CameraEvent = z.object({
    */
   scaleSetBy: z.enum(["script", "author"]).optional(),
   /**
-   * How the camera reaches this zoom, decided once at record time from the
-   * beat plan: `pan` slides from the zoom before it, `return` pulls back to
-   * full frame first. Absent: the renderer's own clock (every earlier take).
+   * How the camera reaches this zoom: `pan` slides from the zoom before it,
+   * `return` pulls back to full frame first. Decided once when the take is
+   * assembled (the beat plan's answer, checked for fit on the take's own
+   * timeline) and again, once, when the author moves the beats in the
+   * Studio (`decideCamera`). The renderer draws it and never decides over
+   * it. Absent: the renderer's own clock (every take recorded before
+   * 2026-11-13 and never edited since).
    */
   arrives: z.enum(["pan", "return"]).optional(),
 });
@@ -964,6 +968,15 @@ export const SceneDocumentSchema = z
         tailMs: z.number().min(0),
       })
       .optional(),
+    /**
+     * Every zoom's `arrives` here was decided by `decideCamera` (when the
+     * take was assembled, or when the author last moved its beats in the
+     * Studio) and is final: the renderer draws it as recorded. Absent on a
+     * take saved before 2026-11-28, whose records the renderer still checks
+     * for fit and for the author's gaps and removed pieces, as it did when
+     * they were saved, so those videos do not change.
+     */
+    arrivesFinal: z.literal(true).optional(),
     /** See `ZoomSkipped`. */
     zoomsSkipped: z.array(ZoomSkipped).optional(),
     /** See `ZoomDefault`. */

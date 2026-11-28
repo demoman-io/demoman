@@ -26,6 +26,7 @@
 import {
   type CursorSegment,
   cursorEntryPoint,
+  decideCamera,
   type FrameBundle,
   heldThroughEndMs,
   heldUntilOf,
@@ -428,6 +429,12 @@ export interface AuthoredResult extends ReplayResult {
    *  plans (`placeOnPlan` threw), so the take was kept without the script's
    *  trim, a held zoom's end or the steps' video times. Absent otherwise. */
   trimPlanFailed?: string;
+  /** On a planned take placed on its video: why the walk's pan-or-return
+   *  records could not be checked against it (`decideCamera` threw). The
+   *  take is kept unstamped (`arrivesFinal`), so the renderer checks them
+   *  as it draws, as it does a take saved before records were final.
+   *  Absent otherwise. */
+  cameraUnchecked?: string;
 }
 
 /**
@@ -1410,10 +1417,11 @@ export function assembleAuthored(
   trimUnplaced?: AuthoredResult["trimUnplaced"];
   trimHeldUnplaced?: true;
   trimPlanFailed?: string;
+  cameraUnchecked?: string;
 } {
   if (args.actions.length === 0) return { document: null, error: null };
 
-  const untrimmed: SceneDocument = {
+  let untrimmed: SceneDocument = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     meta: {
       id: args.sceneId,
@@ -1503,6 +1511,7 @@ export function assembleAuthored(
   // timeline; any other take's stay where the walk measured them.
   const { bundle } = args.walked;
   let planFailed: string | undefined;
+  let cameraUnchecked: string | undefined;
   let filmedThrough = Number.NEGATIVE_INFINITY;
   if (bundle !== null && args.walked.pacing === undefined) {
     filmedThrough = sourceDurationOf(bundle);
@@ -1521,6 +1530,20 @@ export function assembleAuthored(
       planFailed = error instanceof Error ? error.message : String(error);
       // Source ms are not video ms on a planned take: none may stand in.
       for (const step of args.steps) delete step.outputTiming;
+    }
+    // The walk decided pan or return on the designed clock; the take's
+    // record is final once stamped (the renderer never decides over it), so
+    // the record is checked here, once, on the timeline the take renders
+    // on: a return with no room for one is recorded as the pan it will
+    // draw. Its own failure costs nothing placed: the take stays unstamped,
+    // and the renderer checks the records as it draws, which is said.
+    if (planFailed === undefined) {
+      try {
+        untrimmed = decideCamera(untrimmed, bundle);
+      } catch (error) {
+        cameraUnchecked =
+          error instanceof Error ? error.message : String(error);
+      }
     }
   }
   const trim: ReturnType<typeof trimFromScript> =
@@ -1550,6 +1573,7 @@ export function assembleAuthored(
       ...(trim.unplaced.length === 0 ? {} : { trimUnplaced: trim.unplaced }),
       ...(trim.heldUnplaced === undefined ? {} : { trimHeldUnplaced: true }),
       ...(planFailed === undefined ? {} : { trimPlanFailed: planFailed }),
+      ...(cameraUnchecked === undefined ? {} : { cameraUnchecked }),
     };
   }
   return {
@@ -2060,5 +2084,8 @@ export async function runAuthored(
     ...(assembled.trimPlanFailed === undefined
       ? {}
       : { trimPlanFailed: assembled.trimPlanFailed }),
+    ...(assembled.cameraUnchecked === undefined
+      ? {}
+      : { cameraUnchecked: assembled.cameraUnchecked }),
   };
 }

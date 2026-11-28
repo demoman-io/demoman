@@ -1835,6 +1835,22 @@ describe("RunReport opening, trim and zoom notes", () => {
     ]);
   });
 
+  // Red if `buildRunReport` drops `cameraUnchecked`: a take whose records
+  // went unchecked would read like one whose records were checked.
+  it("a camera check that could not run says so, with why", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    const plain = buildRunReport(built);
+    expect(plain.cameraUnchecked).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: { ...built.walk, cameraUnchecked: "injected" },
+    });
+    expect(report.cameraUnchecked).toBe(
+      "Demoman could not check each zoom's pan or return against the video when it was saved (injected), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault",
+    );
+  });
+
   it("a start trim whose step never ran says so", () => {
     const report = buildRunReport(
       opening({
