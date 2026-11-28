@@ -7,36 +7,17 @@ user); section 7 lists them all.
 
 ## 1. Preflight
 
-1. Call `status`; its description lists its answers. `sessions` and
-   `display` can be `{unreadable}`: tell the user why. `accounts` and
-   `secretsFile`: the demo accounts below.
-2. The browser is signed in only where the user ran `npx demoman signin <url>`
-   (`status.sessions` lists them). A demo account records best. A page
-   that sends this browser to sign-in answers `signedOut` with
-   the exact command in `detail`: give it to the user and
-   spend no run until they have, unless a demo account can
-   sign in (below). Only demo accounts: never ask for the
-   user's own password, or type it. A sign-in or sign-up demo is not
-   signing in: when the user asks for one and gives demo values, start
-   the script at that form's page and type them; a password field's text is
-   hidden on disk and in reports.
-3. Videos are saved under `<DEMOMAN_HOME, default ~/.demoman>/takes/<id>/`.
-   No telemetry.
+1. Call `status`; its description lists its answers. `sessions` and `display` can be `{unreadable}`: tell the user why. `accounts` and `secretsFile`: the demo accounts below.
+2. The browser is signed in only where the user ran `npx demoman signin <url>` (`status.sessions` lists them). A demo account records best. A page that sends this browser to sign-in answers `signedOut` with the exact command in `detail`: give it to the user and spend no run until they have, unless a demo account can sign in (below). Only demo accounts: never ask for the user's own password, or type it. A sign-in or sign-up demo is not signing in: when the user asks for one and gives demo values, start the script at that form's page and type them; a password field's text is hidden on disk and in reports.
+3. Videos are saved under `<DEMOMAN_HOME, default ~/.demoman>/takes/<id>/`. No telemetry.
 
 ### Behind a login: demo accounts
 
 `status.accounts` is one of:
 
-- `{file: null, searchedFrom}`: no `.demoman/accounts.json` was found from
-  `searchedFrom` upward (`status` reads from where this server
-  started and takes no `project`). Create one (below), or pass `project` on `snapshot`/`run`.
-- `{file, invalid, field}`: the file is unusable; `invalid` is why, `field` where. Fix it; every snapshot and run from that project
-  answers `accountsInvalid` until then.
-- `{file, sites}`: each site is `{origin, default, accounts}`, each account
-  `{name, about, session}` with `session` `"saved"`, `"none"` or
-  `"changed"` (saved before the account's `checkUrl` or `signIn` was
-  edited): Demoman signs in either way.
-  `sessionsUnreadable`: tell the user.
+- `{file: null, searchedFrom}`: no `.demoman/accounts.json` was found from `searchedFrom` upward (`status` reads from where this server started and takes no `project`). Create one (below), or pass `project` on `snapshot`/`run`.
+- `{file, invalid, field}`: the file is unusable; `invalid` is why, `field` where. Fix it; every snapshot and run from that project answers `accountsInvalid` until then.
+- `{file, sites}`: each site is `{origin, default, accounts}`, each account `{name, about, session}` with `session` `"saved"`, `"none"` or `"changed"` (saved before the account's `checkUrl` or `signIn` was edited): Demoman signs in either way. `sessionsUnreadable`: tell the user.
 
 `status.sessions` lists an account's saved session with an `account` (and
 `origin`) beside `site`; one without is a `signin` session.
@@ -51,25 +32,9 @@ A page behind a login answers `signedOut` with no account for
 its site in `status`. Then, in order:
 
 1. **Reuse first.** Pick the account whose `about` fits. Name it in the script's `account`, or omit for the `default`.
-2. **The app's repo is open and runs against a local development database:**
-   create a demo account and demo data with a seed script
-   in the app, safe to run twice (`db/seeds/demo.rb`); a reset
-   script goes in `.demoman/app.json` as `reset`.
-   Make a random 20+ character password.
-   Write `DEMOMAN_SECRET_<NAME>=…` and
-   `DEMOMAN_SECRET_<NAME>_ORIGIN=<the site's origin>` to
-   `.demoman/secrets.env`, and `.gitignore` it if missing. Add the
-   account to `accounts.json`, formatted as the repo's formatter writes it
-   (its CI lints it), `snapshot` again. Tell the user; commit none of it until a flow is added (section 8).
-3. **Two-factor or a magic link in the way:** add a dev-only "sign in as"
-   route, reachable only in development, and make the account's `signIn` one
-   `goto` to it. Phoenix:
-   `if Mix.env() == :dev, do: get "/dev/sign-in-as/:email", DevController, :sign_in`; Rails: the same under `Rails.env.development?`.
-   It starts a session only.
-4. **The database is not clearly local** (a remote `DATABASE_URL`, staging,
-   production): create nothing. Ask the user, or give them
-   `npx demoman signin <url>` to sign in by hand in a window (a real
-   account, single sign-on, two-factor).
+2. **The app's repo is open and runs against a local development database:** create a demo account and demo data with a seed script in the app, safe to run twice (`db/seeds/demo.rb`); a reset script goes in `.demoman/app.json` as `reset`. Make a random 20+ character password. Write `DEMOMAN_SECRET_<NAME>=…` and `DEMOMAN_SECRET_<NAME>_ORIGIN=<the site's origin>` to `.demoman/secrets.env`, and `.gitignore` it if missing. Add the account to `accounts.json`, formatted as the repo's formatter writes it (its CI lints it), `snapshot` again. Tell the user; commit none of it until a flow is added (section 8).
+3. **Two-factor or a magic link in the way:** add a dev-only "sign in as" route, reachable only in development, and make the account's `signIn` one `goto` to it. Phoenix: `if Mix.env() == :dev, do: get "/dev/sign-in-as/:email", DevController, :sign_in`; Rails: the same under `Rails.env.development?`. It starts a session only.
+4. **The database is not clearly local** (a remote `DATABASE_URL`, staging, production): create nothing. Ask the user, or give them `npx demoman signin <url>` to sign in by hand in a window (a real account, single sign-on, two-factor).
 
 The file, with one account:
 
@@ -222,7 +187,7 @@ to change and run again.
   kept), `stepDropped`, `actionAdded` (kept in place), `verbChanged` (the
   draft takes the verb in `scene.json` - check that step before running).
 - `videoNotFound` - no such id; `flows()` lists them.
-- `unreadable` - report its `reason`.
+- `unreadable` - a stored video; report its `reason`.
 - `threw` - report its `error`.
 
 **Re-filming an edited video.** `run({ flow: { id } })` with no `script`
@@ -236,7 +201,7 @@ A flow in the repo (.demoman/flows) is rewritten by each run: commit that file w
 ## 4. Run and read
 
 0. Name the flow first: every run adds a video to one. If the repo has an exported file of it, `flows({ file: <absolute path> })`. Else `flows({ query: "<what the flow shows>" })`; `flows()` lists the repo's. Then `run({ script, flow: { id } })` adds a video; `flow: { new: "<name>" }` starts one. `possibleDuplicate` lists `matches`: use one's `id`, or repeat with `confirmedNew: true` for a different flow. `nameTaken` names the `holder`: use its `id` or another name. The report's `flow` says what was made; `flow.otherRepo`: joined another repo's flow; say so.
-1. `run(script, flow)` answers its report, or `{ "outcome": "stillRunning", "id": … }` after about 50 s; then call `report(id)` until the outcome is not `running` or `stillRunning`. A retry within 10 min of a clean run (same `requestKey`, or none and the same script and `flow`) records nothing: it answers that run's report, `repeated` first; no new video, not a run: say so. To record again, pass a new `requestKey`.
+1. `run(script, flow)` answers its report, or `{ "outcome": "stillRunning", "id": … }` after about 50 s; then call `report(id)` until the outcome is not `running` or `stillRunning`. A retry of a run still going, or within 10 min of one that matched and kept its video (same `requestKey`, or none and the same script, `flow` and `project`), records nothing: it answers that run's `id` or report, `repeated` first; no new video, not a run: say so. To record again (the app changed), pass a new `requestKey`.
 2. The report's `outcome`, an error result unless `complete` with no `stopped`:
    - `refusedBeforeRun` - refused before opening anything; `reason` and `field` name what to fix (section 7).
    - `refused` - the replay policy refused; `refused.routes` names the user's move. Tell them.
