@@ -60,7 +60,10 @@ describe("BT.709 conversion in a browser", () => {
     expect(got).not.toBeNull();
     let worst = 0;
     for (let i = 0; i < expected.length; i++)
-      worst = Math.max(worst, Math.abs((got as Uint8Array)[i] - expected[i]));
+      worst = Math.max(
+        worst,
+        Math.abs(((got as Uint8Array)[i] ?? 0) - (expected[i] ?? 0)),
+      );
     expect(
       worst,
       "largest code difference, GPU against CPU",
@@ -98,30 +101,28 @@ describe("BT.709 conversion in a browser", () => {
     expect(frame?.format).toMatch(/^(I420|NV12)$/);
     const f = frame as VideoFrame;
     const buf = new Uint8Array(f.allocationSize());
-    const layout = await f.copyTo(buf);
+    const [luma, cb, cr] = await f.copyTo(buf);
+    if (luma === undefined || cb === undefined)
+      throw new Error(`decoded ${f.format} has fewer than two planes`);
     const format = f.format;
     f.close();
     SWATCHES.forEach(([name, , bt709, bt601], i) => {
       // The premise: the two matrices disagree here by more than the bar.
       expect(
-        Math.max(...bt709.map((c, k) => Math.abs(c - bt601[k]))),
+        Math.max(...bt709.map((c, k) => Math.abs(c - (bt601[k] ?? 0)))),
       ).toBeGreaterThan(3);
       const x = Math.round(((i + 0.5) * W) / 4);
       const y = H / 2;
-      const yAt = layout[0].offset + y * layout[0].stride + x;
-      const c = (y / 2) * layout[1].stride;
+      const yAt = luma.offset + y * luma.stride + x;
+      const c = (y / 2) * cb.stride;
       const yuv =
         format === "I420"
           ? [
               buf[yAt],
-              buf[layout[1].offset + c + x / 2],
-              buf[layout[2].offset + (y / 2) * layout[2].stride + x / 2],
+              buf[cb.offset + c + x / 2],
+              buf[(cr?.offset ?? 0) + (y / 2) * (cr?.stride ?? 0) + x / 2],
             ]
-          : [
-              buf[yAt],
-              buf[layout[1].offset + c + x],
-              buf[layout[1].offset + c + x + 1],
-            ];
+          : [buf[yAt], buf[cb.offset + c + x], buf[cb.offset + c + x + 1]];
       const off = Math.max(
         ...bt709.map((v, k) => Math.abs(v - (yuv[k] as number))),
       );
