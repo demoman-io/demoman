@@ -6,7 +6,7 @@ import { exists, ownHarness, RUN_MS } from "./wallpaper-own-harness.js";
 // (2026-10-28); 120 s leaves CI's ~5x and more.
 const EXPORT_MS = 120_000;
 
-const { h, run, scriptOn, kitOn } = ownHarness();
+const { h, run, request, scriptOn, kitOn } = ownHarness();
 
 describe("a default kit's missing image, at export", () => {
   it(
@@ -18,7 +18,7 @@ describe("a default kit's missing image, at export", () => {
       const { value, takeId, background } = await run(scriptOn(), "kit-x");
       expect(value.outcome, JSON.stringify(value)).toBe("complete");
       expect(background).toEqual({ kind: "image", ref: gone });
-      const exported = await h.executor.request("export", {
+      const exported = await request("export", {
         takeId,
         fileType: "stills",
         callId: "kit-x-export",

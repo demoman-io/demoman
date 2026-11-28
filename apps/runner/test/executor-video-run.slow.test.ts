@@ -32,8 +32,9 @@ import { joinFlow } from "../src/join-flow.js";
 import { launch } from "../src/launch.js";
 import { serveFixtureApp, WALLPAPERS_DIR } from "./fixture.js";
 
-// A run here: about 3 s locally (headless), x5 for CI as executor.test.ts.
-const RUN_MS = 31_000;
+// A run here: about 3 s locally (headless); on CI a single-run case took
+// up to 27.7 s (six main runs, 2026-11-28): twice CI's.
+const RUN_MS = 55_000;
 const REPO_KEY = "github.com/acme/shop";
 
 let app: { url: string; close(): void };
