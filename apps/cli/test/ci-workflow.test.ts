@@ -338,6 +338,7 @@ exit 0
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         GITHUB_REPOSITORY: "o/r",
+        GITHUB_SERVER_URL: "https://github.com",
         GITHUB_WORKFLOW_REF:
           "o/r/.github/workflows/demoman.yml@refs/heads/main",
         LOG: log,
@@ -353,6 +354,7 @@ exit 0
       ...r,
       log: readFileSync(log, "utf8"),
       has: existsSync(join(cwd, "demoman-out")),
+      head: shas.HEAD,
       from: existsSync(from) ? readFileSync(from, "utf8").trim() : null,
     };
   };
@@ -509,7 +511,10 @@ exit 0
     expect(deployFails.log).not.toContain("run download");
     const got = shell(art, ours, { 500: "ok" });
     expect(got.status, got.stderr).toBe(0);
-    expect(got.stdout).toBe("");
+    // The baseline's run and commit, so a changed flow can be traced to it.
+    expect(got.stdout).toBe(
+      `Each files flow is compared with run 500's demoman-videos artifact, recorded at ${got.head}: https://github.com/o/r/actions/runs/500\n`,
+    );
     expect(got.from).toBe("500");
   });
   it("without artifact, neither appears", () => {

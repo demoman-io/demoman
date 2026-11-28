@@ -1257,15 +1257,35 @@ async function deliverOne(
     notes.push(note);
     deps.log(`refresh: "${kept.name}": ${note}`);
   }
-  return answer(
+  const outcome =
     same === null
       ? predates
         ? "added"
         : "uncompared"
       : same
         ? "added"
-        : "changed",
-    written,
-    line,
-  );
+        : "changed";
+  // "Changed" is measured against the previous film: name it, or a reader
+  // cannot tell what the new one differs from.
+  if (outcome === "changed" && previous !== null)
+    notes.push(comparedWith(job.previousAt, previous));
+  return answer(outcome, written, line);
+}
+
+/** The film a changed video was compared with: where its receipt was read,
+ *  its take, when it was recorded and at which commit. The receipt is a
+ *  committed file, so each value it gives sits in a code span. */
+function comparedWith(at: string, r: KeptReceipt): string {
+  // A path is ours and may be long; the receipt's values are capped.
+  const span = (t: string, max = 64) => `\`${codeSpanText(t, max)}\``;
+  const c = r.filmedCode;
+  const code =
+    "none" in c
+      ? "commit unknown"
+      : c.commit === null
+        ? "before the first commit"
+        : `at ${span(c.commit.slice(0, 7))}${c.dirty ? " with uncommitted changes" : ""}`;
+  const time =
+    r.filmedAt === null ? "time unknown" : `recorded ${span(r.filmedAt)}`;
+  return `compared with ${span(at, 400)}: video ${span(r.video)}, ${time}, ${code}`;
 }

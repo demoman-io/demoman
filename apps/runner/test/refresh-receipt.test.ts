@@ -349,6 +349,27 @@ describe("a refresh against the receipt", () => {
     expect(v.screens).toEqual(NEW);
   });
 
+  it("a changed film names the film it was compared with: receipt, take, time and commit", async () => {
+    await writeV2(
+      recipe(),
+      receipt({
+        video: "t-old",
+        filmedAt: "2026-10-01T09:00:00.000Z",
+        filmedCode: {
+          commit: "b".repeat(40),
+          tree: "c".repeat(40),
+          dirty: false,
+        },
+      }),
+    );
+    same = false;
+    const v = await one();
+    expect(v.outcome, JSON.stringify(v)).toBe("changed");
+    expect(v.notes).toContain(
+      `compared with \`${RECEIPT}\`: video \`t-old\`, recorded \`2026-10-01T09:00:00.000Z\`, at \`bbbbbbb\``,
+    );
+  });
+
   it("reads the receipt named after the recipe's file, not the flow's current name", async () => {
     // A rename that rewrote the name inside the file but left its file name.
     await writeV2({ ...recipe(), name: "Renamed in the studio" });
@@ -741,9 +762,12 @@ describe("a local refresh after a refresh wrote the receipt", () => {
     // and when it was filmed.
     expect(r.receipt).toMatchObject({ video: "t-new", filmedAt: STARTED });
   };
+  // The second refresh is changed too, so it names its baseline; these
+  // cases are about the library's notes alone.
   const localNotes = async (d: RefreshDeps) =>
-    (await refreshKept({ repoRoot: repo, library: "local" }, d)).videos[0]
-      ?.notes;
+    (
+      await refreshKept({ repoRoot: repo, library: "local" }, d)
+    ).videos[0]?.notes.filter((n) => !n.startsWith("compared with "));
 
   it("says nothing about the user's older video", async () => {
     await refreshedOnce();
@@ -918,6 +942,10 @@ describe("the files route", () => {
     await writeFile(join(out, RECEIPT_NAME), serializeReceipt(receipt()));
     const [v] = await refreshInto({ previous: out });
     expect(v?.outcome, JSON.stringify(v)).toBe("changed");
+    // The baseline is the previous folder's receipt, which a CI log ties to its run.
+    expect(v?.notes).toContain(
+      `compared with \`${join(out, RECEIPT_NAME)}\`: video \`t1\`, time unknown, commit unknown`,
+    );
     expect(await readFile(join(out, BARE), "utf8")).toBe("new mp4");
     expect(
       parseReceipt(

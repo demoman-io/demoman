@@ -441,6 +441,7 @@ ${DEPLOYED_SCRIPT.split("\n")
           # branch), from this repository, newest first: never a fork's or
           # another workflow's artifact.
           id=""
+          at=""
           said=""
           if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/\${WF##*/}/runs?status=completed&per_page=100\${BRANCH:+&branch=$BRANCH}" --jq '[.workflow_runs[] | select(((.path // "") | startswith($ENV.WF)) and (.event == $ENV.EVENT or .event == "workflow_dispatch") and (($ENV.BRANCH // "") == "" or .head_branch == $ENV.BRANCH) and .head_repository.id == .repository.id)] | sort_by(.created_at) | reverse | .[] | "\\(.id) \\(.head_sha)"'); then
             said="::warning::This workflow's earlier runs could not be listed"
@@ -465,6 +466,7 @@ ${DEPLOYED_SCRIPT.split("\n")
               fi
               if [ "$n" -gt 0 ]; then
                 id=$r
+                at=$sha
                 break
               fi
             done 3<<< "$runs"
@@ -476,6 +478,9 @@ ${DEPLOYED_SCRIPT.split("\n")
           elif ! gh run download "$id" --repo "$GITHUB_REPOSITORY" --name demoman-videos --dir demoman-out; then
             rm -rf demoman-out
             echo "::warning::Run $id's demoman-videos artifact could not be downloaded, so every files flow is compared with nothing."
+          else
+            # Said, so a changed flow's baseline can be traced to its run.
+            echo "Each files flow is compared with run $id's demoman-videos artifact, recorded at $at: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
           fi
 `
       : "";
