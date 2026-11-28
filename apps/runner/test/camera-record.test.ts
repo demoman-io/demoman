@@ -252,17 +252,17 @@ describe("a recorded return the gap has no room for", () => {
     expect(saved).toHaveLength(SWEEP_SECS.length);
     let worst = 0;
     let where = "";
-    saved.forEach((row, t) =>
-      row.forEach((block, p) =>
-        block.forEach((v, c) => {
+    for (const [t, row] of saved.entries()) {
+      for (const [p, block] of row.entries()) {
+        for (const [c, v] of block.entries()) {
           const d = Math.abs(v - (pan[t]?.[p]?.[c] ?? Number.NaN));
           if (!(d <= worst)) {
             worst = d;
-            where = `${SWEEP_SECS[t]}s at ${SWEEP_POINTS[p]}: ${row[p]} against ${pan[t]?.[p]}`;
+            where = `${SWEEP_SECS[t]}s at ${SWEEP_POINTS[p]}: ${block} against ${pan[t]?.[p]}`;
           }
-        }),
-      ),
-    );
+        }
+      }
+    }
     expect(worst, `${where}; saved keys ${savedKeys}`).toBeLessThanOrEqual(2);
   });
 
