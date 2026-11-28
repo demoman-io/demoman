@@ -17,10 +17,12 @@ import {
 } from "./fixture.js";
 
 // Measured locally (2026-10-12, M-series Mac, headless) inside the full
-// runner suite, x5 for CI (fff4505). A run: 6.2 s at the slowest. An export
-// at 9:16 (1080x1920): 21.8 s at the slowest. Every export in this file is
-// 9:16: the landscape tier for these takes is 4K, about 6x slower headless.
-const RUN_MS = 31_000;
+// runner suite, x5 for CI (fff4505). A run: 6.2 s at the slowest; on CI a
+// single-run case took up to 26.8 s (six main runs, 2026-11-28), so a run
+// gets twice CI's. An export at 9:16 (1080x1920): 21.8 s at the slowest.
+// Every export in this file is 9:16: the landscape tier for these takes is
+// 4K, about 6x slower headless.
+const RUN_MS = 55_000;
 const VERTICAL_EXPORT_MS = 120_000;
 
 let app: { url: string; close(): void };

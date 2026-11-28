@@ -6,17 +6,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { BRANDING_DEFAULTS, type SceneBackground } from "@demoman/scene-schema";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, beforeAll, beforeEach } from "vitest";
 import { createLibrary } from "../src/executor/library.js";
 import {
   createLocalExecutor,
   type LocalExecutor,
 } from "../src/package-entry.js";
+import { messageOf } from "../src/report.js";
 import { ownVideo, serveFixtureApp, WALLPAPERS_DIR } from "./fixture.js";
 
-// As executor.test.ts measured (2026-10-12): a run 6.2 s at the slowest
-// locally, x5 for CI.
-export const RUN_MS = 31_000;
+// One run here takes up to 25 s on CI's macOS and ubuntu (the slow
+// file's single-run cases, six main runs on 2026-11-28), and one went
+// past the old 31 s (6.2 s here x5, executor.test.ts on 2026-10-12):
+// twice CI's.
+export const RUN_MS = 50_000;
 
 // The run door names its copy by the source's sha256.
 export const ASSET_REF = /^assets\/[0-9a-f]{64}\.webp$/;
@@ -92,6 +95,13 @@ export function ownHarness() {
     });
   }, 30_000);
   afterAll(async () => {
+    // A timed-out last test's call is let finish, within the hook's time,
+    // rather than torn down under it.
+    if (!(await waitForInFlight(20_000, "the file's close"))) {
+      console.log(
+        `wallpaper-own harness: closing with ${inFlight?.callId} still going`,
+      );
+    }
     await h.executor.close();
     h.app.close();
     await rm(h.home, { recursive: true, force: true });
@@ -112,6 +122,82 @@ export function ownHarness() {
       : { look: { branding: { ...BRANDING_DEFAULTS, background } } }),
   });
 
+  /** The last run or export sent, and how it ended once it has. A test that
+   *  times out leaves its call holding the executor, and its retry was
+   *  refused alreadyRunning by it (CI, 2026-11-28): the next call waits for
+   *  it instead, and says what it waited on. */
+  let inFlight: {
+    callId: string;
+    sentAt: number;
+    ended: string | null;
+    settled: Promise<void>;
+  } | null = null;
+  // Counts test attempts: a retry is a new one.
+  let attempt = 0;
+  beforeEach(() => void attempt++);
+
+  /** Waits at most `ms` for the call in flight; false if it is still going.
+   *  How it ended is printed, since the test that sent it has already
+   *  failed on its timeout and nothing else reads it. */
+  async function waitForInFlight(ms: number, waiter: string) {
+    const earlier = inFlight;
+    if (earlier === null || earlier.ended !== null) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = await Promise.race([
+      earlier.settled.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms);
+      }),
+    ]);
+    clearTimeout(timer);
+    console.log(
+      `wallpaper-own harness: ${waiter} waited for ${earlier.callId}, sent ${Date.now() - earlier.sentAt} ms ago by an earlier attempt: ${earlier.ended ?? "still going"}`,
+    );
+    return settled;
+  }
+
+  /** The executor's answer to `op`, sent once the call before it has
+   *  settled. Throws when that call is still going after half a test's
+   *  time, and when this one answers after its own test's attempt ended. */
+  async function request(
+    op: Parameters<LocalExecutor["request"]>[0],
+    args: { callId: string } & Record<string, unknown>,
+  ) {
+    const mine = attempt;
+    if (!(await waitForInFlight(RUN_MS / 2, args.callId))) {
+      throw new Error(
+        `${args.callId} was not sent: ${inFlight?.callId}, from an earlier attempt, was still going after ${RUN_MS / 2} ms more`,
+      );
+    }
+    const sent = h.executor.request(op, args);
+    const call = {
+      callId: args.callId,
+      sentAt: Date.now(),
+      ended: null as string | null,
+      settled: Promise.resolve(),
+    };
+    call.settled = sent.then(
+      (out) => {
+        call.ended = out.ok
+          ? `answered ${(out.value as { outcome?: string }).outcome}`
+          : `failed ${JSON.stringify(out)}`;
+      },
+      (error: unknown) => {
+        call.ended = `threw ${messageOf(error)}`;
+      },
+    );
+    inFlight = call;
+    const out = await sent;
+    // A timed-out attempt's body runs on: stopped here, before its next
+    // call is queued ahead of its retry's.
+    if (attempt !== mine) {
+      throw new Error(
+        `${args.callId} answered after its test's attempt had ended`,
+      );
+    }
+    return out;
+  }
+
   /** The run's answer, and its take's background as the library holds it.
    *  `video` defaults to a new one; a re-film passes `{ id }` and no script. */
   async function run(
@@ -119,7 +205,7 @@ export function ownHarness() {
     callId: string,
     video: unknown = ownVideo(),
   ) {
-    const out = await h.executor.request("run", {
+    const out = await request("run", {
       video,
       ...(script === undefined ? {} : { script }),
       callId,
@@ -151,5 +237,5 @@ export function ownHarness() {
       }),
     );
 
-  return { h, scriptOn, run, kitOn };
+  return { h, scriptOn, run, request, kitOn };
 }
