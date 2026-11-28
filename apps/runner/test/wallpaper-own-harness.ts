@@ -14,9 +14,11 @@ import {
 } from "../src/package-entry.js";
 import { ownVideo, serveFixtureApp, WALLPAPERS_DIR } from "./fixture.js";
 
-// As executor.test.ts measured (2026-10-12): a run 6.2 s at the slowest
-// locally, x5 for CI.
-export const RUN_MS = 31_000;
+// One run here takes up to 25 s on CI's macOS and ubuntu (the slow
+// file's single-run cases, six main runs on 2026-11-28), and one went
+// past the old 31 s (6.2 s here x5, executor.test.ts on 2026-10-12):
+// twice CI's.
+export const RUN_MS = 50_000;
 
 // The run door names its copy by the source's sha256.
 export const ASSET_REF = /^assets\/[0-9a-f]{64}\.webp$/;
@@ -112,6 +114,11 @@ export function ownHarness() {
       : { look: { branding: { ...BRANDING_DEFAULTS, background } } }),
   });
 
+  /** The last run sent, settled or not. A test that times out leaves its
+   *  run holding the executor, and its retry was refused alreadyRunning by
+   *  it (CI, 2026-11-28): the next run waits for it instead. */
+  let inFlight: Promise<unknown> = Promise.resolve();
+
   /** The run's answer, and its take's background as the library holds it.
    *  `video` defaults to a new one; a re-film passes `{ id }` and no script. */
   async function run(
@@ -119,11 +126,16 @@ export function ownHarness() {
     callId: string,
     video: unknown = ownVideo(),
   ) {
-    const out = await h.executor.request("run", {
+    // Only the order is taken from it: its answer, or its throw, was its
+    // own test's, which has already failed on its timeout.
+    await inFlight.catch(() => undefined);
+    const sent = h.executor.request("run", {
       video,
       ...(script === undefined ? {} : { script }),
       callId,
     });
+    inFlight = sent;
+    const out = await sent;
     if (!out.ok) throw new Error(JSON.stringify(out));
     const value = out.value as RunAnswer;
     const takeId = value.provenance?.takeId ?? null;
