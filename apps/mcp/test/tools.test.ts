@@ -1469,6 +1469,52 @@ describe("demoman-mcp's tools", () => {
     }
   });
 
+  // Red if status drops the CLI's ciWorkflow, or a failed read of it costs
+  // the agent the rest of the answer.
+  it("answers what the repo's CI records with, and says when it cannot be read", async () => {
+    const asked: unknown[] = [];
+    const older = {
+      file: ".github/workflows/demoman.yml",
+      release: "0.0.9",
+      older: true,
+      detail: "records with demoman@0.0.9, older than this demoman 0.1.0",
+    };
+    const status = async (workflow: () => Promise<Record<string, unknown>>) =>
+      textOf(
+        await (
+          await connect(
+            { status: async () => ({ ok: true, value: { executor: "cli" } }) },
+            200,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+              add: async () => ({}),
+              ci: async () => ({}),
+              workflow: async (project) => {
+                asked.push(project);
+                return workflow();
+              },
+            },
+          )
+        ).client.callTool({
+          name: "status",
+          arguments: { project: "/repo" },
+        }),
+      );
+    expect(await status(async () => older)).toMatchObject({
+      executor: "cli",
+      ciWorkflow: older,
+    });
+    expect(asked).toEqual(["/repo"]);
+    expect(
+      await status(async () => {
+        throw new Error("EACCES");
+      }),
+    ).toMatchObject({ executor: "cli", ciWorkflow: { failed: "EACCES" } });
+  });
+
   // Review fix: agents read the description before the recipe, so it must
   // name what status answers under the CLI, and nothing it no longer does.
   it("describes the CLI's status by the fields it answers", async () => {
@@ -1477,7 +1523,12 @@ describe("demoman-mcp's tools", () => {
       (t) => t.name === "status",
     );
     const said = status?.description ?? "";
-    for (const field of ["version", "browserInstalled", "update"]) {
+    for (const field of [
+      "version",
+      "browserInstalled",
+      "update",
+      "ciWorkflow",
+    ]) {
       expect(said, field).toContain(field);
     }
     expect(said).not.toMatch(/server field/i);

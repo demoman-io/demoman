@@ -280,6 +280,11 @@ export async function deliver(
     "",
     'Videos cannot be attached with the workflow\'s token: open each file under "Files changed" to play it.',
     "",
+    // GitHub starts no workflow for a push or pull request made with that
+    // token. A commit pushed here is replaced by the next refresh's force
+    // push, so reopening is the one way offered.
+    `No checks start on their own here: GitHub runs none for a pull request the workflow's token opened or pushed, so a required check waits at "Expected". To run them, close this pull request and reopen it.`,
+    "",
     ...updated.flatMap((v) => [
       `- ${v.line ?? `\`${v.name}\``}`,
       ...v.outputs.map((o) => `  - \`${o}\``),

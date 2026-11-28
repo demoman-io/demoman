@@ -37,6 +37,7 @@ import type { RunnerStore } from "../frame-store.js";
 import { type MuxOutcome, muxSpans } from "../mux.js";
 import { withinDeadline } from "../page-deadline.js";
 import { stageTimes } from "../stage-times.js";
+import { secretIn } from "./account-signin.js";
 import type { BrowserSession } from "./browser.js";
 import {
   type LandingFacts,
@@ -785,7 +786,10 @@ export async function writeSkeleton(
  *   the run was going is newer than anything this run holds;
  * - when a cookie the file held is gone from the context: a sign-out that
  *   ended somewhere other than the sign-in page must not overwrite a saved
- *   session that may still be good (a rotated cookie keeps its name).
+ *   session that may still be good (a rotated cookie keeps its name);
+ * - when the app stored a known secret in its storage: account sign-in's
+ *   rule, a saved session never holds a password. This one is reported in
+ *   `notStored` as `"session"`, since it recurs on every run.
  * The file is the start URL's site's, else the final page's: a run that
  * ends on another site still refreshes the site it was filming.
  * A final page that cannot be read is written back as any other. A write
@@ -795,7 +799,7 @@ async function writeSessionBack(
   page: Page,
   context: BrowserContext,
   target: string,
-  deps: Pick<RunDeps, "sessions" | "sessionStore" | "signinCommand">,
+  deps: Pick<RunDeps, "sessions" | "sessionStore" | "signinCommand" | "scrub">,
   notStored: NonNullable<RunReport["notStored"]>,
   log: (line: string) => void,
   held?: Pick<HeldClock, "through">,
@@ -854,6 +858,17 @@ async function writeSessionBack(
       log(
         `the run ended without ${gone.map((c) => c.name).join(", ")}, a cookie the saved session for ${site} holds (signed out?), so that session was kept as it was`,
       );
+      return;
+    }
+    // Account sign-in's rule: a secret the app stored must not reach the file.
+    const secret =
+      deps.scrub === undefined ? null : secretIn(slice, deps.scrub);
+    // Reported, not only logged: it recurs on every run, and the tokens the
+    // app rotates are never saved, so the session lapses with no other cause.
+    if (secret !== null) {
+      const said = `the app stored ${secret} during the run, so the saved session for ${site} was kept as it was — a saved session never holds a password`;
+      log(said);
+      notStored.push({ what: "session", error: said });
       return;
     }
     // The same file, not just the same site: an account's session and the

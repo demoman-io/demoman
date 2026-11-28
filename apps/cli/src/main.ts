@@ -67,7 +67,7 @@ import {
 import type { CiDeps } from "./ci-setup.js";
 import { createCiTool } from "./ci-tool.js";
 import { watchSetupRun } from "./ci-watch.js";
-import { ciSetup } from "./ci-workflow.js";
+import { ciSetup, olderPinLine, workflowPin } from "./ci-workflow.js";
 import { afterRefresh, deliverCommand } from "./deliver-command.js";
 import { realGh } from "./gh-run.js";
 import { handOffRefusal } from "./handoff.js";
@@ -506,6 +506,13 @@ function repoDoors(): RepoDoors {
     deps: (root, progress) => ciDeps(root, progress),
   });
   return {
+    workflow: async (project) => {
+      const where = await rootOf(project);
+      if ("none" in where) return { file: null, notInRepo: where.none };
+      const pin = await workflowPin(where.root, VERSION, execGit);
+      const detail = olderPinLine(pin, VERSION);
+      return detail === null ? pin : { ...pin, detail };
+    },
     add: async (a, progress) => {
       const where = await rootOf(a.project);
       if ("none" in where)
@@ -711,6 +718,16 @@ async function refresh(args: string[]): Promise<void> {
       }),
     );
   }
+  // This refresh may record with a newer release than the one CI keeps.
+  const pin = await workflowPin(repo.repo.root, VERSION, execGit);
+  const older = olderPinLine(pin, VERSION);
+  if (older !== null) process.stdout.write(`${older}\n`);
+  else if ("unreadable" in pin)
+    log(`${pin.file}'s Demoman release could not be read: ${pin.unreadable}`);
+  else if ("older" in pin && pin.older === null)
+    log(
+      `${pin.file} on ${pin.ref} records with demoman@${pin.release}, which cannot be compared with this demoman ${VERSION}`,
+    );
   // Asked before the app starts: a folder that is there would be found only
   // after every flow had recorded.
   const taken = handOff === undefined ? null : await handOffRefusal(handOff);

@@ -6,7 +6,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { APP_FILE, type AppSpec, parseApp } from "@demoman/run-core";
-import type { AppProposal } from "@demoman/runner/package";
+import type { AppProposal, GitRunner } from "@demoman/runner/package";
 import { SETUP_BRANCH } from "./ci-pr.js";
 import { envFileNames, type SecretValues } from "./ci-secrets.js";
 import {
@@ -32,6 +32,10 @@ import { PACKAGE_NAME } from "./names.js";
  *  moved to other code. The tag rides in the workflow's comment. `gh api
  *  repos/oven-sh/setup-bun/git/ref/tags/<tag>` gives a newer one's sha. */
 export const SETUP_BUN = "0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0";
+/** setup-node by commit too, for the same reason: it runs in the refresh
+ *  job and in the deliver job, which can push. `gh api
+ *  repos/actions/setup-node/git/ref/tags/<tag>` gives a newer one's sha. */
+export const SETUP_NODE = "49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0";
 
 export interface CiOptions {
   version: string;
@@ -193,7 +197,7 @@ function deliverJob(o: CiOptions): string {
           persist-credentials: false${checkoutRef(kind)}
       # Plain, at v4: this job restores no cache (the refresh job could have
       # written it), and setup-node v5 restores npm's on its own.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@${SETUP_NODE}
         with:
           node-version: 22
       - uses: actions/download-artifact@v4
@@ -360,6 +364,101 @@ export function foundWorkflow(text: string): FoundWorkflow {
   };
 }
 
+/** Whether release `a` is older than `b` (x.y.z, a pre-release before its
+ *  release); null when either is not one (`latest`, `next`). Never a plain
+ *  string difference, which would offer a newer workflow a downgrade. */
+export function releaseOlder(a: string, b: string): boolean | null {
+  const parse = (v: string) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(v);
+    return m === null
+      ? null
+      : { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? null };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  if (x === null || y === null) return null;
+  for (let i = 0; i < 3; i++) {
+    const d = (x.n[i] ?? 0) - (y.n[i] ?? 0);
+    if (d !== 0) return d < 0;
+  }
+  if (x.pre === y.pre) return false;
+  if (x.pre === null) return false;
+  if (y.pre === null) return true;
+  // Per semver: dot-separated parts, numbers as numbers (rc.9 < rc.10).
+  const xs = x.pre.slice(1).split(".");
+  const ys = y.pre.slice(1).split(".");
+  for (let i = 0; i < Math.max(xs.length, ys.length); i++) {
+    const p = xs[i];
+    const q = ys[i];
+    if (p === undefined) return true;
+    if (q === undefined) return false;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) return Number(p) < Number(q);
+    if (pn !== qn) return pn;
+    return p < q;
+  }
+  return false;
+}
+
+/** The release the repo's CI workflow records with, against `running`
+ *  (this demoman's): `older` when CI records with an older Demoman than this
+ *  one; `file: null` when the repo has none. Read from the default branch
+ *  as last fetched (`ref`, from origin/HEAD): the copy CI runs, and the one
+ *  setup --ci and the Studio judge, not the checkout's. */
+export type WorkflowPin =
+  | { file: null }
+  | { file: string; ref: string; release: string; older: boolean | null }
+  | { file: string; unreadable: string };
+
+export async function workflowPin(
+  root: string,
+  running: string,
+  git: GitRunner,
+): Promise<WorkflowPin> {
+  const file = CI_WORKFLOW_PATH;
+  const said = (r: { stderr: string; code: number }) =>
+    r.stderr.trim() || `exit ${r.code}`;
+  const remotes = await git(["remote"], root);
+  if (remotes.code !== 0)
+    return { file, unreadable: `git remote failed: ${said(remotes)}` };
+  // No origin, no GitHub workflow that runs.
+  if (!remotes.stdout.split("\n").includes("origin")) return { file: null };
+  const head = await git(["rev-parse", "--abbrev-ref", "origin/HEAD"], root);
+  if (head.code !== 0)
+    return {
+      file,
+      unreadable: `the default branch is not known here (origin/HEAD: ${said(head)}); git remote set-head origin --auto names it`,
+    };
+  const ref = head.stdout.trim();
+  const shown = await git(["show", `${ref}:${file}`], root);
+  if (shown.code !== 0)
+    return /does not exist|exists on disk, but not in/.test(shown.stderr)
+      ? { file: null }
+      : { file, unreadable: `git show ${ref}:${file} failed: ${said(shown)}` };
+  const found = foundWorkflow(shown.stdout);
+  if ("unreadable" in found) return { file, unreadable: found.unreadable };
+  if (found.release === null)
+    return { file, unreadable: "it names no Demoman release" };
+  return {
+    file,
+    ref,
+    release: found.release,
+    older: releaseOlder(found.release, running),
+  };
+}
+
+/** What `refresh` and `status` say when CI records with an older release;
+ *  null when it does not, or cannot be told. */
+export const olderPinLine = (
+  pin: WorkflowPin,
+  running: string,
+): string | null =>
+  "older" in pin && pin.older === true
+    ? `${pin.file} on ${pin.ref} (as last fetched) records with demoman@${pin.release}, older than this demoman ${running}, and CI keeps that release until the workflow is updated: run npx demoman setup --ci, or Update CI in the Studio`
+    : null;
+
 /** The steps both jobs share. `deliver` is the refresh job, whose hand-off
  *  the deliver job delivers; without it these are the self-check's steps,
  *  which run on the setup pull request and deliver nothing. */
@@ -441,6 +540,7 @@ ${DEPLOYED_SCRIPT.split("\n")
           # branch), from this repository, newest first: never a fork's or
           # another workflow's artifact.
           id=""
+          at=""
           said=""
           if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/\${WF##*/}/runs?status=completed&per_page=100\${BRANCH:+&branch=$BRANCH}" --jq '[.workflow_runs[] | select(((.path // "") | startswith($ENV.WF)) and (.event == $ENV.EVENT or .event == "workflow_dispatch") and (($ENV.BRANCH // "") == "" or .head_branch == $ENV.BRANCH) and .head_repository.id == .repository.id)] | sort_by(.created_at) | reverse | .[] | "\\(.id) \\(.head_sha)"'); then
             said="::warning::This workflow's earlier runs could not be listed"
@@ -465,6 +565,7 @@ ${DEPLOYED_SCRIPT.split("\n")
               fi
               if [ "$n" -gt 0 ]; then
                 id=$r
+                at=$sha
                 break
               fi
             done 3<<< "$runs"
@@ -472,10 +573,13 @@ ${DEPLOYED_SCRIPT.split("\n")
           if [ -n "$said" ]; then
             echo "$said, so every files flow is compared with nothing."
           elif [ -z "$id" ]; then
-            echo "None of this workflow's newest 50 runs here has a demoman-videos artifact, so every files flow is compared with nothing."
+            echo "None of this workflow's newest 100 runs here has a demoman-videos artifact, so every files flow is compared with nothing."
           elif ! gh run download "$id" --repo "$GITHUB_REPOSITORY" --name demoman-videos --dir demoman-out; then
             rm -rf demoman-out
             echo "::warning::Run $id's demoman-videos artifact could not be downloaded, so every files flow is compared with nothing."
+          else
+            # Said, so a changed flow's baseline can be traced to its run.
+            echo "Each files flow is compared with run $id's demoman-videos artifact, recorded at $at: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
           fi
 `
       : "";
@@ -573,7 +677,7 @@ ${
 ${script}
 `
     : ""
-}      - uses: actions/setup-node@v4${ifEarly}
+}      - uses: actions/setup-node@${SETUP_NODE}${ifEarly}
         with:
           node-version: 22
 ${kind === "daily" ? `${fetch}${freshStep}` : ""}${tools}      - uses: actions/cache@v4${ifRun}

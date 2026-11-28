@@ -276,13 +276,14 @@ async function runSteps(
 }
 
 /** Where in a storage state a known secret sits, named without the value;
- *  null when none does. */
-function secretIn(
+ *  null when none does. `scrub` is the secret sweep's: a saved session
+ *  never holds a password, at sign-in or a run's write-back. */
+export function secretIn(
   state: SessionFile["state"],
-  sweep: SecretSweep,
+  scrub: (text: string) => string,
 ): string | null {
   const named = (text: string): string | null => {
-    const clean = sweep.scrub(text);
+    const clean = scrub(text);
     return clean === text
       ? null
       : (/\{secret:[A-Z0-9_]+\}/.exec(clean)?.[0] ?? null);
@@ -658,7 +659,7 @@ export async function signInAccount(
           site.site,
         );
         // A secret the app stored after signing in must not reach the file.
-        const where = secretIn(state, deps.sweep);
+        const where = secretIn(state, deps.sweep.scrub);
         if (where !== null) {
           return fail(
             "signInFailed",

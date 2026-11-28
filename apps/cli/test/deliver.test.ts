@@ -586,6 +586,10 @@ describe("deliver", () => {
     );
     expect(body).toContain("Demo: `Add a task` · 4.5 s · matches");
     expect(body).toContain("docs/add-task.mp4");
+    // The workflow's token starts no checks, so the body says how to run them.
+    expect(body).toContain(
+      'No checks start on their own here: GitHub runs none for a pull request the workflow\'s token opened or pushed, so a required check waits at "Expected". To run them, close this pull request and reopen it.',
+    );
     expect(body).toContain("https://github.com/o/r/actions/runs/9");
     expect(body).toContain("Broken");
     expect(body).toContain("a step did not match");
