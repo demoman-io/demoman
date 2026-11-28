@@ -449,6 +449,10 @@ export interface RunReport {
   zoomDefault?: string;
   /** One sentence per side of the script's `trim` that did not apply as asked. */
   trimNotes?: string[];
+  /** Why the zooms' pan-or-return records were not checked against the
+   *  video when the take was saved (`AuthoredResult.cameraUnchecked`): the
+   *  video still draws them checked. Absent when they were. */
+  cameraUnchecked?: string;
 }
 
 /**
@@ -507,6 +511,7 @@ export interface WalkResultLike {
   trimUnplaced?: ("start" | "end")[];
   trimHeldUnplaced?: true;
   trimPlanFailed?: string;
+  cameraUnchecked?: string;
 }
 
 interface BuildArgsCommon {
@@ -677,7 +682,7 @@ function trimNotesOf(
   }
   if (walk.trimPlanFailed !== undefined) {
     notes.push(
-      `Demoman could not place the steps on the planned video (${walk.trimPlanFailed}), so any trim or held zoom the script asked for is not applied, and each zoom pans or returns as the walk planned it, unchecked against the video's timing; the script is not at fault`,
+      `Demoman could not place the steps on the planned video (${walk.trimPlanFailed}), so any trim or held zoom the script asked for is not applied; the script is not at fault`,
     );
   }
   if (walk.trimHeldUnplaced === true) {
@@ -1144,6 +1149,11 @@ export function buildRunReport(args: BuildArgs): RunReport {
     ...(zoomNotes.length === 0 ? {} : { zoomNotes }),
     ...(zoomDefault === null ? {} : { zoomDefault }),
     ...(trimNotes.length === 0 ? {} : { trimNotes }),
+    ...(args.walk.cameraUnchecked === undefined
+      ? {}
+      : {
+          cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
+        }),
   };
 }
 

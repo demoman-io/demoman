@@ -50,6 +50,8 @@ describe("a planned take's record survives the editor", () => {
   // schema (`migrateToCurrent`), which keeps both. Red if a command
   // rebuilds the document or a zoom field by field and leaves either out
   // (e.g. `setZoomScale` writing `{ id, kind, marker, scale }`).
+  // (`setZoomTarget` is not here: it decides every arrival again, as adding
+  // or moving a zoom does, in the describe below.)
   it("keeps pacing and each zoom's arrives through every kind of edit", () => {
     const base = applyCommand(
       readonlyScene(),
@@ -81,7 +83,6 @@ describe("a planned take's record survives the editor", () => {
     const edits = [
       { kind: "rename", name: "Planned" },
       { kind: "setZoomScale", id: zoomId, scale: 2.2 },
-      { kind: "setZoomTarget", id: zoomId, point: { x: 40, y: 50 } },
       { kind: "setTrim", tail: { actionId: "act-3", offsetMs: 500 } },
       { kind: "setGap", afterActionId: "act-1", durationMs: 900 },
       { kind: "setMotion", patch: { smoothness: 0.5 } },
@@ -822,6 +823,10 @@ describe("an edit that moves the beats decides each arrival again, and records i
       },
     ],
     ["removeZoom", { kind: "removeZoom", id: "z-2" }],
+    [
+      "setZoomTarget",
+      { kind: "setZoomTarget", id: "z-2", point: { x: 30, y: 30 } },
+    ],
   ] as const)(
     "%s decides every arrival from the clock and records it",
     (_name, command) => {
@@ -830,6 +835,8 @@ describe("an edit that moves the beats decides each arrival again, and records i
       expect(last?.arrives).toBe("return");
       // The first zoom has none before it: nothing decided, nothing recorded.
       expect(after.camera[0]?.arrives).toBeUndefined();
+      // Decided, so final: the renderer draws these records as they are.
+      expect(after.arrivesFinal).toBe(true);
     },
   );
 
@@ -938,17 +945,27 @@ describe("an edit that moves the beats decides each arrival again, and records i
     expect(arrives(restored)).toEqual(["pan", "pan", "return"]);
   });
 
-  // Dropping the records with no frames to decide on would turn the walk's
-  // pans everywhere into the clock's answers, with nothing said. Red if
-  // `decidePairsAgain` stops refusing.
-  it("refuses a gap edit on a take with records and no frames, saying why", () => {
+  // Dropping final records with no frames to decide on would turn the
+  // walk's pans everywhere into the clock's answers, with nothing said. Red
+  // if `decidePairsAgain` stops refusing.
+  it("refuses a gap edit on a take with final records and no frames, saying why", () => {
     expect(() =>
       applyCommand(
-        planned(),
+        { ...planned(), arrivesFinal: true },
         { kind: "setGap", afterActionId: "act-2", durationMs: 900 },
         () => "z-new",
       ),
     ).toThrow(/frames are not loaded/);
+    // Records that are not final go stale on nothing: the renderer asks the
+    // clock across the gap as it draws. Red if the refusal fires on them.
+    const saved = applyCommand(
+      planned(),
+      { kind: "setGap", afterActionId: "act-2", durationMs: 900 },
+      () => "z-new",
+    );
+    expect(saved.edits.gaps).toHaveLength(1);
+    expect(arrives(saved)).toEqual(["pan", "pan", "pan"]);
+    expect(saved.arrivesFinal).toBeUndefined();
     // A take with no record has nothing to go stale, and edits as before.
     expect(
       applyCommand(

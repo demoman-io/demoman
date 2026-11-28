@@ -1831,8 +1831,24 @@ describe("RunReport opening, trim and zoom notes", () => {
       walk: { ...built.walk, trimPlanFailed: "injected" },
     });
     expect(report.trimNotes).toEqual([
-      "Demoman could not place the steps on the planned video (injected), so any trim or held zoom the script asked for is not applied, and each zoom pans or returns as the walk planned it, unchecked against the video's timing; the script is not at fault",
+      "Demoman could not place the steps on the planned video (injected), so any trim or held zoom the script asked for is not applied; the script is not at fault",
     ]);
+  });
+
+  // Red if `buildRunReport` drops `cameraUnchecked`: a take whose records
+  // went unchecked would read like one whose records were checked.
+  it("a camera check that could not run says so, with why", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    const plain = buildRunReport(built);
+    expect(plain.cameraUnchecked).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: { ...built.walk, cameraUnchecked: "injected" },
+    });
+    expect(report.cameraUnchecked).toBe(
+      "Demoman could not check each zoom's pan or return against the video when it was saved (injected), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault",
+    );
   });
 
   it("a start trim whose step never ran says so", () => {

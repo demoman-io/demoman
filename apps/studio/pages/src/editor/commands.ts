@@ -577,11 +577,15 @@ export function smoothnessChanged(
 
 // A zoom's `arrives` is the decision about the zoom BEFORE it, so adding,
 // moving, re-timing or removing a zoom can make any of them stale: every
-// one is decided again from the clock.
+// one is decided again from the clock (spec 2026-11-13, amendment 6).
+// Retargeting counts: a zoom whose element the frames never placed is no
+// zoom to the camera, and aimed at a point it becomes one, between two
+// others.
 const ZOOM_SET_EDITS: ReadonlySet<EditCommand["kind"]> = new Set([
   "addZoom",
   "setZoomRange",
   "removeZoom",
+  "setZoomTarget",
 ]);
 
 // These move the beats between two zooms (an authored gap, a removed
@@ -615,10 +619,12 @@ export function decideCameraAgain(
 }
 
 /**
- * The pairs a gap or a removed piece moves, decided again and recorded. A
- * take with no record has nothing to go stale: the renderer's clock draws
- * it. With records and no frames the edit is refused, saying why: dropping
- * them would turn the walk's pans elsewhere into the clock's returns.
+ * The pairs a gap or a removed piece moves, decided again and recorded.
+ * Nothing goes stale on a take whose records are not final (the renderer
+ * asks the clock across a gap or a piece on those as it draws), nor on one
+ * with fewer than two zooms. With final records and no frames the edit is
+ * refused, saying why: dropping them would turn the walk's pans elsewhere
+ * into the clock's returns.
  */
 function decidePairsAgain(
   before: SceneDocument,
@@ -626,6 +632,8 @@ function decidePairsAgain(
   bundle: FrameBundle | null,
 ): SceneDocument {
   if (!next.camera.some((c) => c.arrives !== undefined)) return next;
+  const zooms = next.camera.filter((c) => c.kind === "zoom").length;
+  if (bundle === null && (next.arrivesFinal !== true || zooms < 2)) return next;
   if (bundle === null)
     throw new Error(
       "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed",
