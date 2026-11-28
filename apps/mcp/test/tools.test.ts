@@ -795,6 +795,140 @@ describe("demoman-mcp's tools", () => {
     expect(textOf(later)).toEqual({ outcome: "complete" });
   });
 
+  // A clean take as the executor answers it, in its own words (takeId).
+  const CLEAN = {
+    outcome: "complete",
+    verdict: { kind: "matches", diverged: [] },
+    provenance: { takeId: "t-1" },
+  };
+  const CLEAN_SERVED = { ...CLEAN, provenance: { videoId: "t-1" } };
+
+  // Red if a retry after a lost answer records a second take, or answers
+  // the first one's report without saying so (CLAUDE.md, "Report before you
+  // forgive"): the client that lost run's answer never got its id.
+  it("answers a retry of a run that ended cleanly with that run's report, marked repeated", async () => {
+    const script = { target: "http://localhost:4000/", steps: [] };
+    let finish: (o: Outcome) => void = () => {};
+    const { client, calls } = await connect(
+      {
+        run: () =>
+          new Promise<Outcome>((r) => {
+            finish = r;
+          }),
+      },
+      150,
+    );
+    const first = await client.callTool({
+      name: "run",
+      arguments: { script },
+    });
+    // Premise: the client lost the report; it ends after the cap.
+    expect(textOf(first)).toEqual({ outcome: "stillRunning", id: "id-1" });
+    // A retry while it is still going gets its id, which the client lost.
+    expect(
+      textOf(await client.callTool({ name: "run", arguments: { script } })),
+    ).toEqual({
+      outcome: "stillRunning",
+      id: "id-1",
+      repeated: {
+        of: "id-1",
+        sentence: expect.stringMatching(/still running as id-1/),
+      },
+    });
+    finish({ ok: true, value: CLEAN });
+    await new Promise((r) => setTimeout(r, 0));
+    const retry = await client.callTool({
+      name: "run",
+      arguments: { script },
+    });
+    expect(retry.isError).toBeFalsy();
+    const text = (retry.content as Array<{ text: string }>)[0]?.text ?? "";
+    // First, where a cut or a folded view keeps it, through the served
+    // words' renames too.
+    expect(Object.keys(JSON.parse(text))[0]).toBe("repeated");
+    expect(textOf(retry)).toEqual({
+      repeated: {
+        of: "id-1",
+        finishedAt: expect.any(String),
+        sentence: expect.stringMatching(
+          /^Not run again: the same script, flow and project already ran as id-1, .*no new video was recorded/,
+        ),
+      },
+      ...CLEAN_SERVED,
+    });
+    expect(calls.map((c) => c.op)).toEqual(["run"]);
+  });
+
+  it("repeats by requestKey, refuses the key with another script, and runs a new key", async () => {
+    const script = { target: "http://localhost:4000/", steps: [] };
+    const { client, calls } = await connect({
+      run: async () => ({ ok: true, value: CLEAN }),
+    });
+    const run = (args: Record<string, unknown>) =>
+      client.callTool({ name: "run", arguments: args });
+    expect(textOf(await run({ script, requestKey: "a" }))).toEqual(
+      CLEAN_SERVED,
+    );
+    // Red if the key reaches the executor, whose door is strict.
+    expect(calls[0]?.args).not.toHaveProperty("requestKey");
+    const again = await run({ script, requestKey: "a" });
+    expect(textOf(again)).toMatchObject({
+      repeated: {
+        of: "id-1",
+        sentence: expect.stringMatching(/requestKey "a"/),
+      },
+    });
+    const reused = await run({
+      script: { ...script, name: "x" },
+      requestKey: "a",
+    });
+    expect(reused.isError).toBe(true);
+    expect(textOf(reused)).toMatchObject({
+      reason: "requestKeyReused",
+      detail: expect.stringMatching(/^requestKey "a" already ran as id-1 /),
+    });
+    // A new key is a new run, even of the same script: how to record again.
+    expect(textOf(await run({ script, requestKey: "b" }))).toEqual(
+      CLEAN_SERVED,
+    );
+    // A repeat and a refusal issue no id: only the two runs reached it.
+    expect(calls.map((c) => c.args.callId)).toEqual(["id-1", "id-2"]);
+  });
+
+  it("runs again after a run that was not a clean take, a re-film with no script, or 10 minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T12:00:00Z"));
+    const notClean = [
+      { outcome: "stopped", stopped: { reason: "x" } },
+      { ...CLEAN, verdict: { kind: "diverged", diverged: [{}] } },
+      { ...CLEAN, provenance: { takeId: null }, notStored: [{ what: "take" }] },
+      { ...CLEAN, notStored: [{ what: "video" }] },
+    ];
+    const answers: Outcome[] = notClean.map((value) => ({ ok: true, value }));
+    const { client, calls } = await connect({
+      run: async () => answers.shift() ?? { ok: true, value: CLEAN },
+    });
+    const script = { target: "http://localhost:4000/", steps: [] };
+    const run = (args: Record<string, unknown>) =>
+      client.callTool({ name: "run", arguments: args });
+    const flow = { id: "11111111-1111-4111-8111-111111111111" };
+    // Each is run again: the retry is how the agent records what was missing.
+    for (const value of notClean) {
+      expect(
+        textOf(await run({ script })),
+        JSON.stringify(value),
+      ).not.toHaveProperty("repeated");
+    }
+    expect(textOf(await run({ script }))).toEqual(CLEAN_SERVED);
+    // Premise: within the window the clean take is remembered.
+    expect(textOf(await run({ script }))).toHaveProperty("repeated");
+    vi.setSystemTime(new Date("2026-11-28T12:10:01Z"));
+    expect(textOf(await run({ script }))).toEqual(CLEAN_SERVED);
+    await run({ flow });
+    expect(textOf(await run({ flow }))).toEqual(CLEAN_SERVED);
+    expect(calls).toHaveLength(8);
+  });
+
   // Review Focus 3: after bridgeLost the run is still in the page, and
   // report reads the page's current report rather than answering unknownRun.
   it("reads the page's current report when the run's call was lost", async () => {

@@ -214,17 +214,42 @@ async function withStill(o: Outcome, attach = true): Promise<ToolResult> {
  *  it stopped, which the agent needs whole. */
 const RUN_FAILED = new Set(["refusedBeforeRun", "refused", "stopped", "threw"]);
 
-async function runAnswer(op: string, o: Outcome): Promise<ToolResult> {
-  const said = served(op, o);
+function runFailed(op: string, said: Outcome): boolean {
   const v = said.ok
     ? (said.value as { outcome?: unknown; stopped?: unknown } | null)
     : null;
-  const failed =
+  return (
     (typeof v?.outcome === "string" && RUN_FAILED.has(v.outcome)) ||
-    (op === "run" && typeof v?.stopped === "object" && v.stopped !== null);
-  if (!failed) return withStill(said);
+    (op === "run" && typeof v?.stopped === "object" && v.stopped !== null)
+  );
+}
+
+async function runAnswer(op: string, o: Outcome): Promise<ToolResult> {
+  const said = served(op, o);
+  if (!runFailed(op, said)) return withStill(said);
   return { ...(await withStill(said, false)), isError: true };
 }
+
+/** A served run report a retry may be answered with: it ended cleanly,
+ *  matched, and kept its video and flow. Anything less is retried for real,
+ *  since a retry is then how the agent records what was missing. */
+function recorded(said: Outcome): boolean {
+  if (!said.ok || runFailed("run", said)) return false;
+  const v = said.value as {
+    verdict?: { kind?: unknown };
+    provenance?: { videoId?: unknown };
+    notStored?: Array<{ what?: unknown }>;
+  } | null;
+  return (
+    v?.verdict?.kind === "matches" &&
+    typeof v.provenance?.videoId === "string" &&
+    !(v.notStored ?? []).some((n) => n.what === "video" || n.what === "flow")
+  );
+}
+
+/** How long a run that ended cleanly answers a retry of it (the author's
+ *  ruling, 2026-11-28: about 10 minutes, in memory, lost on restart). */
+const REMEMBER_MS = 10 * 60_000;
 
 /** A settled export that saved nothing, or an attach that posted nothing
  *  (it answers an unsaved export as itself): the report, whole, flagged
@@ -461,7 +486,7 @@ const DESCRIPTIONS: Record<
   flows:
     "The flows in this repo — a flow is what you record, a video one recording of it (project: absolute path of another checkout; flows of unknown repo are listed everywhere), newest first: flows [{id, name, repo, startPage, videos (how many), current {number, videoId, recordedAt, expired}, pages, steps (the first 12), exports {videoId, path, fileType, exists} of every video}]. Pass query to find the ones about a phrase (best match first, over every step; no match is an empty list), or file (absolute path of an exported MP4, GIF or PNG) to find the flow it was exported from, and file {videoId, number, current, expired} saying which video it is ({videoId, notInFlow} when that video is no longer in one). outsideFlows lists videos in no flow yet, newest first, each {videoId, name, createdAt} (a run that could not join its flow; export and studio accept its videoId). unreadable lists videos and flow records that could not be read, each {id, unreadable}. deferred is null, or why videos not yet in a flow were left out this time (another Demoman process holds the library; ask again). Refused: noTag (the file carries no Demoman tag), unknownFlow (its flow is not in this library; detail names the id), repoFlowNameTaken (the file's repo flow has a same-named flow here; detail gives the join-flow command to tell the user), duplicateFlow (two DemoScripts name its flow; delete one), fileNotFound, flowUnreadable, invalidProject, invalidArgs (file with query).",
   probe: `Play a draft script's steps in this server's own browser, unfilmed, and list the targets on the page they end on: the way to see what a click, hover or typing creates (a menu, dialog, panel, results), which snapshot cannot list. script is the script you mean to run, with its steps cut off after the one that opens what you need; it is refused exactly as run would refuse it. The steps really act on the app, every time: "Add item" adds one on each probe and again in the run, and a delete deletes. Data the app keeps on its server carries into the run; browser storage does not (a run on a signed-in site saves its own with the session). Prefer demo data and steps that look rather than change. No video is made and it is not a run. Answers snapshot's fields: url, landedUrl, landedElsewhere and session describe the arrival at script.target, before any step; title, settled, targets, unresolvable, unlisted, notExamined and size describe the page the steps ended on (endedUrl). Plus steps {played, of}, counted as a run counts them (pauses are not steps), and stopped: null, or {at, reason, detail} with a run's reason when a step could not play; targets then list the page where it stopped (empty, with settleNote saying why, when it cannot be listed), and detail is worded for a run: where it says run again, probe again. Copy targets verbatim; never compose one. still is the viewport where the steps ended, attached as an image after this text (its file still.path), and endPage that page's url, text and each field's value. account, project and contains as for snapshot. Past about 50 s it answers {outcome: "stillRunning", id}; then call report with that id.`,
-  run: "Run a DemoScript in this demoman-mcp's own browser (signed in where the user ran npx demoman signin, or as the account the script names; project is the absolute path of another checkout) and answer its report, which carries account and signedIn; the video is saved on disk, provenance.videoId its id. The report's still is the film's last frame, attached as an image after the text (its file still.path), and endPage the page it ended on (url, text, fields): the verdict says the actions happened, the still shows what the video does. Every run names its flow — what it films: flow {id} adds a video to that flow, {new: name} starts one (refused as possibleDuplicate, listing matches, when a similar name exists in this repo; pass confirmedNew: true if it is a different flow). flow {id} with no script films the flow's current video again, studio edits included: a new video, counted as a run. A second run, snapshot or probe while one is in progress is refused (alreadyRunning). Answers {outcome: \"stillRunning\", id} if it takes longer than about 50 s; then call report with that id.",
+  run: "Run a DemoScript in this demoman-mcp's own browser (signed in where the user ran npx demoman signin, or as the account the script names; project is the absolute path of another checkout) and answer its report, which carries account and signedIn; the video is saved on disk, provenance.videoId its id. The report's still is the film's last frame, attached as an image after the text (its file still.path), and endPage the page it ended on (url, text, fields): the verdict says the actions happened, the still shows what the video does. Every run names its flow — what it films: flow {id} adds a video to that flow, {new: name} starts one (refused as possibleDuplicate, listing matches, when a similar name exists in this repo; pass confirmedNew: true if it is a different flow). flow {id} with no script films the flow's current video again, studio edits included: a new video, counted as a run. A second run, snapshot or probe while one is in progress is refused (alreadyRunning). A retry of a run still going, or within about 10 minutes of one that matched and kept its video, by the same requestKey (any string, new for each run you mean) or, with none, the same script, flow and project, records nothing: it answers that run's stillRunning id or report, with repeated saying so; the same requestKey with another script is refused (requestKeyReused). Answers {outcome: \"stillRunning\", id} if it takes longer than about 50 s; then call report with that id.",
   export:
     'Render a video (videoId) to an MP4, a GIF (fileType "gif") or a folder of PNG stills, one per step (fileType "stills"; stills.width in px or "native", stills.zoom "none" or "step"; MP4 quality: absent, the user\'s Export quality setting, "high" unless they changed it (60 fps, about 30 MB for 30 s); "share" as small as stays crisp, the default with maxMB; "full" the largest file; maxMB caps an MP4\'s size: it lowers fps, then size, then sharpness to fit, and says what it cost), and save it on this machine — in the folder status.exportsTo names: the user\'s Export folder (~/Downloads unless they chose another in the Studio\'s Settings), or the one demoman-mcp was started with --out-dir — in the video\'s frame (Auto, 16:9 or 9:16) and branding, logo included. Refused videoExpired when the video\'s frames were removed by expiry (after 30 days, unless the user\'s Keep footage setting says otherwise): run with flow {id} again. A saved export may carry warnings.untagged (the file could not be tagged with its flow). Answers the export report; on "saved", file.path is the file\'s absolute path, or folder.path the stills folder\'s, summary is the sentence to give the user, and links holds one-click links for them (studio, file, copy; linksError says why there are none). A second export, run, snapshot or probe while one is in progress is refused (busy, alreadyRunning). Past about 50 s it answers {outcome: "stillRunning", id}; then call report with that id.',
 };
@@ -560,6 +585,19 @@ export function registerTools(
    *  snapshots cannot push a run's id out while the executor holds it. */
   const keptKind = (op: string) =>
     op === "run" || op === "export" || op === "attach" ? "job" : "local";
+  /** Runs that ended cleanly in the last `REMEMBER_MS`, by what a retry of
+   *  one sends: its `requestKey`, else its script, flow and project. A
+   *  client that lost run's answer and sends it again is answered that run's
+   *  report, marked `repeated`, not a second take of the user's app. */
+  const remembered = new Map<
+    string,
+    // at and outcome are null while the run is still going.
+    { sent: string; id: string; at: number | null; outcome: Outcome | null }
+  >();
+  // Pruned as each run settles; runs share one slot and each takes seconds,
+  // so ten minutes holds few.
+  const expired = (r: { at: number | null }) =>
+    r.at !== null && Date.now() - r.at > REMEMBER_MS;
 
   const capped = async (
     p: Promise<Outcome>,
@@ -667,6 +705,8 @@ export function registerTools(
     extra: Extra,
     /** A call this process runs itself, rather than one sent to the page. */
     local?: (progress: (value: unknown) => void) => Promise<Outcome>,
+    /** Handed the call as it starts, under its id. */
+    onStart?: (id: string, call: Promise<Outcome>) => void,
   ): Promise<ToolResult> => {
     const id = newId();
     const progress = progressSender(extra);
@@ -701,6 +741,7 @@ export function registerTools(
       for (const [old] of done.slice(0, -JOBS_KEPT)) calls.delete(old);
     };
     call.then(settle, settle);
+    onStart?.(id, call);
     calls.set(id, entry);
     const outcome = await capped(call);
     if (outcome === STILL_RUNNING) {
@@ -907,15 +948,62 @@ export function registerTools(
             ])
             .optional(),
           project: z.string().min(1).optional(),
+          requestKey: z.string().min(1).max(200).optional(),
         })
         .strict(),
     },
-    async ({ script, video, takeId, flow, project }, extra) => {
+    async ({ script, video, takeId, flow, project, requestKey }, extra) => {
       const old = oldArgument({ video, takeId });
       if (old !== null) return old;
       if (flow !== undefined && "id" in flow) {
         const wrong = notAFlowId(flow.id);
         if (wrong !== null) return wrong;
+      }
+      const sent = JSON.stringify({ script, flow, project });
+      // No script and no key: a re-film of the flow's current video, which a
+      // Studio edit changes unseen, so the same call is not the same take.
+      const key =
+        requestKey !== undefined
+          ? `key:${requestKey}`
+          : script !== undefined
+            ? `same:${sent}`
+            : null;
+      const earlier = key === null ? undefined : remembered.get(key);
+      if (earlier !== undefined && (earlier.at === null || !expired(earlier))) {
+        const by =
+          requestKey === undefined
+            ? "the same script, flow and project"
+            : `requestKey "${requestKey}"`;
+        if (earlier.sent !== sent) {
+          return refused(
+            "requestKeyReused",
+            `${by} ${earlier.at === null ? "is running" : "already ran"} as ${earlier.id} with a different script, flow or project; nothing ran. Pass a new requestKey for a new run.`,
+          );
+        }
+        if (earlier.at === null) {
+          return ok({
+            outcome: "stillRunning",
+            id: earlier.id,
+            repeated: {
+              of: earlier.id,
+              sentence: `Not run again: ${by} is still running as ${earlier.id}; call report with that id.`,
+            },
+          });
+        }
+        const at = new Date(earlier.at).toISOString();
+        const report = (earlier.outcome as { value: Record<string, unknown> })
+          .value;
+        return answer("run", {
+          ok: true,
+          value: {
+            repeated: {
+              of: earlier.id,
+              finishedAt: at,
+              sentence: `Not run again: ${by} already ran as ${earlier.id}, finished ${at}. This is that run's report; no new video was recorded. To record again, pass a new requestKey.`,
+            },
+            ...report,
+          },
+        });
       }
       return longCall(
         "run",
@@ -925,6 +1013,28 @@ export function registerTools(
           ...(project === undefined ? {} : { project }),
         },
         extra as unknown as Extra,
+        undefined,
+        (id, call) => {
+          if (key === null) return;
+          remembered.set(key, { sent, id, at: null, outcome: null });
+          const forget = () => {
+            if (remembered.get(key)?.id === id) remembered.delete(key);
+          };
+          call
+            .then((o) => {
+              for (const [k, r] of remembered) {
+                if (expired(r)) remembered.delete(k);
+              }
+              if (!o.ok || !recorded(served("run", o))) return forget();
+              remembered.set(key, { sent, id, at: Date.now(), outcome: o });
+            }, forget)
+            .catch((error) => {
+              forget();
+              process.stderr.write(
+                `demoman-mcp: run ${id} was not remembered for a retry: ${String(error)}\n`,
+              );
+            });
+        },
       );
     },
   );
