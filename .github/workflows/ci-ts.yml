@@ -192,8 +192,9 @@ jobs:
   # refresh lane's parts run on machines of their own below: as one file
   # it was 3012 s of its shard's 3014 s (run 41224304573, 2026-10-31).
   # Standard runners cost nothing on this public repo; more of them is free.
-  # Linux has 6 shards (4 until 2026-11-29: the slowest took 23 min, the
-  # fastest 11); macOS keeps 4, its five-machine limit with the packages job.
+  # Not more shards: 6 on Linux (2026-11-29) cut the slowest from 23 min to
+  # 20, but the path split put executor-dialog-picture beside other picture
+  # files, and it went from 217-241 s to 328 s, then past its 420 s timeout.
   # SHARDS is each job's count. The step refuses a matrix of another size: a
   # list one short, or a second os, would leave files that run in no shard
   # while every leg goes green.
@@ -202,12 +203,12 @@ jobs:
     if: needs.changes.outputs.product == 'true'
     runs-on: ${{ matrix.os }}
     env:
-      SHARDS: 6
+      SHARDS: 4
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4]
     steps: &runner-steps
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
