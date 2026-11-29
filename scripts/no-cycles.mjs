@@ -23,19 +23,26 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
  *  that matched SKIP, a transpile that kept nothing). About 95% of each. */
 export const MIN_MODULES = 1120;
 export const MIN_IMPORTS = 2880;
-const SKIP = new Set(["node_modules", "dist", ".output", "pkg", "plugin-out", ".worktrees", ".claude", "internal", "test-failures", "__screenshots__"]);
-const APPS = ["cli", "mcp", "runner", "studio"];
+/** Build and test output, skipped at any depth. */
+const SKIP_NAMES = new Set(["node_modules", "dist", ".output", "test-failures", "__screenshots__"]);
+/** Skipped only where they are, from the root: a source folder of the same
+ *  name elsewhere (`src/internal/`) is walked. */
+const SKIP_PATHS = ["apps/cli/pkg", "apps/cli/plugin-out", "internal", ".claude", ".worktrees"];
+/** Whether a root-relative path is in a folder the walk skips. */
+const skipped = (relPath) =>
+  relPath.split("/").some((seg) => SKIP_NAMES.has(seg)) ||
+  SKIP_PATHS.some((p) => relPath === p || relPath.startsWith(`${p}/`));
 
 /** A module this walks: TypeScript or plain ES JavaScript, not a declaration. */
 const MODULE = /\.(ts|tsx|mts|js|mjs)$/;
 
-/** Every module under `dir`, but declarations and SKIP folders. */
-function sources(dir) {
+/** Every module under `dir`, but declarations and skipped folders. */
+function sources(dir, root) {
   const out = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (SKIP.has(e.name)) continue;
     const p = join(dir, e.name);
-    if (e.isDirectory()) out.push(...sources(p));
+    if (skipped(relative(root, p))) continue;
+    if (e.isDirectory()) out.push(...sources(p, root));
     else if (MODULE.test(e.name) && !/\.d\.m?ts$/.test(e.name)) out.push(p);
   }
   return out;
@@ -55,18 +62,31 @@ function workspacePackages(root) {
   return out;
 }
 
-/** The static import and export-from specifiers left after transpiling. */
+/** The static import and export-from specifiers in `text`, type-only ones
+ *  included: what a build reads, not only what loads. */
+export function allSpecifiers(text, fileName) {
+  return specifiersOf(ts.createSourceFile(fileName, text, ts.ScriptTarget.ES2022));
+}
+
+/** The static import and export-from specifiers left after transpiling.
+ *  Throws on a file TypeScript cannot parse: its imports would be lost. */
 export function runtimeSpecifiers(text, fileName) {
-  const js = ts.transpileModule(text, {
+  const out = ts.transpileModule(text, {
     fileName,
+    reportDiagnostics: true,
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
       target: ts.ScriptTarget.ES2022,
       isolatedModules: true,
       jsx: ts.JsxEmit.Preserve,
     },
-  }).outputText;
-  const sf = ts.createSourceFile(`${fileName}.js`, js, ts.ScriptTarget.ES2022);
+  });
+  const bad = (out.diagnostics ?? []).find((d) => d.category === ts.DiagnosticCategory.Error);
+  if (bad !== undefined) throw new Error(ts.flattenDiagnosticMessageText(bad.messageText, " "));
+  return specifiersOf(ts.createSourceFile(`${fileName}.js`, out.outputText, ts.ScriptTarget.ES2022));
+}
+
+function specifiersOf(sf) {
   const specs = [];
   for (const s of sf.statements)
     if ((ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier))
@@ -78,7 +98,8 @@ export function runtimeSpecifiers(text, fileName) {
 function resolveRelative(from, spec) {
   const base = resolve(dirname(from), spec);
   const stem = base.replace(/\.(m?js|jsx)$/, "");
-  for (const c of [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, join(base, "index.ts")])
+  const index = ["ts", "tsx", "mts", "js", "mjs"].map((x) => join(base, `index.${x}`));
+  for (const c of [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${base}.js`, `${base}.mjs`, ...index])
     if (existsSync(c) && statSync(c).isFile()) return c;
   return null;
 }
@@ -121,38 +142,59 @@ export function cycles(graph) {
  *  problem it found. `min`: fewer modules than this is a walk gone blind. */
 export function check({ root = ROOT, min = MIN_MODULES, minImports = MIN_IMPORTS } = {}) {
   const roots = ["apps", "packages"].map((d) => join(root, d));
-  const files = roots.flatMap((r) => (existsSync(r) ? sources(r) : []));
+  const files = roots.flatMap((r) => (existsSync(r) ? sources(r, root) : []));
   const graph = new Map();
   /** Package to the packages it imports by name: a cycle between two
    *  packages goes through their names, never through a relative path. */
   const packages = workspacePackages(root);
   const pkgGraph = new Map([...packages.keys()].map((n) => [n, new Set()]));
   const packageOf = (file) => [...packages].find(([, dir]) => file.startsWith(`${dir}/`))?.[0];
+  const apps = [...packages].filter(([, dir]) => relative(root, dir).startsWith("apps/")).map(([n]) => n);
+  const namesApp = (spec) => apps.some((a) => spec === a || spec.startsWith(`${a}/`));
+  /** A test's imports load only under the test runner, never in the package. */
+  const isTest = (file) => /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[^/]+$/.test(rel(file));
   const problems = [];
   let edges = 0;
   const rel = (p) => relative(root, p);
   for (const f of files) {
     const out = new Set();
     const own = packageOf(f);
-    for (const spec of runtimeSpecifiers(readFileSync(f, "utf8"), f)) {
-      const inPackages = rel(f).startsWith("packages/");
-      if (inPackages && APPS.some((a) => spec === `@demoman/${a}` || spec.startsWith(`@demoman/${a}/`)))
-        problems.push(`${rel(f)} imports ${spec}: a package never imports an app`);
+    const text = readFileSync(f, "utf8");
+    const inPackages = rel(f).startsWith("packages/");
+    // Type imports too: a package's build reading an app's .d.ts passes on
+    // a built tree and fails on a fresh one.
+    if (inPackages)
+      for (const spec of allSpecifiers(text, f)) {
+        // A module, not an asset (a test's font): only a module is built against.
+        const to = spec.startsWith(".") ? resolveRelative(f, spec.replace(/\?.*$/, "")) : null;
+        const path = to !== null && MODULE.test(to) ? rel(to) : null;
+        if (namesApp(spec) || path?.startsWith("apps/"))
+          problems.push(`${rel(f)} imports ${path ?? spec}: a package never imports an app`);
+      }
+    let specs;
+    try {
+      specs = runtimeSpecifiers(text, f);
+    } catch (e) {
+      problems.push(`${rel(f)}: TypeScript cannot parse it, so its imports are unread: ${e.message}`);
+      continue;
+    }
+    for (const spec of specs) {
       const named = [...packages.keys()].find((n) => spec === n || spec.startsWith(`${n}/`));
-      if (named !== undefined && own !== undefined && named !== own) pkgGraph.get(own).add(named);
+      if (named !== undefined && own !== undefined && named !== own && !isTest(f)) pkgGraph.get(own).add(named);
       if (!spec.startsWith(".")) continue;
+      // A bundler's query (`?raw`) names the file before it.
+      const path = spec.replace(/\?.*$/, "");
       // Into a folder the walk skips (a build's dist/, say): outside the
       // source, so neither an edge nor a missing file.
       // Measured from the root: a checkout may itself sit under a skipped name
       // (a worktree in .claude/worktrees), and then every import read as one.
-      if (rel(resolve(dirname(f), spec)).split("/").some((seg) => SKIP.has(seg))) continue;
-      const to = resolveRelative(f, spec);
+      if (skipped(rel(resolve(dirname(f), path)))) continue;
+      const to = resolveRelative(f, path);
       if (to === null) {
-        // Assets a bundler loads (`?raw`, .css, .html, .json) are not modules here.
-        if (!/\.(css|html|json|svg|png|woff2?)(\?.*)?$|\?raw$/.test(spec)) problems.push(`${rel(f)}: ${spec} resolves to no file`);
+        problems.push(`${rel(f)}: ${spec} resolves to no file`);
         continue;
       }
-      if (inPackages && rel(to).startsWith("apps/")) problems.push(`${rel(f)} imports ${rel(to)}: a package never imports an app`);
+      // An asset a bundler loads (.css, .json, an icon) is a file, not a module.
       if (!MODULE.test(to)) continue;
       out.add(to);
       edges++;

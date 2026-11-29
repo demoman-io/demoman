@@ -63,20 +63,74 @@ test("a cycle of types alone passes", () => {
   assert.equal(r.modules, 2);
 });
 
+// The apps come from apps/*/package.json: `@demoman/newapp` is on no list.
 test("a package importing an app fails, by name or by path", () => {
   const r = repo({
-    "packages/p/src/x.ts": `import { run } from "@demoman/runner";\nimport { y } from "../../../apps/a/src/y.js";\nexport const x = () => [run, y];`,
+    "apps/newapp/package.json": JSON.stringify({ name: "@demoman/newapp" }),
+    "packages/p/src/x.ts": `import { run } from "@demoman/newapp";\nimport { y } from "../../../apps/a/src/y.js";\nexport const x = () => [run, y];`,
     "apps/a/src/y.ts": "export const y = 1;",
   });
-  assert.equal(r.problems.length, 2, r.problems.join("\n"));
-  assert.ok(r.problems.every((p) => p.includes("a package never imports an app")));
+  assert.deepEqual(r.problems, [
+    "packages/p/src/x.ts imports @demoman/newapp: a package never imports an app",
+    "packages/p/src/x.ts imports apps/a/src/y.ts: a package never imports an app",
+  ]);
 });
 
-test("a relative import that resolves to no file fails, an asset does not", () => {
+test("a package's type-only import of an app fails too", () => {
   const r = repo({
-    "apps/x/src/a.ts": `import { gone } from "./gone.js";\nimport css from "./a.css?raw";\nexport const a = [gone, css];`,
+    "apps/newapp/package.json": JSON.stringify({ name: "@demoman/newapp" }),
+    "packages/p/src/x.ts": `import type { R } from "@demoman/newapp/types";\nexport type X = R;`,
   });
-  assert.deepEqual(r.problems, ["apps/x/src/a.ts: ./gone.js resolves to no file"]);
+  assert.deepEqual(r.problems, ["packages/p/src/x.ts imports @demoman/newapp/types: a package never imports an app"]);
+});
+
+test("a relative import that resolves to no file fails, a missing asset too, a present one does not", () => {
+  const r = repo({
+    "apps/x/src/a.ts": `import { gone } from "./gone.js";\nimport css from "./a.css?raw";\nimport data from "./gone.json";\nexport const a = [gone, css, data];`,
+    "apps/x/src/a.css": "a {}",
+  });
+  assert.deepEqual(r.problems, [
+    "apps/x/src/a.ts: ./gone.js resolves to no file",
+    "apps/x/src/a.ts: ./gone.json resolves to no file",
+  ]);
+});
+
+test("an extensionless import finds a .mjs file and a folder's index.tsx", () => {
+  const r = repo({
+    "apps/x/src/a.ts": `import { h } from "./helpers";\nimport { w } from "./widgets";\nexport const a = [h, w];`,
+    "apps/x/src/helpers.mjs": "export const h = 1;",
+    "apps/x/src/widgets/index.tsx": "export const w = 1;",
+  });
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.edges, 2);
+});
+
+test("a file TypeScript cannot parse fails, named", () => {
+  const r = repo({ "apps/x/src/a.ts": `import { b } from "./b.js";\nexport const a = (;` });
+  assert.equal(r.problems.length, 1, r.problems.join("\n"));
+  assert.match(r.problems[0], /^apps\/x\/src\/a\.ts: TypeScript cannot parse it/);
+});
+
+test("a source folder named like a skipped one elsewhere (src/internal) is walked", () => {
+  const r = repo({
+    "packages/p/src/a.ts": `import { b } from "./internal/b.js";\nexport const a = () => b();`,
+    "packages/p/src/internal/b.ts": `import { a } from "../a.js";\nexport const b = () => a();`,
+  });
+  assert.deepEqual(r.problems, ["runtime cycle: packages/p/src/a.ts ↔ packages/p/src/internal/b.ts"]);
+});
+
+test("a package's test importing another package is no package cycle", () => {
+  const two = (backPath) =>
+    repo({
+      "packages/p/package.json": JSON.stringify({ name: "@demoman/p" }),
+      "packages/p/src/a.ts": `import { q } from "@demoman/q";\nexport const p = () => q();`,
+      "packages/q/package.json": JSON.stringify({ name: "@demoman/q" }),
+      "packages/q/src/b.ts": "export const q = () => 1;",
+      [backPath]: `import { p } from "@demoman/p";\np();`,
+    });
+  assert.deepEqual(two("packages/q/test/b.test.ts").problems, []);
+  // The premise: the same import from the package's source is a cycle.
+  assert.deepEqual(two("packages/q/src/c.ts").problems, ["package cycle: @demoman/p ↔ @demoman/q"]);
 });
 
 test("a walk that read too little fails rather than reading as no cycles", () => {
