@@ -36,6 +36,11 @@ export interface LandingFacts {
   /** The page carries Vercel's deployment-protection markers: its password
    *  form's field or its "Log in with Vercel" link (`PROTECTION_MARKERS`). */
   protectionPage: boolean;
+  /** The text and label of every heading, link and button in the page,
+   *  once each, in page order: what a signed-in marker is made of and looked
+   *  for in. Seen or not, and with no limit on how many: a phone's folded
+   *  nav or a footer after 400 rows still counts, at any viewport. */
+  features: string[];
 }
 
 export type LandingVerdict =
@@ -44,6 +49,12 @@ export type LandingVerdict =
       site: string | null;
       saved: boolean;
       startedElsewhere: boolean;
+      /** `startVerdict` only: why this landing was not checked against a
+       *  signed-in marker — its session has none. */
+      unmarked?: string;
+      /** `startVerdict` only: a page other than the one the marker was
+       *  taken on showed none of it, so it was let go and said. */
+      markerMissed?: string;
     }
   | {
       kind: "signedOut";
@@ -52,6 +63,9 @@ export type LandingVerdict =
       /** The wall is Vercel's deployment protection, not the app's sign-in:
        *  signing in again cannot pass it. */
       protection?: true;
+      /** Refused by the signed-in marker alone, which a page still drawing
+       *  can lack for a moment: `readStart` reads it again before it stands. */
+      byMarker?: true;
     };
 
 /** What a protected deployment serves in place of the app (a recorded copy:
@@ -127,6 +141,11 @@ export async function clearBypassCookies(
   }
 }
 
+/** Longer text is content, not chrome; a signed-in marker keeps at most
+ *  MARKER_MAX of what is left. */
+const FEATURE_CHARS_MAX = 80;
+export const MARKER_MAX = 50;
+
 /** What the page shows. Throws when it cannot be read: the caller says so,
  *  never answers "no password field" in place of "could not look". */
 export async function readLandingFacts(
@@ -135,7 +154,7 @@ export async function readLandingFacts(
 ): Promise<LandingFacts> {
   // The URL is read in the same evaluate as the field, so both describe one
   // document: `page.url()` after it could already name the next page.
-  const { landedUrl, passwordFieldVisible, protectionPage } =
+  const { landedUrl, passwordFieldVisible, protectionPage, features } =
     await withinDeadline(
       // A string, not a function: `seenNow` is sent as source (it is
       // self-contained for that), and a string runs where a page's CSP would
@@ -144,11 +163,24 @@ export async function readLandingFacts(
         landedUrl: string;
         passwordFieldVisible: boolean;
         protectionPage: boolean;
+        features: string[];
       }>(`(() => {
       const seenNow = ${seenNow.toString()};
+      const features = new Set();
+      for (const el of document.querySelectorAll(
+        'h1, h2, h3, a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"]',
+      )) {
+        // textContent, not innerText: the same words whatever the layout
+        // and CSS (a hidden element, text-transform).
+        for (const raw of [el.textContent, el.getAttribute("aria-label")]) {
+          const t = (raw ?? "").replace(/\\s+/g, " ").trim();
+          if (t.length > 0 && t.length <= ${FEATURE_CHARS_MAX}) features.add(t);
+        }
+      }
       return {
         landedUrl: location.href,
         protectionPage: document.querySelector(${JSON.stringify(PROTECTION_MARKERS)}) !== null,
+        features: [...features],
         passwordFieldVisible: [
           ...document.querySelectorAll('input[type="password" i]'),
         ].some((el) => {
@@ -165,7 +197,26 @@ export async function readLandingFacts(
     })()`),
       "checking the page for a sign-in form",
     );
-  return { askedUrl, landedUrl, passwordFieldVisible, protectionPage };
+  return {
+    askedUrl,
+    landedUrl,
+    passwordFieldVisible,
+    protectionPage,
+    features,
+  };
+}
+
+/**
+ * The signed-in marker `signin` keeps: what the signed-in page shows and the
+ * same URL in a fresh, signed-out browser does not. Empty when the two look
+ * alike — nothing then tells a signed-in page from a sign-in wall.
+ */
+export function signedInMarker(
+  signedIn: LandingFacts,
+  signedOut: LandingFacts,
+): string[] {
+  const out = new Set(signedOut.features);
+  return signedIn.features.filter((f) => !out.has(f)).slice(0, MARKER_MAX);
 }
 
 /** The page an address names, without query or hash; the address itself
@@ -329,3 +380,109 @@ export function landingVerdict(
     startedElsewhere: elsewhere,
   };
 }
+
+/** The manual session whose signed-in marker speaks for a start at
+ *  `askedUrl`: the asked site's, when the address is on its start page's
+ *  origin. Another origin of that site (a second localhost port, another
+ *  subdomain) is another app; an account's session has its `checkUrl`. */
+export function markedSessionFor(
+  askedUrl: string,
+  files: readonly SessionFile[],
+): SessionFile | undefined {
+  const asked = siteOf(askedUrl);
+  const own = files.find((f) => f.account === undefined && f.site === asked);
+  return own !== undefined && originOf(own.startUrl) === originOf(askedUrl)
+    ? own
+    : undefined;
+}
+
+const originOf = (raw: string): string | null => {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * `landingVerdict` for the page a run or snapshot starts on, plus the
+ * session's signed-in marker (`signin` keeps it), which catches a sign-in
+ * wall shown in place with no password field (SSO buttons, a magic-link
+ * form). Asked for the page the marker was taken on, a page that shows none
+ * of it is signed out, wherever it landed: a redirect to an identity
+ * provider's passwordless page is signed out too. Any other page of that
+ * origin can lack the start page's chrome, so there a miss is said
+ * (`markerMissed`), not refused. Only at the start: a page a run stops or
+ * ends on is left to the sign-in page rules. A session with no marker
+ * (saved before markers, or by a signin that could not take one) goes on,
+ * and says it was not checked for one (`unmarked`).
+ */
+export function startVerdict(
+  facts: LandingFacts,
+  files: readonly SessionFile[],
+  signinCommand: string,
+  bypass: BypassSent = "notOffered",
+): LandingVerdict {
+  const verdict = landingVerdict(facts, files, signinCommand, bypass);
+  if (verdict.kind === "signedOut") return verdict;
+  const own = markedSessionFor(facts.askedUrl, files);
+  if (own === undefined) return verdict;
+  const run = `\`${signinCommand} ${forShell(facts.askedUrl)}\``;
+  const saved = own.savedAt.slice(0, 10);
+  const marker = own.signedInMarker;
+  if (marker === undefined) {
+    return {
+      ...verdict,
+      unmarked: `the session saved ${saved} for ${own.site} has no signed-in marker, so this page was checked only for a sign-in redirect or password field, not for a sign-in wall shown in place. Run ${run} again to add one.`,
+    };
+  }
+  if (marker.some((f) => facts.features.includes(f))) return verdict;
+  // The count, never the words: they are the signed-in page's, and can be
+  // the user's name or their data.
+  const { host, path } = where(facts.landedUrl);
+  const page = `${host}${path === "/" ? "" : path}`;
+  const startPath = where(own.startUrl).path;
+  if (!samePage(facts.askedUrl, own.startUrl)) {
+    return {
+      ...verdict,
+      markerMissed: `${page} shows none of the ${marker.length} headings, links and buttons that only a signed-in ${startPath} showed when the session for ${own.site} was saved ${saved}. It was recorded on, since that marker was taken on ${startPath}; if this page is a sign-in wall, run ${run}.`,
+    };
+  }
+  return {
+    kind: "signedOut",
+    site: verdict.site,
+    byMarker: true,
+    detail: `${page} shows none of the ${marker.length} headings, links and buttons it showed signed in when the session for ${own.site} was saved ${saved}, so it reads as signed out. Run ${run}, then run again.`,
+  };
+}
+
+/**
+ * The start page's facts and `startVerdict`. A refusal by the marker alone
+ * is read again until the marker shows or SETTLE_MS has passed: an app that
+ * draws its nav after a fetch is not signed out while it draws (a read is
+ * a few ms; `sleep` is the caller's clock).
+ */
+export async function readStart(
+  page: Page,
+  askedUrl: string,
+  files: readonly SessionFile[],
+  signinCommand: string,
+  sleep: (ms: number) => Promise<void>,
+  bypass: BypassSent = "notOffered",
+): Promise<{ facts: LandingFacts; verdict: LandingVerdict }> {
+  const deadline = Date.now() + SETTLE_MS;
+  for (;;) {
+    const facts = await readLandingFacts(page, askedUrl);
+    const verdict = startVerdict(facts, files, signinCommand, bypass);
+    if (
+      verdict.kind !== "signedOut" ||
+      verdict.byMarker !== true ||
+      Date.now() >= deadline
+    ) {
+      return { facts, verdict };
+    }
+    await sleep(MARKER_POLL_MS);
+  }
+}
+
+const MARKER_POLL_MS = 250;

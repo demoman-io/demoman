@@ -63,6 +63,7 @@ import {
   landingVerdict,
   originAndPath,
   readLandingFacts,
+  readStart,
   sendProtectionBypass,
 } from "./landing.js";
 import { measureViewport, pageCapture } from "./page-ops.js";
@@ -583,9 +584,17 @@ export async function playOnStage(
   // films on, and the report says the check never happened
   // (`landing.unchecked`) rather than reading as a clean pass.
   const landing = async (): Promise<string | null> => {
-    let facts: Awaited<ReturnType<typeof readLandingFacts>>;
+    let facts: LandingFacts;
+    let verdict: LandingVerdict;
     try {
-      facts = await readLandingFacts(page, script.target);
+      ({ facts, verdict } = await readStart(
+        page,
+        script.target,
+        sessions,
+        deps.signinCommand,
+        clock.sleep,
+        prepared.bypass,
+      ));
     } catch (error) {
       landingNote = { unchecked: messageOf(error) };
       arrival = { unchecked: messageOf(error) };
@@ -594,12 +603,6 @@ export async function playOnStage(
       );
       return null;
     }
-    const verdict = landingVerdict(
-      facts,
-      sessions,
-      deps.signinCommand,
-      prepared.bypass,
-    );
     arrival = { facts, verdict };
     if (verdict.kind === "signedOut") {
       // Read by the executor: signing in again cannot pass this wall.
@@ -613,6 +616,12 @@ export async function playOnStage(
       landingNote = {
         startedElsewhere: originAndPath(scrubUrl(facts.landedUrl)),
       };
+    }
+    if (verdict.unmarked !== undefined) {
+      landingNote = { ...landingNote, unmarked: verdict.unmarked };
+    }
+    if (verdict.markerMissed !== undefined) {
+      landingNote = { ...landingNote, markerMissed: verdict.markerMissed };
     }
     return null;
   };
@@ -747,8 +756,10 @@ export async function playOnStage(
       log(
         `the run stopped and its page could not be checked for a sign-in page (${messageOf(error)})`,
       );
-      landingNote ??= {
+      // The start page's own unchecked note, when there is one, stays.
+      landingNote = {
         unchecked: `the page the run stopped on could not be checked for a sign-in page: ${messageOf(error)}`,
+        ...landingNote,
       };
     }
     if (facts !== null) {
@@ -762,7 +773,7 @@ export async function playOnStage(
         // No sign-in passes Vercel's protection: said, not signed in again.
         if (stoppedOn.protection) {
           signedOutAfter = stoppedOn.detail;
-          landingNote ??= { protected: "vercel" };
+          landingNote = { ...landingNote, protected: "vercel" };
         } else if (deps.account === undefined) {
           signedOutAfter = stoppedOn.detail;
         } else {

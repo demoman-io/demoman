@@ -124,6 +124,42 @@ it("stops an expired in-place session as signedOut before any frame, and films a
   expect(await takes()).toEqual(before);
 }, 120_000);
 
+// A passwordless wall (SSO buttons) shown at the page asked for: no redirect
+// and no password field, so only the session's signed-in marker stops it.
+it("stops an in-place passwordless wall by the signed-in marker, and films a signed-in one", async () => {
+  const sso = (value: string, marker?: string[]) => ({
+    ...sessionFor(app, value),
+    startUrl: `${app.url}/sso`,
+    signInUrl: null,
+    ...(marker === undefined ? {} : { signedInMarker: marker }),
+  });
+  const ask = () => run([{ do: "waitForLoad" }], { target: `${app.url}/sso` });
+  const marker = ["Acme", "Orders", "Sign out"];
+  await createSessionStore(home).save(sso(app.validCookie(), marker));
+  const good = await ask();
+  // Positive control: signed in, the page shows the marker and films.
+  expect(good.outcome, JSON.stringify(good)).toBe("complete");
+  expect(good.landing, JSON.stringify(good)).toBeUndefined();
+  const before = await takes();
+  await createSessionStore(home).save(sso("stale", marker));
+  const report = await ask();
+  expect(report.stopped?.reason, JSON.stringify(report)).toBe("signedOut");
+  expect(report.stopped?.detail).toContain(
+    "shows none of the 3 headings, links and buttons",
+  );
+  expect(report.stopped?.detail).toContain("Nothing was recorded.");
+  expect(report.frames?.keyframes).toBe(0);
+  expect(await takes()).toEqual(before);
+  // A session with no marker films the wall as before, and says it was not
+  // checked for one instead of reading as checked.
+  await createSessionStore(home).save(sso("stale"));
+  const old = await ask();
+  expect(old.outcome, JSON.stringify(old)).toBe("complete");
+  expect(old.landing).toEqual({
+    unmarked: expect.stringContaining("has no signed-in marker"),
+  });
+}, 120_000);
+
 it("stops a site never signed in, saying so", async () => {
   const report = await run(NEXT);
   expect(report.stopped?.reason).toBe("signedOut");

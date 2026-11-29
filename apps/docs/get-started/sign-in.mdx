@@ -50,6 +50,14 @@ npx demoman signin https://app.example.com
 A window opens; sign in as you normally would. Demoman's browser keeps the
 session. It is a fresh profile, signed in only where you ran `signin`.
 
+Demoman then opens the page signed in and signed out, and keeps the
+headings, links and buttons only the signed-in page shows. A run that
+starts on that page and finds none of them stops as signed out, so a sign-in
+wall at the app's own address is never recorded; on another page of the app
+it records, and its report says so. Give `signin` a page that differs once
+signed in, such as the app's home. A session saved before Demoman did this
+has none of this: its runs say so, and running `signin` again adds it.
+
 A flow recorded this way cannot be added to the repo: CI has no way to sign
 in as you. Record it again with a demo account first.
 

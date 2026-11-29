@@ -6,9 +6,15 @@ import {
   fileForLanding,
   fileIsForLanding,
   isDeploymentProtection,
+  type LandingFacts,
   landingVerdict,
+  MARKER_MAX,
   readLandingFacts,
+  readStart,
+  SETTLE_MS,
   sendProtectionBypass,
+  signedInMarker,
+  startVerdict,
 } from "../src/executor/landing.js";
 import type { SessionFile } from "../src/executor/sessions.js";
 import { launch } from "../src/launch.js";
@@ -39,6 +45,7 @@ describe("landingVerdict", () => {
           "https://app.kitchenlink.com/users/log-in?return_to=%2Forders",
         passwordFieldVisible: false,
         protectionPage: false,
+        features: [],
       },
       [kl()],
       CMD,
@@ -64,6 +71,7 @@ describe("landingVerdict", () => {
           "https://app.kitchenlink.com/auth/verify/q3Xv9_Lk2mP-wR7tYb4NcA",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [kl()],
       CMD,
@@ -83,6 +91,7 @@ describe("landingVerdict", () => {
         landedUrl: "https://accounts.google.com/v3/signin/identifier?y=2",
         passwordFieldVisible: false,
         protectionPage: false,
+        features: [],
       },
       [
         kl({
@@ -104,6 +113,7 @@ describe("landingVerdict", () => {
         landedUrl: "https://shop.example.com/login",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [kl()],
       CMD,
@@ -120,6 +130,7 @@ describe("landingVerdict", () => {
         landedUrl: "https://shop.example.com/signup",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [],
       CMD,
@@ -139,6 +150,7 @@ describe("landingVerdict", () => {
         landedUrl: "https://app.kitchenlink.com/en/",
         passwordFieldVisible: false,
         protectionPage: false,
+        features: [],
       },
       [kl()],
       CMD,
@@ -158,6 +170,7 @@ describe("landingVerdict", () => {
         landedUrl: "https://app.kitchenlink.com/users/log-in",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [kl()],
       CMD,
@@ -174,6 +187,7 @@ describe("landingVerdict", () => {
         landedUrl: "http://localhost:5173/login",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [
         kl({
@@ -203,6 +217,7 @@ describe("landingVerdict", () => {
       landedUrl: url,
       passwordFieldVisible,
       protectionPage: false,
+      features: [],
     });
 
     it("stops its start page showing a password field as an expired session", () => {
@@ -270,6 +285,7 @@ describe("landingVerdict", () => {
         landedUrl: "https://shop.example.com/login",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [],
       CMD,
@@ -288,6 +304,7 @@ describe("landingVerdict", () => {
         landedUrl: "not a url",
         passwordFieldVisible: true,
         protectionPage: false,
+        features: [],
       },
       [],
       CMD,
@@ -312,6 +329,7 @@ describe("a sign-in page two files share", () => {
     landedUrl: `${GOOGLE}?continue=x`,
     passwordFieldVisible: false,
     protectionPage: false,
+    features: [],
   });
 
   it("belongs to the asked site's file, whichever is listed first", () => {
@@ -343,6 +361,184 @@ describe("a sign-in page two files share", () => {
   });
 });
 
+describe("signedInMarker", () => {
+  const facts = (features: string[]): LandingFacts => ({
+    askedUrl: "https://app.kitchenlink.com/",
+    landedUrl: "https://app.kitchenlink.com/",
+    passwordFieldVisible: false,
+    protectionPage: false,
+    features,
+  });
+
+  it("keeps what the signed-in page shows and the signed-out one does not", () => {
+    expect(
+      signedInMarker(
+        facts(["Acme", "Orders", "Sign out", "Help"]),
+        facts(["Acme", "Continue with Google", "Help"]),
+      ),
+    ).toEqual(["Orders", "Sign out"]);
+  });
+
+  it("is empty when the two look alike", () => {
+    expect(signedInMarker(facts(["Acme"]), facts(["Acme", "Pricing"]))).toEqual(
+      [],
+    );
+  });
+
+  it(`keeps at most ${MARKER_MAX}`, () => {
+    const many = Array.from({ length: MARKER_MAX + 10 }, (_, i) => `n${i}`);
+    expect(signedInMarker(facts(many), facts([]))).toEqual(
+      many.slice(0, MARKER_MAX),
+    );
+  });
+});
+
+// The wall this catches: SSO buttons or a magic-link form shown at the page
+// asked for, with no redirect and no password field.
+describe("startVerdict", () => {
+  const marked = kl({
+    startUrl: "https://app.kitchenlink.com/",
+    signInUrl: null,
+    signedInMarker: ["Orders", "Sign out", "Account menu", "Reports"],
+  });
+  const at = (
+    features: string[],
+    landedUrl = "https://app.kitchenlink.com/",
+  ) => ({
+    askedUrl: "https://app.kitchenlink.com/",
+    landedUrl,
+    passwordFieldVisible: false,
+    protectionPage: false,
+    features,
+  });
+  const wall = at(["KitchenLink", "Continue with Google", "Email me a link"]);
+
+  it("goes when the page shows any part of the marker", () => {
+    const v = startVerdict(at(["KitchenLink", "Sign out"]), [marked], CMD);
+    expect(v).toEqual({
+      kind: "go",
+      site: "kitchenlink.com",
+      saved: true,
+      startedElsewhere: false,
+    });
+  });
+
+  it("refuses an in-place passwordless wall as signed out, saying why", () => {
+    // Premise: the sign-in page rules alone let this wall through.
+    expect(landingVerdict(wall, [marked], CMD).kind).toBe("go");
+    const v = startVerdict(wall, [marked], CMD);
+    if (v.kind !== "signedOut")
+      throw new Error(`expected signedOut, got ${v.kind}`);
+    expect(v.detail).toBe(
+      "app.kitchenlink.com shows none of the 4 headings, links and buttons it showed signed in when the session for kitchenlink.com was saved 2026-10-14, so it reads as signed out. Run `npx demoman signin https://app.kitchenlink.com/`, then run again.",
+    );
+    // The signed-in page's words stay out of it: they can be the user's.
+    expect(v.detail).not.toContain("Orders");
+  });
+
+  it("only says a miss on another page of the origin, which can lack the start page's chrome", () => {
+    const v = startVerdict(
+      {
+        ...wall,
+        askedUrl: "https://app.kitchenlink.com/editor/42",
+        landedUrl: "https://app.kitchenlink.com/editor/42",
+      },
+      [marked],
+      CMD,
+    );
+    if (v.kind !== "go") throw new Error(`expected go, got ${v.kind}`);
+    expect(v.markerMissed).toBe(
+      "app.kitchenlink.com/editor/42 shows none of the 4 headings, links and buttons that only a signed-in / showed when the session for kitchenlink.com was saved 2026-10-14. It was recorded on, since that marker was taken on /; if this page is a sign-in wall, run `npx demoman signin https://app.kitchenlink.com/editor/42`.",
+    );
+  });
+
+  it("leaves another origin of the site alone: another port or subdomain is another app", () => {
+    const local = kl({
+      site: "localhost",
+      startUrl: "http://localhost:4000/",
+      signInUrl: null,
+      signedInMarker: ["Orders"],
+    });
+    for (const url of ["http://localhost:3001/", "http://127.0.0.1:4000/"]) {
+      const v = startVerdict(
+        {
+          askedUrl: url,
+          landedUrl: url,
+          passwordFieldVisible: false,
+          protectionPage: false,
+          features: [],
+        },
+        [local],
+        CMD,
+      );
+      // Premise: the session is this site's.
+      expect(
+        fileForLanding(
+          {
+            askedUrl: url,
+            landedUrl: url,
+            passwordFieldVisible: false,
+            protectionPage: false,
+            features: [],
+          },
+          [local],
+        )?.site,
+      ).toBe("localhost");
+      expect(v).toEqual({
+        kind: "go",
+        site: "localhost",
+        saved: true,
+        startedElsewhere: false,
+      });
+    }
+  });
+
+  it("refuses a redirect to another site's passwordless page too", () => {
+    const v = startVerdict(
+      at(["Choose an account"], "https://accounts.google.com/v3/signin"),
+      [marked],
+      CMD,
+    );
+    expect(v.kind).toBe("signedOut");
+  });
+
+  it("keeps the sign-in page rules first", () => {
+    const v = startVerdict(
+      { ...at(["Orders"]), passwordFieldVisible: true },
+      [marked],
+      CMD,
+    );
+    if (v.kind !== "signedOut")
+      throw new Error(`expected signedOut, got ${v.kind}`);
+    expect(v.detail).toContain("shows its sign-in form at /");
+  });
+
+  it("goes with a session saved before markers, and says it was not checked", () => {
+    const old = kl({
+      startUrl: "https://app.kitchenlink.com/",
+      signInUrl: null,
+    });
+    // Premise: an old file has no marker.
+    expect(old.signedInMarker).toBeUndefined();
+    const v = startVerdict(wall, [old], CMD);
+    if (v.kind !== "go") throw new Error(`expected go, got ${v.kind}`);
+    expect(v.unmarked).toBe(
+      "the session saved 2026-10-14 for kitchenlink.com has no signed-in marker, so this page was checked only for a sign-in redirect or password field, not for a sign-in wall shown in place. Run `npx demoman signin https://app.kitchenlink.com/` again to add one.",
+    );
+  });
+
+  it("leaves an account's session and a site with none to the sign-in page rules", () => {
+    const account = kl({
+      account: { origin: "https://app.kitchenlink.com", name: "demo" },
+    });
+    for (const files of [[account], []]) {
+      const v = startVerdict(wall, files, CMD);
+      expect(v.kind).toBe("go");
+      expect(v.kind === "go" && v.unmarked).toBeFalsy();
+    }
+  });
+});
+
 describe("readLandingFacts", () => {
   let app: LoginApp;
   let browser: Awaited<ReturnType<typeof launch>>;
@@ -363,6 +559,8 @@ describe("readLandingFacts", () => {
       landedUrl: `${app.url}/login?return_to=%2Fapp`,
       passwordFieldVisible: true,
       protectionPage: false,
+      // The h1 and the button share their words: kept once.
+      features: ["Sign in", "Create account"],
     });
   });
 
@@ -372,6 +570,90 @@ describe("readLandingFacts", () => {
     );
     const facts = await readLandingFacts(browser.page, "about:blank");
     expect(facts.passwordFieldVisible).toBe(false);
+  });
+
+  it("reads headings, links and buttons it can see, by text and label", async () => {
+    await browser.page.setContent(
+      `<h2>  Orders\n today </h2><a href="#">Settings</a>` +
+        `<button aria-label="Account menu"><svg width="20" height="20"></svg></button>` +
+        `<div role="tab">Inbox</div><p>Plain text</p>` +
+        `<button style="display:none">Hidden</button>` +
+        `<a href="#" style="visibility:hidden">Invisible</a>` +
+        `<button>${"x".repeat(81)}</button>`,
+    );
+    const facts = await readLandingFacts(browser.page, "about:blank");
+    // Hidden ones too: a phone's folded nav is still the app's nav.
+    expect(facts.features).toEqual([
+      "Orders today",
+      "Settings",
+      "Account menu",
+      "Inbox",
+      "Hidden",
+      "Invisible",
+    ]);
+  });
+
+  it("reads them all, however many come before the nav", async () => {
+    await browser.page.setContent(
+      `${Array.from({ length: 500 }, (_, i) => `<a href="#">row ${i}</a>`).join("")}<button>Sign out</button>`,
+    );
+    const facts = await readLandingFacts(browser.page, "about:blank");
+    expect(facts.features.length).toBe(501);
+    expect(facts.features.at(-1)).toBe("Sign out");
+  });
+
+  describe("readStart", () => {
+    const marked = kl({
+      site: "localhost",
+      startUrl: `http://localhost/`,
+      signInUrl: null,
+      signedInMarker: ["Sign out"],
+    });
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+    it("waits for a nav an app draws after a fetch, rather than call it signed out", async () => {
+      const url = `${app.url}/`;
+      const file = { ...marked, startUrl: url };
+      await browser.page.goto(`${app.url}/goodbye`);
+      await browser.page.setContent(
+        `<h1>Loading</h1><script>setTimeout(()=>document.body.insertAdjacentHTML("beforeend","<button>Sign out</button>"),800)</script>`,
+      );
+      // Premise: read straight away, the page shows none of the marker.
+      const first = startVerdict(
+        {
+          ...(await readLandingFacts(browser.page, url)),
+          askedUrl: url,
+          landedUrl: url,
+        },
+        [file],
+        CMD,
+      );
+      expect(first.kind).toBe("signedOut");
+      const { facts, verdict } = await readStart(
+        browser.page,
+        url,
+        [file],
+        CMD,
+        sleep,
+      );
+      expect(verdict.kind, JSON.stringify(facts)).toBe("go");
+    });
+
+    it("refuses a wall that stays, once it has waited", async () => {
+      const url = `${app.url}/sso`;
+      const file = { ...marked, startUrl: url };
+      await browser.page.goto(url);
+      const started = Date.now();
+      const { verdict } = await readStart(
+        browser.page,
+        url,
+        [file],
+        CMD,
+        sleep,
+      );
+      expect(verdict.kind).toBe("signedOut");
+      expect(Date.now() - started).toBeGreaterThanOrEqual(SETTLE_MS);
+    });
   });
 
   it("throws, rather than answering no field, when the page is gone", async () => {
@@ -395,6 +677,7 @@ describe("Vercel's deployment protection", () => {
     askedUrl: PREVIEW,
     landedUrl,
     passwordFieldVisible: false,
+    features: [],
     protectionPage,
   });
 

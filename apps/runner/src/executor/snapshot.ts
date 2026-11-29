@@ -20,7 +20,7 @@ import {
 import type { BrowserContext } from "playwright";
 import type { BrowserSession } from "./browser.js";
 import { readKits } from "./kits.js";
-import { landingVerdict, readLandingFacts } from "./landing.js";
+import { readStart } from "./landing.js";
 import { measureViewport, pageSnapshotTargets } from "./page-ops.js";
 import type { SessionsLoaded } from "./session-loader.js";
 import type { SessionChoice } from "./sessions.js";
@@ -110,10 +110,12 @@ export async function snapshotOp(
   let sessionDetail: string | null = null;
   let protection: "vercel" | undefined;
   try {
-    const verdict = landingVerdict(
-      await readLandingFacts(page, url),
+    const { verdict } = await readStart(
+      page,
+      url,
       loaded.files,
       deps.signinCommand,
+      clock.sleep,
     );
     if (verdict.kind === "signedOut") {
       session = "signedOut";
@@ -121,6 +123,7 @@ export async function snapshotOp(
       if (verdict.protection === true) protection = "vercel";
     } else {
       session = verdict.saved ? "saved" : "none";
+      sessionDetail = verdict.unmarked ?? verdict.markerMissed ?? null;
     }
   } catch (error) {
     session = "unchecked";

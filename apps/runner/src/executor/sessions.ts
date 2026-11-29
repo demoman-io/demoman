@@ -35,6 +35,11 @@ export interface SessionFile {
   /** Where `startUrl` landed before the author signed in; null when it
    *  landed on itself with no password field (already signed in). */
   signInUrl: string | null;
+  /** What `startUrl` showed signed in and not in a signed-out browser
+   *  (`signedInMarker`): a run's first page that shows none of it is signed
+   *  out. Absent on a manual session saved before markers, and on an
+   *  account's, which its `checkUrl` checks. */
+  signedInMarker?: string[];
   /** Set on an account's session (launch C2): the origin and the name it
    *  was provisioned under. Absent on C's manual per-site session. */
   account?: { origin: string; name: string; definition?: string };
@@ -103,6 +108,10 @@ function isSessionFile(v: unknown): v is SessionFile {
     typeof f.startUrl === "string" &&
     (f.signInUrl === null || typeof f.signInUrl === "string") &&
     (f.refreshedAt === null || typeof f.refreshedAt === "string") &&
+    (f.signedInMarker === undefined ||
+      (Array.isArray(f.signedInMarker) &&
+        f.signedInMarker.length > 0 &&
+        f.signedInMarker.every((m) => typeof m === "string"))) &&
     typeof state === "object" &&
     state !== null &&
     Array.isArray(state.cookies) &&

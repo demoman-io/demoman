@@ -8,7 +8,7 @@ import {
   type SessionFile,
 } from "../src/executor/sessions.js";
 import { signin } from "../src/signin.js";
-import { type LoginApp, serveLoginApp } from "./login-app.js";
+import { type LoginApp, serveLoginApp, sessionFor } from "./login-app.js";
 
 let app: LoginApp;
 let home: string;
@@ -65,6 +65,11 @@ it("records the sign-in page, saves the session, verifies it, and exits 0", asyn
   expect((await stat(path)).mode & 0o777).toBe(0o600);
   const file = JSON.parse(await readFile(path, "utf8"));
   expect(file.signInUrl).toBe(`${app.url}/login`);
+  // The marker is the dashboard's, none of the sign-in page's.
+  expect(file.signedInMarker).toEqual(
+    expect.arrayContaining(["Dashboard", "Next", "Sign out"]),
+  );
+  expect(file.signedInMarker).not.toContain("Sign in");
   expect(file.state.cookies.map((c: { value: string }) => c.value)).toContain(
     app.validCookie(),
   );
@@ -139,6 +144,74 @@ it("signs in to an app whose sign-in form is the page asked for", async () => {
     await readFile(createSessionStore(home).pathOf("localhost"), "utf8"),
   );
   expect(file.signInUrl).toBeNull();
+  expect(file.signedInMarker).toEqual(["Dashboard"]);
+}, 120_000);
+
+// A passwordless wall (SSO buttons) at the page asked for: no redirect and
+// no password field, so only the marker signin keeps tells it apart.
+it("keeps a signed-in marker that refuses an in-place passwordless wall", async () => {
+  const lines: string[] = [];
+  const before = app.signIns();
+  const code = await signin(`${app.url}/sso?auto=1`, {
+    home,
+    headless: true,
+    out: collect(lines),
+    enter: enterWhen(() => app.signIns() > before),
+  });
+  // Premise: signin saw no sign-in page, and a sign-in happened.
+  expect(lines.join("\n")).toContain("opened with no sign-in page");
+  expect(app.signIns()).toBeGreaterThan(before);
+  expect(code, lines.join("\n")).toBe(0);
+  const saved = (await createSessionStore(home).read()).files;
+  expect(saved.map((f) => f.signedInMarker)).toEqual([
+    ["Acme", "Orders", "Sign out"],
+  ]);
+  const { launch } = await import("../src/launch.js");
+  const { readLandingFacts, startVerdict, landingVerdict } = await import(
+    "../src/executor/landing.js"
+  );
+  const browser = await launch({ headless: true });
+  try {
+    const at = `${app.url}/sso`;
+    await browser.page.goto(at);
+    const wall = await readLandingFacts(browser.page, at);
+    // Premise: the wall is in place, with no password field, and the sign-in
+    // page rules alone let it through.
+    expect(wall.landedUrl).toBe(at);
+    expect(wall.passwordFieldVisible).toBe(false);
+    expect(landingVerdict(wall, saved, "demoman signin").kind).toBe("go");
+    const refused = startVerdict(wall, saved, "demoman signin");
+    expect(refused.kind, JSON.stringify(refused)).toBe("signedOut");
+    expect(refused.kind === "signedOut" && refused.detail).toContain(
+      "shows none of the 3 headings, links and buttons",
+    );
+    // Positive control: the same page signed in goes.
+    await browser.context.setStorageState(
+      saved[0]?.state as Parameters<typeof browser.context.setStorageState>[0],
+    );
+    await browser.page.goto(at);
+    const app2 = await readLandingFacts(browser.page, at);
+    expect(startVerdict(app2, saved, "demoman signin").kind).toBe("go");
+  } finally {
+    await browser.close();
+  }
+}, 120_000);
+
+it("saves with no marker, saying why, when the page looks the same signed in and signed out", async () => {
+  const lines: string[] = [];
+  const code = await signin(`${app.url}/goodbye`, {
+    home,
+    headless: true,
+    out: collect(lines),
+    enter: enterWhen(() => true),
+  });
+  expect(code, lines.join("\n")).toBe(0);
+  expect(lines.at(-1)).toBe(
+    `Signed in to localhost; saved ${createSessionStore(home).pathOf("localhost")}, but with no signed-in marker: ${app.url}/goodbye shows the same headings, links and buttons signed in as in a signed-out browser, so a run cannot tell it from a sign-in wall; give signin a page only a signed-in browser shows (the app's home, say)`,
+  );
+  // Saved without a marker: a run says it was not checked for one.
+  const [file] = (await createSessionStore(home).read()).files;
+  expect(file?.signedInMarker).toBeUndefined();
 }, 120_000);
 
 // Final review 4: a sign-in page reached from script after `load`, not by
@@ -301,6 +374,34 @@ it("says when the page could not be checked for a sign-in form", async () => {
     enter: enterWhen(() => true),
   });
   expect(lines.join("\n")).toContain("could not be checked for a sign-in form");
+}, 120_000);
+
+it("saves a good sign-in with no marker, saying why, when the signed-out page cannot be read", async () => {
+  // Signed in already: the window loads this session, so Enter is enough.
+  await createSessionStore(home).save({
+    ...sessionFor(app, app.validCookie()),
+    startUrl: `${app.url}/hostile-signed-out`,
+    signInUrl: null,
+  });
+  const lines: string[] = [];
+  const code = await signin(`${app.url}/hostile-signed-out`, {
+    home,
+    headless: true,
+    out: collect(lines),
+    enter: enterWhen(() => true),
+  });
+  // Premise: the window found the page signed in.
+  expect(lines.join("\n")).toContain("opened with no sign-in page");
+  expect(code, lines.join("\n")).toBe(0);
+  const path = createSessionStore(home).pathOf("localhost");
+  const last = lines.at(-1) ?? "";
+  expect(last).toMatch(
+    `Signed in to localhost; saved ${path}, but with no signed-in marker: ${app.url}/hostile-signed-out could not be read in a signed-out browser (`,
+  );
+  expect(last.startsWith("Signed in to localhost;"), last).toBe(true);
+  expect(last).toContain("hostile page");
+  const [file] = (await createSessionStore(home).read()).files;
+  expect(file?.signedInMarker).toBeUndefined();
 }, 120_000);
 
 it("carries on from a fresh browser when the saved sessions cannot be loaded", async () => {
