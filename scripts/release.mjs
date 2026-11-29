@@ -86,7 +86,7 @@ export function publishLine(version) {
 }
 
 /** The steps after the gate, in the order internal/RELEASING.md requires.
- *  Only the publish is the author's (DEM-224); the agent runs and checks the
+ *  Only the publish is the author's; the agent runs and checks the
  *  rest, the plugin and the pushes in `pnpm release:finish`, which refuses to
  *  start before npm serves the version. */
 export function releaseSteps(version) {

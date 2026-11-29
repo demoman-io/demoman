@@ -1,5 +1,5 @@
-// The release after the author's `npm publish` (DEM-224): every step the
-// author used to run and paste back, run here and each one checked.
+// The release after the author's `npm publish`: every step the author used
+// to run and paste back, run here and each one checked.
 //   pnpm release:finish <version>
 // Only the publish needs the author, for its security key. This refuses to
 // start until npm serves the version on both dist-tags and the deployed site

@@ -96,7 +96,7 @@ test("strays are paths outside what the package ships", () => {
 });
 
 test("the author's one step is the publish, as one line, with the right dist-tags", () => {
-  // DEM-224: only the publish needs the author (their security key).
+  // Only the publish needs the author (their security key).
   for (const v of ["0.8.0", "0.8.0-rc.1"]) {
     const theirs = releaseSteps(v).filter((s) => s.startsWith("The author"));
     assert.equal(theirs.length, 1, releaseSteps(v).join("\n---\n"));
