@@ -55,6 +55,7 @@ import {
 } from "@demoman/runner/studio";
 import { openStudio, runServe, stopStudio } from "@demoman/studio";
 import { refreshAgentSkill, refreshCursorRules } from "./agent-skill.js";
+import { ciSetup } from "./ci-command.js";
 import { allowActionPullRequests, readGithub } from "./ci-github.js";
 import { openSetupPr } from "./ci-pr.js";
 import {
@@ -67,7 +68,7 @@ import {
 import type { CiDeps } from "./ci-setup.js";
 import { createCiTool } from "./ci-tool.js";
 import { watchSetupRun } from "./ci-watch.js";
-import { ciSetup, olderPinLine, workflowPin } from "./ci-workflow.js";
+import { olderPinLine, workflowPin } from "./ci-workflow.js";
 import { afterRefresh, deliverCommand } from "./deliver-command.js";
 import { realGh } from "./gh-run.js";
 import { handOffRefusal } from "./handoff.js";
