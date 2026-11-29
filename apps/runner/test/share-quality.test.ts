@@ -536,6 +536,7 @@ describe("the share render", () => {
       hardwareAcceleration: "prefer-software",
       bitrate: full.target.bitrate,
       rateControl: `bitrate ${full.target.bitrate}`,
+      conversion: expect.stringMatching(/^(gpu|cpu \()/),
     });
   });
 

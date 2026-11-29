@@ -84,6 +84,7 @@ beforeAll(async () => {
     outDir: join(home, "out"),
     log: () => undefined,
   });
+  const started = performance.now();
   const run = await executor.request("run", {
     video: ownVideo(),
     callId: "picture-take",
@@ -107,6 +108,9 @@ beforeAll(async () => {
       ],
     },
   });
+  console.info(
+    `picture-checks: run ${((performance.now() - started) / 1000).toFixed(1)} s`,
+  );
   const report = run.ok
     ? (run.value as {
         provenance?: { takeId?: unknown };
@@ -142,6 +146,16 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
         frameRate: 30,
         from: "default",
       });
+      // Each phase's time, said as it ends: a timeout cannot print the
+      // failure message below, and CI's load is not this machine's.
+      let mark = performance.now();
+      const phase = (name: string) => {
+        const now = performance.now();
+        console.info(
+          `picture-checks: ${name} ${((now - mark) / 1000).toFixed(1)} s`,
+        );
+        mark = now;
+      };
       const out = await executor.request("export", {
         takeId,
         callId: "picture-export",
@@ -156,8 +170,10 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
       keepOnFailure("picture-checks", () =>
         stillPath === undefined ? [film] : [film, stillPath],
       );
+      phase("export");
       const bytes = new Uint8Array(await readFile(answer.file.path));
       const read = await mp4FrameTimes(bytes);
+      phase(`frame times (${read.timesSec.length} frames)`);
       const ms = read.timesSec.map((t) => t * 1000);
       const frameMs =
         ms.length > 1 ? (ms.at(-1) as number) / (ms.length - 1) : 0;
@@ -211,6 +227,7 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
       // the border, and left of the field's middle, where the cursor comes
       // to rest: the eight keys fill 96 px of it.
       const fieldRect = at(85, 85, 205, 115);
+      phase("whole-frame read");
       const field = await readMp4Crops(
         bytes,
         read.timesSec,
@@ -220,6 +237,7 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
       );
       const ink = field.map((c) => greyOf(c).filter((g) => g < 200).length);
       // The grating, read at its own size in the film: nothing resampled.
+      phase("field read");
       const grating = await readMp4Crops(
         bytes,
         read.timesSec,
@@ -229,6 +247,7 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
           height: Math.round(104 * pxPerCss),
         },
       );
+      phase("grating read");
       const camera = 0.15;
       const table = () =>
         ms

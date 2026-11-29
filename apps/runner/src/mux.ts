@@ -134,13 +134,18 @@ function muxEntryBundle(): Promise<string> {
 async function muxSpanInPage(
   page: Page,
   manifest: MuxSpanManifest,
-): Promise<{ byteLength: number }> {
+): Promise<{ byteLength: number; conversion: string }> {
   return page.evaluate(
     ([globalName, spanManifest]) => {
       const entry = (
         globalThis as unknown as Record<
           string,
-          { muxSpan(m: unknown): Promise<{ byteLength: number }> } | undefined
+          | {
+              muxSpan(
+                m: unknown,
+              ): Promise<{ byteLength: number; conversion: string }>;
+            }
+          | undefined
         >
       )[globalName as string];
       if (entry === undefined) {
@@ -257,6 +262,8 @@ export async function muxSpans(input: {
   // shrinking that array while iterating it would misalign every span
   // after the one just removed.
   const failedRefs = new Set<string>();
+  // A CPU conversion is said once a run: it costs speed, not colour.
+  let saidConversion = false;
 
   // One http server for the whole run: `frames` is overwritten per span
   // (never accumulated), and every request it answers is same-origin to
@@ -358,7 +365,11 @@ export async function muxSpans(input: {
           bitrate: MUX_BITRATE,
           durationSec: 1 / bundleSpan.fps,
         };
-        const { byteLength } = await muxSpanInPage(page, manifest);
+        const { byteLength, conversion } = await muxSpanInPage(page, manifest);
+        if (conversion !== "gpu" && !saidConversion) {
+          saidConversion = true;
+          report(`mux: frames converted to BT.709 on the ${conversion}`);
+        }
 
         const parts: Buffer[] = [];
         for (let offset = 0; offset < byteLength; offset += CHUNK_BYTES) {

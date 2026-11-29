@@ -17,6 +17,9 @@ export interface Mp4EncoderHints {
     | "no-preference"
     | "prefer-hardware"
     | "prefer-software";
+  /** Y'CbCr in full range (`BT709_FULL`): a recording's motion spans, which
+   *  only this Chromium reads back. Exports stay limited. */
+  fullRange?: true;
 }
 
 export interface RenderTarget {

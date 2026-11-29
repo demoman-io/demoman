@@ -13,16 +13,17 @@
 //     complete colour space: mediabunny writes it only then),
 //   - ffprobe's pix_fmt and color_* fields, and the SPS VUI ffmpeg's
 //     trace_headers reads out of the bitstream itself;
-// and for the export only, decoded in this Playwright's Chromium:
-//   - the colour space of a `VideoFrame` made from a canvas (what the
-//     compositor hands the encoder) and of the decoded frame,
+// and for the export and the first span, decoded in this Playwright's Chromium:
+//   - the colour space of a `VideoFrame` made from a canvas, which pass the
+//     sinks' BT.709 converter takes here, and the decoded frame's colour
+//     space,
 //   - per swatch, the most common Y'CbCr code values against BT.709 and
 //     BT.601 in limited and full range, and the most common RGB Chrome
 //     paints it as against the page's own value.
 // `--keep` copies the export and span mp4s there; otherwise the home goes.
 //
-// Linux: the Docker command in README.md's "Colour tags", which runs this
-// file unchanged in a fresh clone.
+// Linux: a throwaway perf/ branch on GitHub's ubuntu-24.04 runner, as
+// README.md's "Colour tags" says; this file runs there unchanged.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -173,7 +174,10 @@ try {
       copyFileSync(f, join(keep, basename(f)));
     say(`kept: ${keep}`);
   }
-  await pixels(exported);
+  await pixels(exported, "export");
+  // The span's own pixels too: the export decodes it and encodes again, so
+  // a shift seen only in the export came from that second round trip.
+  if (spans[0] !== undefined) await pixels(spans[0], "span 0");
 } catch (error) {
   failed = true;
   say(`failed: ${error instanceof Error ? error.stack : String(error)}`);
@@ -319,7 +323,7 @@ function expected(rgb) {
   return out;
 }
 
-async function pixels(file) {
+async function pixels(file, label) {
   const launched = await launch({
     headless: true,
     log: (l) => say(`launch: ${l}`),
@@ -337,7 +341,16 @@ async function pixels(file) {
       "mediabunny.min.mjs",
     ),
   );
+  // The sinks' own converter, which imports nothing: which pass it picks in
+  // this browser is what the export's frames went through.
+  const bt709 = readFileSync(
+    join(repo, "packages", "compositor", "dist", "ports", "bt709.js"),
+  );
   const probe = createServer((req, res) => {
+    if (req.url === "/bt709.mjs")
+      return void res
+        .writeHead(200, { "content-type": "text/javascript" })
+        .end(bt709);
     if (req.url === "/mediabunny.mjs")
       return void res
         .writeHead(200, { "content-type": "text/javascript" })
@@ -365,11 +378,12 @@ async function pixels(file) {
     say(
       `encode input VideoFrame(canvas).colorSpace: ${JSON.stringify(r.canvasSpace)}`,
     );
+    say(`conversion to Y'CbCr (the sinks' converter here): ${r.conversion}`);
     say(
       `decoder config colorSpace (as mediabunny reads the container): ${JSON.stringify(r.configSpace)}`,
     );
     say(
-      `decoded VideoFrame at ${r.tSec.toFixed(2)} s: ${r.format} ${r.width}x${r.height} colorSpace ${JSON.stringify(r.decodedSpace)}`,
+      `${label}: decoded VideoFrame at ${r.tSec.toFixed(2)} s: ${r.format} ${r.width}x${r.height} colorSpace ${JSON.stringify(r.decodedSpace)}`,
     );
     for (const s of r.swatches) {
       if (s.yuv === null || s.rgb === null) {
@@ -408,6 +422,8 @@ async function readFrame(targets) {
     const input0 = new VideoFrame(drawn, { timestamp: 0 });
     const canvasSpace = input0.colorSpace.toJSON();
     input0.close();
+    const { createBt709Converter } = await import("/bt709.mjs");
+    const conversion = createBt709Converter(16, 16).kind;
     // WebCodecs through mediabunny, as the product's own decode probe reads
     // an export: a <video> here refused `new VideoFrame(video)` headless.
     const mb = await import("/mediabunny.mjs");
@@ -498,6 +514,7 @@ async function readFrame(targets) {
     });
     return {
       canvasSpace,
+      conversion,
       configSpace,
       decodedSpace,
       format,
