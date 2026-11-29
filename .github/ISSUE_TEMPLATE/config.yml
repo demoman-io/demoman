@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and help
+    url: https://github.com/demoman-io/demoman/discussions/categories/q-a
+    about: Stuck on setup, sign-in, a run report or an export? Ask in Q&A.
+  - name: Ideas
+    url: https://github.com/demoman-io/demoman/discussions/categories/ideas
+    about: Something you wish Demoman did, or did differently.
+  - name: Docs
+    url: https://demoman.io/docs
+    about: Setup, connecting your agent, and the CI pipeline.
