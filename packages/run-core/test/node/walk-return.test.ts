@@ -8,7 +8,11 @@ import {
 } from "@demoman/compositor";
 import {
   type AuthoredDeps,
+  decodeBase64,
   type EngineDeps,
+  HELD_FRAME_MS,
+  type HeldClock,
+  type HeldFrame,
   type PageAgent,
   type RoomPolicy,
   runAuthored,
@@ -20,6 +24,7 @@ import {
   type DemoScript,
   MOTION_DEFAULTS,
   type SceneAnchor,
+  type SceneDocument,
 } from "@demoman/scene-schema";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -76,13 +81,63 @@ const anchorFor = (intent: AnchorIntent): SceneAnchor => ({
   },
 });
 
+/** A held page clock with no browser behind it, as the default capture
+ *  records: `sleep` moves page time and files a frame on every 30 fps
+ *  grid line, each a new picture. Nothing waits on the network. */
+function fakeHeld(): HeldClock {
+  const head = decodeBase64(fakeScreenshotBase64());
+  let now = 0;
+  let filed = 0;
+  const listeners: ((frame: HeldFrame) => Promise<void>)[] = [];
+  return {
+    scale: 2,
+    frameMs: HELD_FRAME_MS,
+    now: () => now,
+    hold: async () => undefined,
+    rehold: async () => undefined,
+    onFrame: (listener) => {
+      listeners.push(listener);
+    },
+    networkSpans: () => [],
+    unpinned: () => [],
+    retaken: () => [],
+    ignoredConnections: () => [],
+    loading: () => false,
+    owing: () => false,
+    pageOf: (wallMs) => wallMs,
+    startTake: () => undefined,
+    waiting: async (run) => run(),
+    unpaced: () => null,
+    through: (read) => read,
+    release: async () => undefined,
+    failed: () => null,
+    sleep: async (ms) => {
+      const end = now + ms;
+      for (;;) {
+        const next =
+          (Math.floor(now / HELD_FRAME_MS + 1e-6) + 1) * HELD_FRAME_MS;
+        if (next > end + 1e-6) break;
+        now = next;
+        const bytes = new Uint8Array(head.length + 2);
+        bytes.set(head);
+        bytes[head.length] = ++filed >> 8;
+        bytes[head.length + 1] = filed & 0xff;
+        for (const listener of listeners)
+          await listener({ sourceTimeMs: now, bytes, ...PAGE_ });
+      }
+      now = end;
+    },
+  };
+}
+
 /** `navigates`: the first click's release starts and commits a new
  *  top-frame document, as a link to another page does. `room` alters the
- *  real room policy. */
+ *  real room policy. `held`: on a held page clock, the default capture. */
 async function walk(
   steps: DemoScript["steps"],
   navigates = false,
   room: (policy: RoomPolicy) => RoomPolicy = (policy) => policy,
+  held = false,
 ) {
   const cdp = createCdpFake();
   let clock = 0;
@@ -133,13 +188,24 @@ async function walk(
       heapFraction: () => 0.1,
     } as EngineDeps["encoder"],
     store: createMemoryFrameStore(),
-    clock: {
-      now: () => (clock += 10),
-      sleep: async (ms: number) => {
-        if (ms === STILL_DRAIN_MS) return new Promise<void>(() => undefined);
-        clock += ms;
-      },
-    },
+    clock: held
+      ? {
+          now: () => {
+            throw new Error("the real clock was read on a held take");
+          },
+          sleep: async () => {
+            throw new Error("the real clock was slept on a held take");
+          },
+        }
+      : {
+          now: () => (clock += 10),
+          sleep: async (ms: number) => {
+            if (ms === STILL_DRAIN_MS)
+              return new Promise<void>(() => undefined);
+            clock += ms;
+          },
+        },
+    ...(held ? { held: fakeHeld() } : {}),
     mayReplay: true,
     recording: "continuous",
     captureResolved: async (intent) => ({
@@ -313,6 +379,8 @@ describe("a return the walk recorded with no room for one", () => {
     expect(second.arrives, evidence).toBe("pan");
     // And stamped final, so the renderer draws the record as it is.
     expect(document.arrivesFinal, evidence).toBe(true);
+    // And said: red if assembly stops handing on `returnsPanned`.
+    expect(result.returnsPanned, evidence).toEqual([second.marker.actionId]);
     const { cameraKeys } = resolvePlan(planScene(document), bundle, document);
     expect(
       cameraKeys.map((k) => (k.scale > 1 ? "in" : "out")),
@@ -388,4 +456,183 @@ describe("a zoomed click after a known wait", () => {
       );
     },
   );
+});
+
+// Held takes, the default capture, are checked and stamped at assembly too
+// (author's ruling 2026-11-29): a held walk plays its plan as page time and
+// hands on no `pacing`, and its take was left unstamped, so the renderer
+// still turned a recorded return with no room into a pan as it drew, and
+// said nothing. Red if `assembleAuthored` checks only a take that carries
+// `pacing`: every held take below is unstamped, and the no-room one keeps
+// the walk's "return".
+describe("a held take", () => {
+  const B: DemoScript["steps"][number] = { do: "click", on: { stableId: "b" } };
+  const C: DemoScript["steps"][number] = { do: "click", on: { stableId: "c" } };
+  const inOut = (keys: { scale: number }[]) =>
+    keys.map((k) => (k.scale > 1 ? "in" : "out"));
+
+  async function heldWalk(...args: Parameters<typeof walk>) {
+    const { result } = await walk(...args);
+    const evidence = JSON.stringify({
+      outcome: result.outcome,
+      reason: result.reason,
+      clock: result.bundle?.clock,
+      pacing: result.pacing,
+      decided: [...(result.decided ?? new Map())],
+      arrivesFinal: result.document?.arrivesFinal,
+      camera: result.document?.camera,
+      cameraUnchecked: result.cameraUnchecked,
+    });
+    expect(result.outcome, evidence).toBe("complete");
+    const { document, bundle } = result;
+    if (document === null || bundle === null) throw new Error(evidence);
+    // Premise: the take really is held. Its plan was played, not handed on,
+    // so the planned path's stamp cannot be what stamps it.
+    expect(bundle.clock, evidence).toBe("held");
+    expect(result.pacing, evidence).toBeUndefined();
+    expect(document.camera, evidence).toHaveLength(2);
+    expect(result.cameraUnchecked, evidence).toBeUndefined();
+    return { result, document, bundle, evidence };
+  }
+
+  it("recorded now is stamped final, and its records are drawn as they are", async () => {
+    const { result, document, bundle, evidence } = await heldWalk(
+      [B, { do: "pause", ms: 2000 }, C],
+      false,
+      undefined,
+      true,
+    );
+    // Premise: the walk planned the return's room, so its record fits.
+    expect(
+      document.camera.map((c) => c.arrives ?? null),
+      evidence,
+    ).toEqual(["return", "return"]);
+    expect(document.arrivesFinal, evidence).toBe(true);
+    // Every return fit, so nothing is said: red if `returnsPannedBy` lists
+    // a zoom whose record the check kept.
+    expect(result.returnsPanned, evidence).toBeUndefined();
+    const { cameraKeys } = resolvePlan(planScene(document), bundle, document);
+    expect(
+      inOut(cameraKeys),
+      `${evidence} keys ${JSON.stringify(cameraKeys)}`,
+    ).toEqual(["out", "in", "out", "in", "out"]);
+  });
+
+  describe("whose walk recorded a return with no room for one", () => {
+    // A walk that calls every click a return and plans no room for one.
+    const noRoom = (policy: RoomPolicy): RoomPolicy => ({
+      ...policy,
+      arrives: () => "return",
+      returnShortMs: () => 0,
+    });
+    const recorded = () =>
+      heldWalk([B, { do: "pause", ms: 1500 }, C], false, noRoom, true);
+
+    /** The take as it was saved before held takes were stamped: the walk's
+     *  "return" on the second zoom, and no stamp. */
+    const savedBefore = (
+      document: SceneDocument,
+      secondId: string,
+    ): SceneDocument => {
+      const { arrivesFinal: _, ...unstamped } = document;
+      return {
+        ...unstamped,
+        camera: document.camera.map((c) =>
+          c.id === secondId && c.kind === "zoom"
+            ? { ...c, arrives: "return" as const }
+            : c,
+        ),
+      };
+    };
+
+    it("is recorded as the pan it will draw, not turned into one when drawn", async () => {
+      const { result, document, bundle, evidence } = await recorded();
+      const second = document.camera[1];
+      if (second === undefined) throw new Error(evidence);
+      // Premise: the walk called the second click a return...
+      expect(
+        result.decided?.get(second.marker.actionId),
+        evidence,
+      ).toMatchObject({ arrives: "return" });
+      // ...and the take's own timeline has no room for one: drawn unstamped
+      // (the old rule), that return is a pan.
+      const saved = savedBefore(document, second.id);
+      expect(
+        resolvePlan(planScene(saved), bundle, saved).cameraDecided.get(
+          second.id,
+        ),
+        evidence,
+      ).toBe("pan");
+      // The record says the pan, stamped, so the renderer draws it as it is.
+      expect(second.arrives, evidence).toBe("pan");
+      expect(document.arrivesFinal, evidence).toBe(true);
+      // And the conversion is said, for this zoom alone. Red if assembly
+      // stops handing on `returnsPanned`.
+      expect(result.returnsPanned, evidence).toEqual([second.marker.actionId]);
+      const { cameraKeys } = resolvePlan(planScene(document), bundle, document);
+      expect(
+        inOut(cameraKeys),
+        `${evidence} keys ${JSON.stringify(cameraKeys)}`,
+      ).toEqual(["out", "in", "in", "out"]);
+    });
+
+    // Saved held takes are unstamped and keep rendering as they do on main:
+    // the renderer's old rule still draws the recorded return as a pan.
+    // Red if the renderer draws an unstamped held take's records as final.
+    it("saved before the change, is still drawn as the pan it always was", async () => {
+      const { document, bundle, evidence } = await recorded();
+      const second = document.camera[1];
+      if (second === undefined) throw new Error(evidence);
+      const saved = savedBefore(document, second.id);
+      // Premise: saved as main recorded it, a return and unstamped.
+      expect(saved.arrivesFinal, evidence).toBeUndefined();
+      expect(
+        saved.camera.map((c) => c.arrives ?? null),
+        evidence,
+      ).toEqual(["return", "return"]);
+      const drawn = (scene: SceneDocument) =>
+        resolvePlan(planScene(scene), bundle, scene).cameraKeys.map((k) => [
+          k.outputTimeMs,
+          k.scale,
+          k.transitionMs,
+        ]);
+      // Frame for frame what the stamped pan draws: the camera's keys alike.
+      expect(drawn(saved), evidence).toEqual(drawn(document));
+    });
+
+    // A stamped record is never checked again, so assembly must check it on
+    // the timeline the renderer draws this take on. The renderer reads the
+    // saved take and its frames, with keyframe-diff hints
+    // (`compose-for-target.ts`); the check reads the same take, before its
+    // records and stamp, with none. Red if a held take's timeline starts
+    // reading those hints (`buildTimeline`) or its records or stamp: the
+    // renderer's timeline would no longer be the one the check saw.
+    it("is checked on the timeline the renderer draws it on", async () => {
+      const { document, bundle, evidence } = await recorded();
+      const second = document.camera[1];
+      if (second === undefined) throw new Error(evidence);
+      const checked = savedBefore(document, second.id);
+      const markers = bundle.markers.map((m) => m.sourceTimeMs);
+      // Keyframe-diff motion over the whole take, as a reader with pixels
+      // might find it.
+      const hints = [{ startMs: 0, endMs: Math.max(...markers) + 1000 }];
+      const timelineOf = (
+        scene: SceneDocument,
+        frames: typeof bundle,
+        withHints: typeof hints = [],
+      ) =>
+        JSON.stringify(
+          resolvePlan(planScene(scene), frames, scene, withHints).timeline,
+        );
+      // Premise: those hints move a take that is not held, so a timeline
+      // that ignored them on a held take is not ignoring nothing.
+      const { clock: _, heldFrameMs: _f, ...realTime } = bundle;
+      expect(timelineOf(checked, realTime, hints), evidence).not.toEqual(
+        timelineOf(checked, realTime),
+      );
+      expect(timelineOf(document, bundle, hints), evidence).toEqual(
+        timelineOf(checked, bundle),
+      );
+    });
+  });
 });

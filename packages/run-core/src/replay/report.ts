@@ -466,6 +466,10 @@ export interface RunReport {
    *  video when the take was saved (`AuthoredResult.cameraUnchecked`): the
    *  video still draws them checked. Absent when they were. */
   cameraUnchecked?: string;
+  /** Each zoom the walk planned as a return through full frame that the
+   *  video draws as a pan from the zoom before it, and why
+   *  (`AuthoredResult.returnsPanned`). Absent when every return fit. */
+  returnsPanned?: { step: string; note: string }[];
 }
 
 /**
@@ -525,6 +529,7 @@ export interface WalkResultLike {
   trimHeldUnplaced?: true;
   trimPlanFailed?: string;
   cameraUnchecked?: string;
+  returnsPanned?: string[];
 }
 
 interface BuildArgsCommon {
@@ -1167,6 +1172,32 @@ export function buildRunReport(args: BuildArgs): RunReport {
       : {
           cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
         }),
+    ...returnsPannedOf(args.walk, args.steps),
+  };
+}
+
+/**
+ * The zooms whose planned return the take recorded as a pan, each with the
+ * script step it zooms to, named by its action id when this run has no
+ * record of it rather than dropped, as `unconfirmedClicksOf` does.
+ */
+function returnsPannedOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+): { returnsPanned?: { step: string; note: string }[] } {
+  const panned = walk.returnsPanned ?? [];
+  if (panned.length === 0) return {};
+  return {
+    returnsPanned: panned.map((actionId) => {
+      const record = steps.find((s) => s.actionId === actionId);
+      return {
+        step:
+          record === undefined
+            ? `action ${actionId}`
+            : `script step ${record.index + 1}: ${scriptStepLabel(record.step)}`,
+        note: "the camera pans here from the zoom before instead of returning through full frame, because the video has no room for the return",
+      };
+    }),
   };
 }
 

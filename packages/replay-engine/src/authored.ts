@@ -30,6 +30,7 @@ import {
   type FrameBundle,
   heldThroughEndMs,
   heldUntilOf,
+  isHeld,
   type MadeFromStep,
   planCursorSegment,
   planScene,
@@ -429,12 +430,16 @@ export interface AuthoredResult extends ReplayResult {
    *  plans (`placeOnPlan` threw), so the take was kept without the script's
    *  trim, a held zoom's end or the steps' video times. Absent otherwise. */
   trimPlanFailed?: string;
-  /** On a planned take placed on its video: why the walk's pan-or-return
-   *  records could not be checked against it (`decideCamera` threw). The
-   *  take is kept unstamped (`arrivesFinal`), so the renderer checks them
-   *  as it draws, as it does a take saved before records were final.
-   *  Absent otherwise. */
+  /** On a planned take placed on its video, or a held take: why the walk's
+   *  pan-or-return records could not be checked against it (`decideCamera`
+   *  threw). The take is kept unstamped (`arrivesFinal`), so the renderer
+   *  checks them as it draws, as it does a take saved before records were
+   *  final. Absent otherwise. */
   cameraUnchecked?: string;
+  /** The action of each zoom the walk planned as a return through full
+   *  frame that the check at assembly recorded as a pan instead: the take's
+   *  own timeline had no room for the return. Absent when none was. */
+  returnsPanned?: string[];
 }
 
 /**
@@ -1418,10 +1423,11 @@ export function assembleAuthored(
   trimHeldUnplaced?: true;
   trimPlanFailed?: string;
   cameraUnchecked?: string;
+  returnsPanned?: string[];
 } {
   if (args.actions.length === 0) return { document: null, error: null };
 
-  let untrimmed: SceneDocument = {
+  const untrimmed: SceneDocument = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     meta: {
       id: args.sceneId,
@@ -1531,26 +1537,12 @@ export function assembleAuthored(
       // Source ms are not video ms on a planned take: none may stand in.
       for (const step of args.steps) delete step.outputTiming;
     }
-    // The walk decided pan or return on the designed clock; the take's
-    // record is final once stamped (the renderer never decides over it), so
-    // the record is checked here, once, on the timeline the take renders
-    // on: a return with no room for one is recorded as the pan it will
-    // draw. Its own failure costs nothing placed: the take stays unstamped,
-    // and the renderer checks the records as it draws, which is said.
-    if (planFailed === undefined) {
-      try {
-        untrimmed = decideCamera(untrimmed, bundle);
-      } catch (error) {
-        cameraUnchecked =
-          error instanceof Error ? error.message : String(error);
-      }
-    }
   }
   const trim: ReturnType<typeof trimFromScript> =
     planFailed === undefined
       ? trimFromScript(script, args.steps, filmedThrough)
       : { unplaced: [] };
-  const document: SceneDocument = {
+  let document: SceneDocument = {
     ...untrimmed,
     camera: holdZoomThroughCut(untrimmed.camera, args.actions, trim.held),
     edits: {
@@ -1558,6 +1550,31 @@ export function assembleAuthored(
       ...(trim.trim === undefined ? {} : { trim: trim.trim }),
     },
   };
+  // The walk decided pan or return on the designed clock; the take's
+  // record is final once stamped (the renderer never decides over it), so
+  // the record is checked here, once, on the take as the renderer will draw
+  // it: this document, trimmed and with its zoom held through the cut, on
+  // these frames. A return with no room for one is recorded as the pan it
+  // will draw, and said (`returnsPanned`). A held take played its plan as
+  // page time, so its own frames are that timeline (author's ruling
+  // 2026-11-29); a real-time take with no plan keeps the renderer's clock,
+  // as it always has. The check's own failure costs nothing placed: the
+  // take stays unstamped, and the renderer checks the records as it draws,
+  // which is said.
+  let returnsPanned: string[] = [];
+  if (
+    bundle !== null &&
+    planFailed === undefined &&
+    (args.walked.pacing !== undefined || isHeld(bundle))
+  ) {
+    try {
+      const decided = decideCamera(document, bundle);
+      returnsPanned = returnsPannedBy(document, decided);
+      document = decided;
+    } catch (error) {
+      cameraUnchecked = error instanceof Error ? error.message : String(error);
+    }
+  }
 
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here
@@ -1574,6 +1591,7 @@ export function assembleAuthored(
       ...(trim.heldUnplaced === undefined ? {} : { trimHeldUnplaced: true }),
       ...(planFailed === undefined ? {} : { trimPlanFailed: planFailed }),
       ...(cameraUnchecked === undefined ? {} : { cameraUnchecked }),
+      ...(returnsPanned.length === 0 ? {} : { returnsPanned }),
     };
   }
   return {
@@ -1582,6 +1600,20 @@ export function assembleAuthored(
       .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
       .join("; ")}`,
   };
+}
+
+/** The step each zoom the walk recorded as a return, and the check recorded
+ *  as a pan, zooms to (`AuthoredResult.returnsPanned`). */
+function returnsPannedBy(
+  walked: SceneDocument,
+  decided: SceneDocument,
+): string[] {
+  const asWalked = new Map(walked.camera.map((c) => [c.id, c.arrives]));
+  return decided.camera.flatMap((c) =>
+    c.kind === "zoom" && c.arrives === "pan" && asWalked.get(c.id) === "return"
+      ? [c.marker.actionId]
+      : [],
+  );
 }
 
 /**
@@ -2087,5 +2119,8 @@ export async function runAuthored(
     ...(assembled.cameraUnchecked === undefined
       ? {}
       : { cameraUnchecked: assembled.cameraUnchecked }),
+    ...(assembled.returnsPanned === undefined
+      ? {}
+      : { returnsPanned: assembled.returnsPanned }),
   };
 }

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CAMERA_DEFAULTS,
+  isHeld,
   LANDSCAPE_1080P,
   motionTimings,
   planScene,
@@ -29,12 +30,19 @@ import { fillJpeg, keyframeOnlyBundle } from "./render-small.js";
 // - "pan": the control, and what the renderer drew for "saved" before.
 // - "saved": record "return", no stamp: a take saved before the change.
 // - "final": record "return", stamped: the squeezed return the record says.
+// And twice more on the same frames marked held (`clock: "held"`), the
+// default capture, which assembly stamps since 2026-11-29:
+// - "heldSaved": a held take saved before then, unstamped: still the pan.
+// - "heldFinal": stamped: the return, as on a real-time take.
+// And once on held frames whose second zoom is far enough for a return:
+// - "heldFits": stamped "return" with room for it, drawn as a return.
 //
-// Three renders at 640x360 and six decodes. The compare lane's 320x180
+// Six renders at 640x360 and eleven decodes. The compare lane's 320x180
 // film takes 3.5 s here and up to 25 s on a macOS runner
 // (`compare-measure.test.ts`); three renders at four times the pixels and
-// their decodes get twice the earlier two-render budget.
-const RENDER_MS = 120_000;
+// their decodes got twice the earlier two-render budget, and six get
+// that per render.
+const RENDER_MS = 240_000;
 const SMALL = { ...LANDSCAPE_1080P, width: 640, height: 360, fps: 30 };
 /** A corner of the frame: the backdrop at full frame, the app zoomed in. */
 const CORNER: [number, number] = [0.03, 0.03];
@@ -42,6 +50,9 @@ const CORNER: [number, number] = [0.03, 0.03];
  *  enough to the first (400) that the clock pans, far enough that a
  *  squeezed return still lands after the first zoom has arrived. */
 const SECOND_MS = 2600;
+/** "heldFits"' second step: far enough from the first that a whole return
+ *  fits between them (it needs 2725 ms). */
+const FITS_MS = 4600;
 /** Frames large enough to back the zoom: the detail clamp keeps a take
  *  whose frames are smaller than the zoom draws them at full frame. */
 const FRAME = { width: 1280, height: 800 };
@@ -57,7 +68,17 @@ const SWEEP_POINTS: [number, number][] = [
   [0.04, 0.5],
   [0.5, 0.5],
 ];
-type Render = "pan" | "saved" | "final";
+type Render =
+  | "pan"
+  | "saved"
+  | "final"
+  | "heldSaved"
+  | "heldFinal"
+  | "heldFits";
+const isHeldRender = (render: Render) =>
+  render === "heldSaved" || render === "heldFinal" || render === "heldFits";
+const secondMsOf = (render: Render) =>
+  render === "heldFits" ? FITS_MS : SECOND_MS;
 
 /** Two zooms on the viewport's centre, so zoomed in the app fills the frame. */
 function take(render: Render): SceneDocument {
@@ -72,10 +93,12 @@ function take(render: Render): SceneDocument {
   const scene = readonlyScene();
   return {
     ...scene,
-    ...(render === "final" ? { arrivesFinal: true as const } : {}),
+    ...(render === "final" || render === "heldFinal" || render === "heldFits"
+      ? { arrivesFinal: true as const }
+      : {}),
     // The step's own time paces the take, so it moves with the marker.
     actions: scene.actions.map((a) =>
-      a.id === "act-2" ? { ...a, timestamp: SECOND_MS } : a,
+      a.id === "act-2" ? { ...a, timestamp: secondMsOf(render) } : a,
     ),
     camera: [
       { ...zoom("z1", "act-1"), arrives: "return" },
@@ -93,6 +116,17 @@ let decided: string | undefined;
 let keys = "";
 /** The "saved" render's, likewise. */
 let savedKeys = "";
+/** The held frames' "heldSaved" keys, likewise. */
+let heldSavedKeys = "";
+/** Whether the renderer reads the held frames as held (`isHeld`), and how
+ *  their own timing decides the second zoom. */
+let heldRead = false;
+let heldDecided: string | undefined;
+/** "heldFits": its keys, how its timing decides the second zoom, and the
+ *  corner mid-return and once the second zoom is in. */
+let fitsKeys = "";
+let fitsDecided: string | undefined;
+const fitsRead = { atSecs: [0, 0], corners: [] as [number, number, number][] };
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "demoman-camera-record-"));
@@ -102,29 +136,47 @@ beforeAll(async () => {
     // The app is black, so a zoomed frame is black to its corners.
     const black = await fillJpeg(launched.page, "#000000", FRAME);
     const base = await keyframeOnlyBundle(store, take("saved"));
-    const at = (actionId: string | null, ms: number) =>
-      actionId === "act-2" ? SECOND_MS : ms;
-    const bundle = {
-      ...base,
-      keyframes: await Promise.all(
-        base.keyframes.map(async (k, i) => ({
-          ...k,
-          sourceTimeMs: at(k.actionId, k.sourceTimeMs),
-          ...FRAME,
-          ref: await store.putKeyframe(base.sceneId, 50 + i, black),
+    const framesWithSecondAt = async (secondMs: number) => {
+      const at = (actionId: string | null, ms: number) =>
+        actionId === "act-2" ? secondMs : ms;
+      return {
+        ...base,
+        keyframes: await Promise.all(
+          base.keyframes.map(async (k, i) => ({
+            ...k,
+            sourceTimeMs: at(k.actionId, k.sourceTimeMs),
+            ...FRAME,
+            ref: await store.putKeyframe(base.sceneId, 50 + i, black),
+          })),
+        ),
+        // Zoomed, the camera trails the pointer (`solveFollow`): held at the
+        // zooms' centre, the corner reads the zoom alone.
+        cursorSamples: base.cursorSamples.map((c) => ({
+          ...c,
+          x: 640,
+          y: 400,
         })),
-      ),
-      // Zoomed, the camera trails the pointer (`solveFollow`): held at the
-      // zooms' centre, the corner reads the zoom alone.
-      cursorSamples: base.cursorSamples.map((c) => ({ ...c, x: 640, y: 400 })),
-      markers: base.markers.map((m) => ({
-        ...m,
-        sourceTimeMs: at(m.actionId, m.sourceTimeMs),
-      })),
+        markers: base.markers.map((m) => ({
+          ...m,
+          sourceTimeMs: at(m.actionId, m.sourceTimeMs),
+        })),
+      };
     };
+    const bundle = await framesWithSecondAt(SECOND_MS);
+    // The same frames recorded on a held page clock.
+    const asHeld = <T extends object>(frames: T) => ({
+      ...frames,
+      clock: "held" as const,
+      heldFrameMs: 1000 / 30,
+    });
+    const held = asHeld(bundle);
+    const heldFits = asHeld(await framesWithSecondAt(FITS_MS));
+    heldRead = isHeld(held) && isHeld(heldFits);
+    const bundleOf = (render: Render) =>
+      render === "heldFits" ? heldFits : isHeldRender(render) ? held : bundle;
     const keysOf = (render: Render) => {
       const scene = take(render);
-      const plan = resolvePlan(planScene(scene), bundle, scene);
+      const plan = resolvePlan(planScene(scene), bundleOf(render), scene);
       return {
         plan,
         keys: JSON.stringify(
@@ -136,6 +188,22 @@ beforeAll(async () => {
     decided = final.plan.cameraDecided.get("z2");
     keys = final.keys;
     savedKeys = keysOf("saved").keys;
+    const heldSaved = keysOf("heldSaved");
+    heldSavedKeys = heldSaved.keys;
+    heldDecided = heldSaved.plan.cameraDecided.get("z2");
+    const fits = keysOf("heldFits");
+    fitsKeys = fits.keys;
+    fitsDecided = fits.plan.cameraDecided.get("z2");
+    // Mid-way along the full-frame plateau between its pull-out and its
+    // second push-in, and once that push-in has landed; read off its keys,
+    // which a premise below asserts are out between two ins.
+    const [, , fitsOut, fitsIn] = fits.plan.cameraKeys;
+    if (fitsOut !== undefined && fitsIn !== undefined)
+      fitsRead.atSecs = [
+        (fitsOut.outputTimeMs + (fitsIn.outputTimeMs - fitsIn.transitionMs)) /
+          2000,
+        (fitsIn.outputTimeMs + 200) / 1000,
+      ];
     // Read at the middle of the squeezed return's plateau at full frame:
     // the pull-out lands where the second push-in must set off, a plateau
     // before it (`insertNeutralKeys`' `latestMs`), and holds that plateau.
@@ -148,12 +216,19 @@ beforeAll(async () => {
       motionTimings(MOTION_DEFAULTS.smoothness).zoomInMs -
       minPlateauMs;
     atSec = (landsMs + minPlateauMs / 2) / 1000;
-    for (const render of ["pan", "saved", "final"] as const) {
+    for (const render of [
+      "pan",
+      "saved",
+      "final",
+      "heldSaved",
+      "heldFinal",
+      "heldFits",
+    ] as const) {
       const scene = take(render);
       const rendered = await renderToFiles({
         wallpaper: null,
         scene,
-        bundle,
+        bundle: bundleOf(render),
         store,
         page: launched.page,
         target: SMALL,
@@ -162,6 +237,17 @@ beforeAll(async () => {
       });
       const bytes = rendered.files[0]?.bytes;
       if (bytes === undefined) throw new Error("the render produced no file");
+      if (render === "heldFits") {
+        const read = await sampleMp4(bytes, {
+          colors: [],
+          blockPoints: [CORNER],
+          atSecs: fitsRead.atSecs,
+        });
+        fitsRead.corners = read.readings.map(
+          (r) => [...(r.blocks[0] ?? [])] as [number, number, number],
+        );
+        continue;
+      }
       const read = await sampleMp4(bytes, {
         colors: [],
         blockPoints: [CORNER],
@@ -191,6 +277,28 @@ afterAll(async () => {
 });
 
 const brightness = ([r, g, b]: [number, number, number]) => (r + g + b) / 3;
+
+/** The largest channel difference between a render's sweep and the
+ *  control's, and where it was. */
+function sweepAgainstPan(render: Render): { worst: number; where: string } {
+  const rows = sweep.get(render) ?? [];
+  const pan = sweep.get("pan") ?? [];
+  expect(rows).toHaveLength(SWEEP_SECS.length);
+  let worst = 0;
+  let where = "";
+  for (const [t, row] of rows.entries()) {
+    for (const [p, block] of row.entries()) {
+      for (const [c, v] of block.entries()) {
+        const d = Math.abs(v - (pan[t]?.[p]?.[c] ?? Number.NaN));
+        if (!(d <= worst)) {
+          worst = d;
+          where = `${SWEEP_SECS[t]}s at ${SWEEP_POINTS[p]}: ${block} against ${pan[t]?.[p]}`;
+        }
+      }
+    }
+  }
+  return { worst, where };
+}
 
 describe("a recorded return the gap has no room for", () => {
   // Premise: this is the take the change is about. Decided on its own
@@ -247,22 +355,7 @@ describe("a recorded return the gap has no room for", () => {
   // `arrivesFinal` (`drawnOf`): its corner would read the backdrop at
   // `atSec`, where the control's reads black.
   it("saved before the change, is drawn as the pan it always was", () => {
-    const saved = sweep.get("saved") ?? [];
-    const pan = sweep.get("pan") ?? [];
-    expect(saved).toHaveLength(SWEEP_SECS.length);
-    let worst = 0;
-    let where = "";
-    for (const [t, row] of saved.entries()) {
-      for (const [p, block] of row.entries()) {
-        for (const [c, v] of block.entries()) {
-          const d = Math.abs(v - (pan[t]?.[p]?.[c] ?? Number.NaN));
-          if (!(d <= worst)) {
-            worst = d;
-            where = `${SWEEP_SECS[t]}s at ${SWEEP_POINTS[p]}: ${block} against ${pan[t]?.[p]}`;
-          }
-        }
-      }
-    }
+    const { worst, where } = sweepAgainstPan("saved");
     expect(worst, `${where}; saved keys ${savedKeys}`).toBeLessThanOrEqual(2);
   });
 
@@ -276,5 +369,74 @@ describe("a recorded return the gap has no room for", () => {
       brightness(returned as [number, number, number]),
       `${returned} at ${atSec}s (the control read ${corner.get("pan")}), keys ${keys}`,
     ).toBeGreaterThan(180);
+  });
+});
+
+// A held take, the default capture, has been stamped at assembly since
+// 2026-11-29 (author's ruling). Saved before then it is unstamped and must
+// render exactly as it did; stamped, its record is drawn as on a real-time
+// take.
+describe("a held take's recorded return the gap has no room for", () => {
+  // Premise: these renders are of a held take, as the renderer reads one,
+  // and on its own timing the second zoom is a pan, as on real time.
+  it("is rendered from held frames whose timing pans", () => {
+    expect(heldRead).toBe(true);
+    expect(heldDecided, heldSavedKeys).toBe("pan");
+  });
+
+  // Red if the renderer draws an unstamped held take's records as final
+  // (a held take treated as stamped): its corner would read the backdrop
+  // where the control's reads black.
+  it("saved before held takes were stamped, is drawn as the pan it always was", () => {
+    const { worst, where } = sweepAgainstPan("heldSaved");
+    expect(
+      worst,
+      `${where}; held saved keys ${heldSavedKeys}`,
+    ).toBeLessThanOrEqual(2);
+  });
+
+  // Red if `arrivesOf` puts back its `!fits` override, or a held take's
+  // stamp is not read: the return would be drawn as the pan.
+  it("stamped, is drawn as a return: the corner is the backdrop", () => {
+    const returned = corner.get("heldFinal");
+    expect(returned, `at ${atSec}s`).toBeDefined();
+    expect(
+      brightness(returned as [number, number, number]),
+      `${returned} at ${atSec}s (the control read ${corner.get("pan")})`,
+    ).toBeGreaterThan(180);
+  });
+});
+
+describe("a held take's recorded return with room for it", () => {
+  // Premise: the gap fits a whole return on the take's own timing, and the
+  // keys pull out to full frame between the two zooms.
+  it("is one its timing decides as a return, pulled out between the zooms", () => {
+    expect(fitsDecided, fitsKeys).toBe("return");
+    const scales = (JSON.parse(fitsKeys) as number[][]).map((k) => k[1]);
+    expect(
+      scales.map((s) => ((s ?? 1) > 1 ? "in" : "out")),
+      fitsKeys,
+    ).toEqual(["out", "in", "out", "in", "out"]);
+  });
+
+  // Red if a held take's fitting return is drawn as a pan: mid-return the
+  // corner would read the zoomed app's black. (Ignoring the stamp would not
+  // turn it red, since the old rule draws a fitting return too; "heldFinal"
+  // is the case for that.) Once the second zoom is in, the corner does
+  // read black, so it is reading the camera, not a backdrop that never
+  // moves.
+  it("stamped, is drawn as a return through full frame", () => {
+    const [mid, inAgain] = fitsRead.corners;
+    const evidence = `${JSON.stringify(fitsRead)} keys ${fitsKeys}`;
+    expect(mid, evidence).toBeDefined();
+    expect(inAgain, evidence).toBeDefined();
+    expect(
+      brightness(mid as [number, number, number]),
+      evidence,
+    ).toBeGreaterThan(180);
+    expect(
+      brightness(inAgain as [number, number, number]),
+      evidence,
+    ).toBeLessThan(40);
   });
 });
