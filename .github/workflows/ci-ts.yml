@@ -189,9 +189,11 @@ jobs:
 
   # vitest's --shard splits the lane's files across these jobs, each file in
   # exactly one of them, by path rather than by how long it takes. So the
-  # refresh lane's parts run on machines of their own below: as one file
-  # it was 3012 s of its shard's 3014 s (run 41224304573, 2026-10-31).
-  # Standard runners cost nothing on this public repo; more of them is free.
+  # refresh lane's parts run apart from the shards, in pairs below: as one
+  # file it was 3012 s of its shard's 3014 s (run 41224304573, 2026-10-31).
+  # Standard runners cost nothing on this public repo, but they are not
+  # unlimited: the free plan runs 20 jobs at once across the org (see the
+  # refresh job), so another leg can wait for a slot rather than save time.
   # Not more shards: 6 on Linux (2026-11-29) cut the slowest from 23 min to
   # 20, but the path split put executor-dialog-picture beside other picture
   # files, and it went from 217-241 s to 328 s, then past its 420 s timeout.
@@ -247,6 +249,13 @@ jobs:
         shard: [1, 2, 3, 4]
     steps: *runner-steps
 
+  # Two parts to a machine, one file after the other, so each machine is
+  # loaded as it was with one part. The free plan runs 20 jobs at once
+  # across the org, and runs of product changes already waited up to 14 min
+  # for a slot, so a job per part cost more than it saved. Pairs measured
+  # 2026-11-29 (vitest's own time): replace 525 s + dates 150 s, restyle
+  # 388 s + own 222 s, unchanged 285 s + settle 284 s. The longest pair, at
+  # about 12 min, still finishes before the runner shards.
   refresh:
     needs: changes
     if: needs.changes.outputs.product == 'true'
@@ -254,14 +263,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [unchanged, restyle, replace, own, dates, settle]
+        part: ["replace dates", "restyle own", "unchanged settle"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
           browser: "true"
       - name: Tests (the runner's refresh lane, ${{ matrix.part }})
-        run: pnpm --filter @demoman/runner test test/refresh-${{ matrix.part }}.slow.test.ts
+        env:
+          PARTS: ${{ matrix.part }}
+        run: |
+          files=()
+          # vitest fails only when no filter matches, so a pair would pass on
+          # its other file while a name whose file is gone ran nothing
+          for p in $PARTS; do
+            [ -f "apps/runner/test/refresh-$p.slow.test.ts" ] || { echo "::error::refresh part $p has no apps/runner/test/refresh-$p.slow.test.ts"; exit 1; }
+            files+=("test/refresh-$p.slow.test.ts")
+          done
+          pnpm --filter @demoman/runner test --no-file-parallelism "${files[@]}"
 
   # The one check a ruleset requires. A skipped job counts as passing; anything
   # else that is not `success` fails it. It reads the run's jobs, not `needs`:

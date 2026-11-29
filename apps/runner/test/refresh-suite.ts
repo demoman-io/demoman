@@ -741,10 +741,10 @@ const it = (name: string, body: () => unknown, ms?: number) =>
  *  gets a repo, an app and a browser of its own (vitest isolates modules per
  *  file), so the parts a file names read only what that file filmed.
  *
- *  Split four ways on 2026-11-01 (six files now, each a job of CI's refresh
- *  matrix): as one file the lane ran 3012 s on CI, the whole of its shard's
- *  3014 s, and a file is the smallest unit vitest can hand to another
- *  machine. */
+ *  Split four ways on 2026-11-01 (six files now, run two to a job by CI's
+ *  refresh matrix, which says why): as one file the lane ran 3012 s on CI,
+ *  the whole of its shard's 3014 s, and a file is the smallest unit vitest
+ *  can hand to another machine. */
 export function refreshSuite(...parts: (() => void)[]): void {
   beforeAll(async () => {
     server = createServer((req, res) => {
