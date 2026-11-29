@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   cursorEntryPoint,
+  isHeld,
   madeFromOf,
   sourceDurationOf,
 } from "@demoman/compositor";
@@ -20,7 +21,24 @@ import {
   type StrategyName,
   scriptFromTake,
 } from "@demoman/scene-schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// A passthrough: every call is the real `decideCamera`, recorded, so a test
+// can read what assembly checked the camera on.
+const decideCameraCalls = vi.hoisted(
+  () => [] as { scene: unknown; bundle: unknown }[],
+);
+vi.mock("@demoman/compositor", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@demoman/compositor")>();
+  return {
+    ...real,
+    decideCamera: (...args: Parameters<typeof real.decideCamera>) => {
+      decideCameraCalls.push({ scene: args[0], bundle: args[1] });
+      return real.decideCamera(...args);
+    },
+  };
+});
+
 import {
   type AuthoredDeps,
   assembleAuthored,
@@ -1939,5 +1957,121 @@ describe("a trim's end, against how long the take filmed", () => {
     expect(placed.document?.edits.trim, evidence).toEqual({
       tail: { actionId, offsetMs: timing.finishMs + 9500 },
     });
+  });
+});
+
+// A held take, the default capture, is checked and stamped at assembly
+// (author's ruling 2026-11-29). When the check itself throws, the take is
+// kept, unstamped, and the reason is handed on for the run report's
+// `cameraUnchecked`, as on a planned take: a take the renderer still
+// decides for must not read like one whose records are final.
+describe("a held take's camera check at assembly", () => {
+  const heldBundle = (actionId: string, throws: boolean) => {
+    const bundle = {
+      ...proceduralBundle({ markers: [{ actionId, sourceTimeMs: 400 }] }),
+      clock: "held" as const,
+    };
+    // Read by the camera check (`resolvePlan`), and by nothing else a held
+    // take's assembly asks of its frames.
+    if (throws)
+      Object.defineProperty(bundle, "heldPresses", {
+        get: () => {
+          throw new Error("injected: the frames could not be read");
+        },
+      });
+    return bundle;
+  };
+
+  it("is stamped when the check runs (the control)", async () => {
+    const driven = await drive(oneStepScript());
+    const actionId = driven.run.steps[0]?.actionId as string;
+    const walked = walkedStub({ bundle: heldBundle(actionId, false) });
+    // Premise: held, and the walk handed on no pacing, as a held walk does.
+    expect(isHeld(walked.bundle as NonNullable<typeof walked.bundle>)).toBe(
+      true,
+    );
+    expect(walked.pacing).toBeUndefined();
+    const placed = assemble(oneStepScript(), driven, walked);
+    expect(placed.error).toBeNull();
+    expect(placed.cameraUnchecked).toBeUndefined();
+    expect(placed.document?.arrivesFinal).toBe(true);
+  });
+
+  // Red if the held path's `catch` stops writing `cameraUnchecked`, or the
+  // stamp is written whether or not the check ran.
+  it("is kept unstamped, and says why", async () => {
+    const driven = await drive(oneStepScript());
+    const actionId = driven.run.steps[0]?.actionId as string;
+    const placed = assemble(
+      oneStepScript(),
+      driven,
+      walkedStub({ bundle: heldBundle(actionId, true) }),
+    );
+    expect(placed.error).toBeNull();
+    expect(placed.document).not.toBeNull();
+    expect(placed.cameraUnchecked).toBe(
+      "injected: the frames could not be read",
+    );
+    expect(placed.document?.arrivesFinal).toBeUndefined();
+  });
+
+  // The record is never checked again once stamped, so the check must see
+  // the take exactly as the renderer will: the document as saved (its trim,
+  // its zoom held through the cut) on the frames saved with it. Red if
+  // `decideCamera` is called before `trimFromScript` and
+  // `holdZoomThroughCut` are applied (on `untrimmed`): the scene it is
+  // given has no trim.
+  it("is made on the take as it is saved, trimmed, on its own frames", async () => {
+    const authored: DemoScript = {
+      ...oneStepScript(),
+      trim: { end: { ms: 500, after: "action" } },
+    };
+    const driven = await drive(authored);
+    const actionId = driven.run.steps[0]?.actionId as string;
+    const timing = {
+      markerMs: 400,
+      startMs: 0,
+      finishMs: 100,
+      zoomOutMs: null,
+    };
+    const bundle = heldBundle(actionId, false);
+    decideCameraCalls.length = 0;
+    const placed = assembleAuthored(authored, {
+      sceneId: driven.deps.sceneId,
+      createdAt: driven.deps.createdAt,
+      viewport: VIEWPORT,
+      actions: driven.run.actions,
+      anchors: driven.run.anchors,
+      walked: walkedStub({ bundle }),
+      startingBranding: driven.deps.startingBranding,
+      camera: driven.deps.cameraFor(
+        driven.run.actions,
+        VIEWPORT,
+        () => 1,
+        () => undefined,
+      ),
+      steps: driven.run.steps.map((s) => ({ ...s, timing })),
+    });
+    const document = placed.document;
+    const evidence = JSON.stringify({ placed, calls: decideCameraCalls });
+    if (document === null) throw new Error(evidence);
+    // Premise: the take is held and trimmed, so a check made before the
+    // trim would see another take.
+    expect(isHeld(bundle), evidence).toBe(true);
+    expect(document.edits.trim, evidence).toBeDefined();
+    expect(document.arrivesFinal, evidence).toBe(true);
+    // Checked once, on these frames, and on the saved take bar the records
+    // it writes and its stamp.
+    expect(decideCameraCalls, evidence).toHaveLength(1);
+    const [call] = decideCameraCalls;
+    expect(call?.bundle).toBe(bundle);
+    const { arrivesFinal: _, ...unstamped } = document;
+    const noRecords = (scene: SceneDocument) => ({
+      ...scene,
+      camera: scene.camera.map(({ arrives: _a, ...zoom }) => zoom),
+    });
+    expect(noRecords(call?.scene as SceneDocument), evidence).toEqual(
+      noRecords(unstamped),
+    );
   });
 });

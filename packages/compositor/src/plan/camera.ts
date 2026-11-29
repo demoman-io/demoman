@@ -387,9 +387,10 @@ export function solveCamera(
   /**
    * The take's records are final (`SceneDocument.arrivesFinal`, written by
    * `decideCamera`): the keys draw each zoom's `arrives` as recorded. False
-   * for a take saved before 2026-11-28: the keys draw `decidedArrives`, the
-   * rule its records were drawn by when it was saved, so its video does
-   * not change.
+   * for a take saved before 2026-11-28 (a held one, before 2026-11-29), a
+   * real-time take with no beat plan, and one whose check threw at
+   * assembly: the keys draw `decidedArrives`, the rule its records were
+   * drawn by when it was saved, so its video does not change.
    */
   arrivesFinal = false,
 ): {

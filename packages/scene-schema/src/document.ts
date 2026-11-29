@@ -972,9 +972,11 @@ export const SceneDocumentSchema = z
      * Every zoom's `arrives` here was decided by `decideCamera` (when the
      * take was assembled, or when the author last moved its beats in the
      * Studio) and is final: the renderer draws it as recorded. Absent on a
-     * take saved before 2026-11-28, whose records the renderer still checks
-     * for fit and for the author's gaps and removed pieces, as it did when
-     * they were saved, so those videos do not change.
+     * take saved before 2026-11-28 (a held one, before 2026-11-29), on a
+     * real-time take with no beat plan, and on one whose check threw
+     * (`cameraUnchecked`): the renderer still checks their records for fit
+     * and for the author's gaps and removed pieces, as it did when they were
+     * saved, so those videos do not change.
      */
     arrivesFinal: z.literal(true).optional(),
     /** See `ZoomSkipped`. */

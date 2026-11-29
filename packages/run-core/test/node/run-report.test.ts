@@ -1851,6 +1851,35 @@ describe("RunReport opening, trim and zoom notes", () => {
     );
   });
 
+  // Red if `buildRunReport` drops `returnsPanned`, or names the zoom by
+  // anything but its script step: a return the video draws as a pan would
+  // go unsaid, as the renderer's conversion did.
+  it("a planned return recorded as a pan says which step, and why", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    // Premise: nothing converted, nothing said.
+    expect(buildRunReport(built).returnsPanned).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: {
+        ...built.walk,
+        returnsPanned: [click.actionId, "act-gone"],
+      },
+    });
+    expect(report.returnsPanned).toEqual([
+      {
+        step: expect.stringMatching(/^script step 3: /),
+        note: "the camera pans here from the zoom before instead of returning through full frame, because the video has no room for the return",
+      },
+      {
+        step: "action act-gone",
+        note: "the camera pans here from the zoom before instead of returning through full frame, because the video has no room for the return",
+      },
+    ]);
+  });
+
   it("a start trim whose step never ran says so", () => {
     const report = buildRunReport(
       opening({
