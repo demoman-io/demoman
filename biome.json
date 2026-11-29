@@ -15,7 +15,8 @@
       "!**/.fixtures",
       "!apps/cli/pkg",
       "!apps/cli/build-meta",
-      "!apps/cli/plugin-out"
+      "!apps/cli/plugin-out",
+      "!apps/runner/test/fixtures/vercel-protection-page.html"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2 },

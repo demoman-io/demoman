@@ -40,6 +40,7 @@ import { stageTimes } from "../stage-times.js";
 import { secretIn } from "./account-signin.js";
 import type { BrowserSession } from "./browser.js";
 import {
+  clearBypassCookies,
   type LandingFacts,
   landingVerdict,
   readLandingFacts,
@@ -150,6 +151,9 @@ export interface RunDeps {
   sessionStore: SessionStore;
   /** What `signedOut` tells the user to run. */
   signinCommand: string;
+  /** Vercel's bypass secret and the one origin it is sent to, before the
+   *  first navigation (`sendProtectionBypass`). */
+  protectionBypass?: { origin: string; secret: string };
   /** Launch C2: the account the run films as. When the session lapses
    *  mid-run, the repo's steps sign in again and the report says so. */
   account?: {
@@ -661,7 +665,17 @@ export async function runScript(
 
   // A signed-in run's session goes back to its file; a signed-out one has
   // nothing worth keeping.
-  if (!signedOut) {
+  let cleared = true;
+  try {
+    await clearBypassCookies(launched.context, prepared.bypass);
+  } catch (error) {
+    cleared = false;
+    notStored.push({
+      what: "session",
+      error: `the deployment protection bypass cookie could not be taken out of the browser (${messageOf(error)}), so the session was not written back`,
+    });
+  }
+  if (!signedOut && cleared) {
     await writeSessionBack(
       page,
       launched.context,

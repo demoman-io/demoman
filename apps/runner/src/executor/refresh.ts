@@ -131,6 +131,8 @@ export interface RefreshDeps {
     env: NodeJS.ProcessEnv;
     outDir: string;
     projectDir: string;
+    /** --base-url: where Vercel's bypass secret may go. */
+    protectionOrigin?: string;
   }): LocalExecutor;
   /** The browser that decodes outputs to compare them. */
   session: Pick<BrowserSession, "openWorkPage">;
@@ -648,6 +650,9 @@ export async function refreshKept(
         env: { ...deps.env, DEMOMAN_DISPLAY: display },
         outDir,
         projectDir: root,
+        ...(args.baseUrl === undefined
+          ? {}
+          : { protectionOrigin: args.baseUrl }),
       });
       try {
         for (const job of jobs) {

@@ -775,6 +775,30 @@ describe("ciWorkflow", () => {
     expect(push).not.toContain("--base-url");
   });
 
+  it("gives Vercel's bypass secret to the refresh steps only, never to deliver", () => {
+    const SECRET = "VERCEL_AUTOMATION_BYPASS_SECRET";
+    type Step = { name?: string; env?: Record<string, string> };
+    const jobs = parse(deploy).jobs as Record<string, { steps: Step[] }>;
+    const refreshEnv = (job: string) =>
+      jobs[job]?.steps.find((s) => s.name === "Refresh the repo's flows")?.env;
+    for (const job of ["refresh", "check"]) {
+      expect(refreshEnv(job)?.[SECRET], job).toBe(expr(`secrets.${SECRET}`));
+      // Beside the URL it may be sent to, and in no other step.
+      expect(refreshEnv(job)?.DEMOMAN_BASE_URL, job).toBeDefined();
+      expect(
+        jobs[job]?.steps.filter((s) => JSON.stringify(s).includes(SECRET)),
+        job,
+      ).toHaveLength(1);
+    }
+    expect(
+      Object.keys(jobs),
+      "premise: deliver is a job of this workflow",
+    ).toContain("deliver");
+    expect(JSON.stringify(jobs.deliver)).not.toContain(SECRET);
+    // Only a deployment is recorded at an origin it could go to.
+    for (const y of [push, releaseY, dailyY]) expect(y).not.toContain(SECRET);
+  });
+
   it("says the deployment named no URL, rather than misusing --base-url", () => {
     const line = npx(deploy).find((l) => l.includes(" refresh "));
     const run = line?.trim().replace(/^run: /, "") ?? "";
@@ -2536,7 +2560,13 @@ describe("the workflow starts nothing, passes named secrets, runs services, and 
   });
 
   it("names no secret and keeps no commented secret lines when there are none", () => {
-    for (const y of [push, deploy, releaseY, dailyY]) {
+    // A deployment's one exception: Vercel's optional bypass secret, empty
+    // and unsent until the repo sets it (its own test above).
+    const bypass = `secrets.VERCEL_AUTOMATION_BYPASS_SECRET`;
+    expect(deploy, "premise: the exception is there to strip").toContain(
+      bypass,
+    );
+    for (const y of [push, deploy.replaceAll(bypass, ""), releaseY, dailyY]) {
       expect(y).not.toContain("secrets.");
       expect(y).not.toContain("# DEMOMAN_SECRET");
       expect(y).not.toContain("Secrets on a fork's pull request");

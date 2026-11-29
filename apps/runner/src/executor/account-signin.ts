@@ -22,9 +22,12 @@ import type {
 import { accountDefinition } from "./accounts.js";
 import { classifyLaunchError } from "./browser.js";
 import {
+  clearBypassCookies,
+  isDeploymentProtection,
   landingVerdict,
   originAndPath,
   readLandingFacts,
+  sendProtectionBypass,
   settle,
 } from "./landing.js";
 import { installExecutorEntry } from "./page-ops.js";
@@ -108,6 +111,9 @@ export interface AccountSignInDeps {
   /** Tests only: sees the sign-in's page before its first step, so a case
    *  can slow its renderer the way CI's machine does. */
   onSignInPage?: (page: Page) => Promise<void>;
+  /** Vercel's bypass secret and the one origin it goes to (refresh's
+   *  --base-url), sent before the first step as a run sends it. */
+  protectionBypass?: { origin: string; secret: string };
 }
 
 /** A step as a sentence: a secret by its name, never by its value. */
@@ -426,6 +432,10 @@ export async function signInAccount(
       await installResolver(launched.context);
       await installExecutorEntry(launched.context);
       const page = launched.page;
+      const bypass =
+        deps.protectionBypass === undefined
+          ? "notOffered"
+          : await sendProtectionBypass(launched.context, deps.protectionBypass);
       await deps.onSignInPage?.(page);
       const deadline = start + (deps.deadlineMs ?? SIGN_IN_DEADLINE_MS);
       const left = () => Math.max(1, deadline - Date.now());
@@ -465,6 +475,14 @@ export async function signInAccount(
           readLandingFacts(page, account.checkUrl),
           `${account.checkUrl} to be read`,
         );
+        // Not the app's sign-in: the steps cannot pass it, so they never run.
+        if (isDeploymentProtection(out)) {
+          const v = landingVerdict(out, [], "", bypass);
+          return fail(
+            "signInFailed",
+            `signing in as ${name} on ${origin}: ${v.kind === "signedOut" ? v.detail : "Vercel's deployment protection answered checkUrl"}`,
+          );
+        }
         if (landedElsewhere(out.askedUrl, out.landedUrl)) {
           wall = originAndPath(out.landedUrl);
         } else if (out.passwordFieldVisible) {
@@ -651,6 +669,8 @@ export async function signInAccount(
 
       // 7. Save.
       try {
+        // Never saved: a credential the secret bought (`clearBypassCookies`).
+        await clearBypassCookies(launched.context, bypass);
         const state = sliceForSite(
           await bounded(
             launched.context.storageState({ indexedDB: true }),

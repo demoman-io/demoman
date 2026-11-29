@@ -328,7 +328,12 @@ export interface RunReport {
    *  be checked for one — the start page, or else the page a stopped run
    *  stopped on. Absent: it landed where it was asked, and any page checked
    *  after a stop was read. */
-  landing?: { startedElsewhere: string } | { unchecked: string };
+  landing?:
+    | { startedElsewhere: string }
+    | { unchecked: string }
+    /** It stopped on Vercel's deployment protection, which no sign-in
+     *  passes: `stopped.detail` says what to set. */
+    | { protected: "vercel" };
   /** Up to 3 date-looking strings on the run's last screen; absent when it
    *  showed none or could not be read. Refresh's evidence for saying a
    *  replaced video's dates may be why; never served to agents. */
