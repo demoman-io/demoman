@@ -2016,8 +2016,8 @@ describe("a held take's camera check at assembly", () => {
   });
 
   // The record is never checked again once stamped, so the check must see
-  // the take exactly as the renderer will: the document as saved (its trim,
-  // its zoom held through the cut) on the frames saved with it. Red if
+  // the take exactly as the renderer will: the document as saved, here
+  // trimmed, on the frames saved with it. Red if
   // `decideCamera` is called before `trimFromScript` and
   // `holdZoomThroughCut` are applied (on `untrimmed`): the scene it is
   // given has no trim.

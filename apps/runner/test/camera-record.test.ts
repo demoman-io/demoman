@@ -419,10 +419,12 @@ describe("a held take's recorded return with room for it", () => {
     ).toEqual(["out", "in", "out", "in", "out"]);
   });
 
-  // Red if a held take's final record is not drawn as recorded, or the
-  // render pans: mid-return the corner would read the zoomed app's black.
-  // Once the second zoom is in it does read black, so the corner is
-  // reading the camera, not a backdrop that never moves.
+  // Red if a held take's fitting return is drawn as a pan: mid-return the
+  // corner would read the zoomed app's black. (Ignoring the stamp would not
+  // turn it red, since the old rule draws a fitting return too; "heldFinal"
+  // is the case for that.) Once the second zoom is in, the corner does
+  // read black, so it is reading the camera, not a backdrop that never
+  // moves.
   it("stamped, is drawn as a return through full frame", () => {
     const [mid, inAgain] = fitsRead.corners;
     const evidence = `${JSON.stringify(fitsRead)} keys ${fitsKeys}`;
