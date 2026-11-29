@@ -154,6 +154,28 @@ describe("the store", () => {
     await expect(createSessionStore(home).read()).rejects.toThrow(path);
   });
 
+  it("reads a signed-in marker back, and refuses an empty or mistyped one by name", async () => {
+    const store = createSessionStore(home);
+    await store.save(
+      fileFor("kitchenlink.com", { signedInMarker: ["Orders"] }),
+    );
+    expect((await store.read()).files.map((f) => f.signedInMarker)).toEqual([
+      ["Orders"],
+    ]);
+    const path = store.pathOf("kitchenlink.com");
+    // An empty marker would refuse every run: refused, not read as none.
+    for (const signedInMarker of [[], [3]]) {
+      await writeFile(
+        path,
+        JSON.stringify({ ...fileFor("kitchenlink.com"), signedInMarker }),
+        { mode: 0o600 },
+      );
+      await expect(store.read()).rejects.toThrow(
+        `${path} is not a Demoman session file`,
+      );
+    }
+  });
+
   // A newer Demoman's sign-in is good; removing it would lose it.
   it("tells a newer session file to update Demoman, never to remove it", async () => {
     const dir = join(home, "sessions");

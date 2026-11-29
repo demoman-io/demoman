@@ -327,13 +327,21 @@ export interface RunReport {
    *  not the page asked for and not a sign-in page; or why a page could not
    *  be checked for one — the start page, or else the page a stopped run
    *  stopped on. Absent: it landed where it was asked, and any page checked
-   *  after a stop was read. */
-  landing?:
-    | { startedElsewhere: string }
-    | { unchecked: string }
-    /** It stopped on Vercel's deployment protection, which no sign-in
-     *  passes: `stopped.detail` says what to set. */
-    | { protected: "vercel" };
+   *  after a stop was read. `unmarked`: its saved session has no
+   *  signed-in marker (saved before markers, or by a signin that could not
+   *  take one), so a sign-in wall shown in place was not checked for.
+   *  `markerMissed`: a start page other than the one the marker was taken
+   *  on showed none of it, and was recorded on. `protected`: it stopped on
+   *  Vercel's deployment protection, which no sign-in passes:
+   *  `stopped.detail` says what to set. Each is present only when it
+   *  applies; at least one is. */
+  landing?: {
+    startedElsewhere?: string;
+    unmarked?: string;
+    markerMissed?: string;
+    unchecked?: string;
+    protected?: "vercel";
+  };
   /** Up to 3 date-looking strings on the run's last screen; absent when it
    *  showed none or could not be read. Refresh's evidence for saying a
    *  replaced video's dates may be why; never served to agents. */

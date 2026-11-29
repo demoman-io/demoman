@@ -255,6 +255,8 @@ export async function probeOp(
       if (arrival.verdict.protection === true) protection = "vercel";
     } else {
       session = arrival.verdict.saved ? "saved" : "none";
+      sessionDetail =
+        arrival.verdict.unmarked ?? arrival.verdict.markerMissed ?? null;
     }
   }
 

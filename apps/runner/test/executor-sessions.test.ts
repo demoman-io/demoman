@@ -129,7 +129,20 @@ it("answers session: saved when signed in", async () => {
   const signed = (await executor.request("snapshot", {
     url: `${app.url}/app`,
   })) as unknown as SessionSnap;
+  // This session has no signed-in marker, so the snapshot says it was not
+  // checked for one rather than reading as checked.
   expect(signed.value, JSON.stringify(signed)).toMatchObject({
+    session: "saved",
+    sessionDetail: expect.stringContaining("has no signed-in marker"),
+  });
+  await createSessionStore(home).save({
+    ...sessionFor(app, app.validCookie()),
+    signedInMarker: ["Sign out"],
+  });
+  const marked = (await executor.request("snapshot", {
+    url: `${app.url}/app`,
+  })) as unknown as SessionSnap;
+  expect(marked.value, JSON.stringify(marked)).toMatchObject({
     session: "saved",
     sessionDetail: null,
   });

@@ -297,6 +297,24 @@ export async function serveLoginApp(
               ),
         );
         return;
+      case "/sso":
+        // A passwordless sign-in wall shown at the page asked for, with no
+        // redirect and no password field: only a signed-in marker tells it
+        // from the app.
+        html(
+          signedIn
+            ? page(
+                "Acme",
+                `<h1>Acme</h1><a href="/app">Orders</a><button>Sign out</button>`,
+                "#ffffff",
+              )
+            : page(
+                "Acme",
+                `<h1>Welcome to Acme</h1><form method="post" action="/login?return_to=%2Fsso"><button>Continue with SSO</button></form>${autoSubmit()}`,
+                "#ff00ff",
+              ),
+        );
+        return;
       case "/late": {
         // Sends a signed-out browser to the sign-in page from script, a
         // moment after load (final review 4): no HTTP redirect to see.
@@ -529,6 +547,19 @@ export async function serveLoginApp(
         );
         return;
       }
+      case "/hostile-signed-out":
+        // Readable signed in; signed out, the page breaks the check's read,
+        // so signin cannot take a signed-in marker from it.
+        html(
+          signedIn
+            ? page("Dashboard", `<h1>Dashboard</h1>`, "#ffffff")
+            : page(
+                "Hostile",
+                `<script>Document.prototype.querySelectorAll=function(){throw new Error("hostile page")}</script>`,
+                "#ffffff",
+              ),
+        );
+        return;
       case "/hostile":
         // A page whose own script breaks querySelectorAll: the sign-in check
         // cannot read it (launch C's `landing.unchecked`).

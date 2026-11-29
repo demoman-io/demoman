@@ -13,6 +13,7 @@ import {
   landingVerdict,
   readLandingFacts,
   settle,
+  signedInMarker,
 } from "./executor/landing.js";
 import { createSecretSweep } from "./executor/secrets-env.js";
 import {
@@ -196,7 +197,9 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
   // Any failed check keeps the earlier file, a check that could not run
   // included; the answer names how to save this one anyway, for an earlier
   // session that has expired.
-  const failure = await check(file, url, inPlace, start);
+  const checked = await check(file, url, inPlace, start);
+  const failure = "why" in checked ? checked : null;
+  if ("marker" in checked) file.signedInMarker = checked.marker;
   if (failure !== null && existing !== undefined) {
     const earlier = store.pathOf(site);
     say(
@@ -217,25 +220,45 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
     say(`saved ${path}, but ${failure.why}`);
     return 1;
   }
-  out(`Signed in to ${site}; saved ${path}`);
+  // Signed in, so saved and 0; without a marker its runs say they were not
+  // checked for one, and so does this line.
+  out(
+    "noMarker" in checked
+      ? `Signed in to ${site}; saved ${path}, but with no signed-in marker: ${checked.noMarker}`
+      : `Signed in to ${site}; saved ${path}`,
+  );
   return 0;
 }
 
-/** Whether `file` is signed in, in a fresh headless browser: null when it is,
- *  else why not, or why it could not be told. */
+/** Whether `file` is signed in, in a fresh headless browser: when it is,
+ *  its signed-in marker or why none could be taken; else why not, or why it
+ *  could not be told. */
 async function check(
   file: SessionFile,
   url: string,
   inPlace: boolean,
   start: (headless: boolean) => Promise<Launched | null>,
-): Promise<{ why: string } | null> {
+): Promise<{ why: string } | { marker: string[] } | { noMarker: string }> {
   const browser = await start(true);
   if (browser === null) return { why: "a browser to check it would not start" };
-  try {
-    await browser.context.setStorageState(file.state as StateArg);
+  const read = async () => {
     await browser.page.goto(url, { waitUntil: "load" });
     await settle(browser.page);
-    const facts = await readLandingFacts(browser.page, url);
+    return readLandingFacts(browser.page, url);
+  };
+  try {
+    // Signed out first, while the context is still empty; setting the
+    // session's state then clears whatever that visit stored.
+    // A signed-out page that cannot be read costs the marker, not the
+    // sign-in: the signed-in check still runs.
+    let signedOut: Awaited<ReturnType<typeof read>> | string;
+    try {
+      signedOut = await read();
+    } catch (error) {
+      signedOut = `${url} could not be read in a signed-out browser (${messageOf(error)}), so there was nothing to tell its signed-in page from; run signin again once it loads`;
+    }
+    await browser.context.setStorageState(file.state as StateArg);
+    const facts = await read();
     const onSignIn =
       file.signInUrl !== null && samePage(facts.landedUrl, file.signInUrl);
     const stillInPlace =
@@ -255,7 +278,14 @@ async function check(
         }`,
       };
     }
-    return null;
+    if (typeof signedOut === "string") return { noMarker: signedOut };
+    const marker = signedInMarker(facts, signedOut);
+    if (marker.length === 0) {
+      return {
+        noMarker: `${url} shows the same headings, links and buttons signed in as in a signed-out browser, so a run cannot tell it from a sign-in wall; give signin a page only a signed-in browser shows (the app's home, say)`,
+      };
+    }
+    return { marker };
   } catch (error) {
     return {
       why: `checking it failed (${messageOf(error)}), so it may not be signed in`,
