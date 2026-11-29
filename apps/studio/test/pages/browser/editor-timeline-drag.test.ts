@@ -478,6 +478,7 @@ describe("a scrub the browser cancels", () => {
     // No pan or pinch of Chrome's own, so two fingers stay two pointers and
     // the only cancel is the one this test sends.
     document.documentElement.style.touchAction = "none";
+    const watching = new AbortController();
     try {
       const ruler = root.querySelector<HTMLElement>(
         "[data-ruler]",
@@ -494,12 +495,29 @@ describe("a scrub the browser cancels", () => {
         right: expect.toSatisfy((r: number) => r < window.innerWidth),
         bottom: expect.toSatisfy((b: number) => b < window.innerHeight),
       });
-      const cancels: string[] = [];
+      // A CDP send can resolve before its pointer events reach the page: on
+      // a loaded Linux runner the cancel had not arrived when it was read.
+      // So every premise below waits for its event, never for a duration,
+      // and keeps its words for when the event never comes. 5 s is far past
+      // any delivery lag; a wait that runs out fails with its last reading.
+      const until = (check: () => void) => vi.waitFor(check, { timeout: 5000 });
+      // Every pointer the touch brings down, in order: the first is the
+      // scrub's finger, and only its cancel is the one this test is about.
+      // Heard on the way down, since the ruler stops its press there.
+      const downs: number[] = [];
+      const watched = { signal: watching.signal };
+      window.addEventListener("pointerdown", (e) => downs.push(e.pointerId), {
+        ...watched,
+        capture: true,
+      });
+      const cancels: number[] = [];
       window.addEventListener(
         "pointercancel",
-        (e) => cancels.push(e.pointerType),
-        { once: true },
+        (e) => cancels.push(e.pointerId),
+        watched,
       );
+      let touchCancels = 0;
+      window.addEventListener("touchcancel", () => touchCancels++, watched);
 
       // The input is Chrome's; only the bookkeeping is watched. The pointer
       // filter keeps a later pointer from seeking, so what a lost cancel
@@ -507,21 +525,23 @@ describe("a scrub the browser cancels", () => {
       const adds = vi.spyOn(window, "addEventListener");
       const removes = vi.spyOn(window, "removeEventListener");
       await touch("touchStart", [at(ruler, 0.2), y]);
-      const armed = adds.mock.calls.map(([type, fn]) => ({ type, fn }));
-      expect(
-        armed.map((l) => l.type),
-        "premise: the touch armed the scrub on window",
-      ).toEqual(expect.arrayContaining(["pointermove", "pointerup"]));
-      await touch("touchMove", [at(ruler, 0.4), y]);
-      expect(
-        seeks.length,
-        "premise: the touch pressed the ruler",
-      ).toBeGreaterThan(0);
-      const held = seeks.at(-1) ?? Number.NaN;
-      expect(held, `premise: the touch scrubbed; seeks ${seeks}`).toBeCloseTo(
-        model.durationMs * 0.4,
-        -2,
+      await until(() =>
+        expect(
+          adds.mock.calls.map(([type]) => type),
+          "premise: the touch armed the scrub on window",
+        ).toEqual(expect.arrayContaining(["pointermove", "pointerup"])),
       );
+      const armed = adds.mock.calls.map(([type, fn]) => ({ type, fn }));
+      const scrubId = downs[0];
+      expect(downs, "premise: one finger is down").toHaveLength(1);
+      await touch("touchMove", [at(ruler, 0.4), y]);
+      await until(() =>
+        expect(
+          seeks.at(-1),
+          `premise: the touch scrubbed; seeks ${seeks}`,
+        ).toBeCloseTo(model.durationMs * 0.4, -2),
+      );
+      const held = seeks.at(-1) ?? Number.NaN;
 
       // A second finger lands off the ruler and moves: it is not the
       // scrub's pointer, so the playhead stays where the first one holds it.
@@ -535,8 +555,13 @@ describe("a scrub the browser cancels", () => {
       window.addEventListener("pointermove", onTouchMove);
       await touch("touchStart", [at(ruler, 0.4), y], off);
       await touch("touchMove", [at(ruler, 0.4), y], [at(ruler, 0.7), off[1]]);
+      await until(() =>
+        expect(
+          [...ids].filter((id) => id !== scrubId),
+          `premise: the second finger moved; moved ${[...ids]}, scrub ${scrubId}`,
+        ).toHaveLength(1),
+      );
       window.removeEventListener("pointermove", onTouchMove);
-      expect(ids.size, "premise: the second finger moved").toBeGreaterThan(0);
       expect(
         seeks.at(-1),
         `a second finger seeks nothing; seeks ${seeks}`,
@@ -544,7 +569,14 @@ describe("a scrub the browser cancels", () => {
 
       expect(cancels, "premise: nothing was cancelled before").toEqual([]);
       await touch("touchCancel");
-      expect(cancels, "premise: Chrome fired the cancel").toEqual(["touch"]);
+      // The test's listener was added before the scrub's, so once it has
+      // heard the scrub's finger the scrub's own handler has run too.
+      await until(() =>
+        expect(
+          cancels,
+          `premise: Chrome fired the cancel for the scrub's finger ${scrubId}; touchcancels ${touchCancels}, seeks ${seeks}`,
+        ).toContain(scrubId),
+      );
       const removed = new Set(removes.mock.calls.map(([, fn]) => fn));
       expect(
         armed.filter((l) => !removed.has(l.fn)).map((l) => l.type),
@@ -559,19 +591,24 @@ describe("a scrub the browser cancels", () => {
         type: "mouseMoved",
         ...toTop(at(ruler, 0.8), y),
       });
-      window.removeEventListener("pointermove", onMove);
-      expect(moves, "premise: the mouse move reached the page").toContain(
-        "mouse",
+      await until(() =>
+        expect(moves, "premise: the mouse move reached the page").toContain(
+          "mouse",
+        ),
       );
+      window.removeEventListener("pointermove", onMove);
       expect(seeks.slice(after), "no seek after the cancel").toEqual([]);
       expect(seeks.at(-1), `the playhead stays; seeks ${seeks}`).toBe(held);
     } finally {
+      watching.abort();
       vi.restoreAllMocks();
       document.documentElement.style.touchAction = "";
       root.remove();
       await page.viewport(before.width, before.height);
     }
-  });
+    // About 2 s here under load, and CI's runner is about 5x slower: near
+    // the browser lane's 15 s default, which would hide a premise's words.
+  }, 60_000);
 
   // A right press paused and seeked, then stayed armed behind the context
   // menu that took its release.
