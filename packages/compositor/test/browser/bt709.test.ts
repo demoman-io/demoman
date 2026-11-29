@@ -134,6 +134,43 @@ describe("BT.709 conversion in a browser", () => {
     ).toBeLessThanOrEqual(1);
   });
 
+  // Frames come back a call late from the GPU pass and the worker, through
+  // buffers that are reused: red if one comes back out of order, or is
+  // overwritten by the next before the caller has read it.
+  it("hands back each of several frames in order, each its own", async () => {
+    const canvas = new OffscreenCanvas(W, H);
+    const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+    const colours = ["#ff0000", "#00ff00", "#0000ff", "#808080", "#e8590c"];
+    const converter = createBt709Converter(W, H, false);
+    // Where this lane's pass runs: a worker unless none could start.
+    expect(converter.kind).not.toMatch(/on the page/);
+    const got: number[] = [];
+    const take = (nv12: Uint8Array | null) => {
+      if (nv12 !== null) got.push(nv12[0] as number, nv12[W * H] as number);
+    };
+    for (const colour of colours) {
+      ctx.fillStyle = colour;
+      ctx.fillRect(0, 0, W, H);
+      take(await converter.push(canvas));
+      // A render draws its next frame for longer than a frame converts, so
+      // each answer is back before the next push. Not a wait for a
+      // condition: right code passes without it, and a buffer reused too
+      // early shows only with it.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    take(await converter.flush());
+    converter.dispose();
+    const want = colours.flatMap((c) => {
+      const px = new Uint8Array(16);
+      const rgb = [1, 3, 5].map((k) => Number.parseInt(c.slice(k, k + 2), 16));
+      for (let i = 0; i < 4; i++) px.set([...rgb, 255], i * 4);
+      const out = new Uint8Array(nv12Size(2, 2));
+      rgbxToNv12Bt709(px, 2, 2, out);
+      return [out[0] as number, out[4] as number];
+    });
+    expect(got, converter.kind).toEqual(want);
+  });
+
   // What the issue asked: the file says BT.709 limited, and a decoded
   // swatch carries BT.709's codes, not BT.601's.
   it("an mp4 says BT.709 limited, and its swatches decode to BT.709 codes", async () => {

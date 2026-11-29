@@ -33,17 +33,17 @@ export const BT709_FULL = {
   fullRange: true,
 } as const satisfies VideoColorSpaceInit;
 
-const KR = 0.2126;
-const KB = 0.0722;
-const KG = 1 - KR - KB;
-
 /**
  * Code values from 8-bit R'G'B' (code = offset + dot(weights, rgb)): Y' in
  * [16, 235] and Cb, Cr in [16, 240] in limited range, all in [0, 255] in
  * full. Both converters below read these numbers, so they differ only in
- * rounding.
+ * rounding. Self-contained, as `rgbxToNv12Bt709` is: the CPU pass's worker
+ * is made from their source.
  */
 function matrix(fullRange: boolean) {
+  const KR = 0.2126;
+  const KB = 0.0722;
+  const KG = 1 - KR - KB;
   const y = fullRange ? 1 : 219 / 255;
   const c = fullRange ? 1 : 224 / 255;
   return {
@@ -171,38 +171,184 @@ export function createBt709Converter(
   return cpuConverter(width, height, fullRange, why);
 }
 
+/** A frame handed to the worker: its copy, and the buffer to write into. */
+interface Job {
+  rgba: Uint8Array;
+  out: Uint8Array;
+  bgr: boolean;
+}
+
+/**
+ * Runs in the CPU pass's worker, made from its source with `matrix` and
+ * `rgbxToNv12Bt709` beside it, so it names neither: each is passed in.
+ */
+function convertJobs(
+  scope: {
+    onmessage: ((event: MessageEvent) => void) | null;
+    postMessage(message: unknown, transfer: Transferable[]): void;
+  },
+  convert: typeof rgbxToNv12Bt709,
+  width: number,
+  height: number,
+  fullRange: boolean,
+): void {
+  scope.onmessage = (event) => {
+    const job = event.data as Job;
+    try {
+      convert(job.rgba, width, height, job.out, fullRange, job.bgr);
+      scope.postMessage({ job }, [job.rgba.buffer, job.out.buffer]);
+    } catch (error) {
+      scope.postMessage({ job, error: String(error) }, [
+        job.rgba.buffer,
+        job.out.buffer,
+      ]);
+    }
+  };
+}
+
+/** A worker running `convertJobs`, or why this page cannot start one. */
+function conversionWorker(
+  width: number,
+  height: number,
+  fullRange: boolean,
+): Worker | string {
+  // Function sources, not a module: the bundles this runs from have no URL
+  // a worker could load, and each function names only what it is passed.
+  // `matrix` keeps its bundled name in both its own source and the call
+  // inside `rgbxToNv12Bt709`'s, whatever a minifier made of it; the other
+  // two are passed as expressions, so no `.name` is relied on.
+  const source = `${matrix}\n(${convertJobs})(self, (${rgbxToNv12Bt709}), ${width}, ${height}, ${fullRange});`;
+  try {
+    const url = URL.createObjectURL(
+      new Blob([source], { type: "text/javascript" }),
+    );
+    try {
+      return new Worker(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Copies each frame on the page (0.8 ms at 2560x1758) and converts it in a
+ * worker, a frame behind, so the conversion (20 ms a frame on GitHub's
+ * ubuntu runner) overlaps the next frame's drawing, as the encoder's own
+ * conversion did on its thread. Measured 2026-11-29 on ubuntu-latest,
+ * picture-checks' 446-frame export: 84.4 s on main, 93.5 s converting on
+ * the page. Where no worker can start, it converts on the page and `kind`
+ * says so.
+ */
 function cpuConverter(
   width: number,
   height: number,
   fullRange: boolean,
   why: string,
 ): Bt709Converter {
-  const rgba = new Uint8Array(width * height * 4);
-  const out = new Uint8Array(nv12Size(width, height));
+  const worker = conversionWorker(width, height, fullRange);
+  const copy = async (canvas: OffscreenCanvas, rgba: Uint8Array) => {
+    const drawn = new VideoFrame(canvas, { timestamp: 0 });
+    const bgr = drawn.format === "BGRA" || drawn.format === "BGRX";
+    try {
+      // In the frame's own order: asking for RGBA from a BGRA canvas cost
+      // 5 ms a 2560x1758 frame, its own 0.8. Either copy comes back
+      // premultiplied (Chromium 151), which is transparency over black,
+      // as an encoder that drops alpha drew it; the browser test's
+      // half-transparent patch holds it to that.
+      if (bgr || drawn.format === "RGBA" || drawn.format === "RGBX")
+        await drawn.copyTo(rgba);
+      else await drawn.copyTo(rgba, { format: "RGBA", colorSpace: "srgb" });
+    } finally {
+      drawn.close();
+    }
+    return bgr;
+  };
+  const rgbaSize = width * height * 4;
+  const outSize = nv12Size(width, height);
+  if (typeof worker === "string") {
+    const rgba = new Uint8Array(rgbaSize);
+    const out = new Uint8Array(outSize);
+    return {
+      kind: `cpu (${why}; on the page, no worker: ${worker})`,
+      async push(canvas) {
+        const bgr = await copy(canvas, rgba);
+        rgbxToNv12Bt709(rgba, width, height, out, fullRange, bgr);
+        return out;
+      },
+      async flush() {
+        return null;
+      },
+      dispose() {},
+    };
+  }
+
+  // Buffers go to the worker and come back. A job's `out` is handed to
+  // the sink, which encodes it before its next call; only then is the job
+  // spare again. At most two frames are out at once.
+  const spare: Job[] = [];
+  const waiting: {
+    resolve: (job: Job) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  let pending: Promise<Job> | null = null;
+  let handed: Job | null = null;
+  let failed: Error | null = null;
+  const fail = (error: Error) => {
+    failed ??= error;
+    for (const w of waiting.splice(0)) w.reject(error);
+  };
+  worker.onmessage = (event: MessageEvent) => {
+    const { job, error } = event.data as { job: Job; error?: string };
+    if (error !== undefined) {
+      fail(new Error(`bt709: the conversion worker failed: ${error}`));
+      return;
+    }
+    waiting.shift()?.resolve(job);
+  };
+  worker.onerror = (event) => {
+    event.preventDefault();
+    fail(new Error(`bt709: the conversion worker failed: ${event.message}`));
+  };
+  const collect = async (): Promise<Uint8Array | null> => {
+    if (pending === null) return null;
+    const ready = pending;
+    pending = null;
+    handed = await ready;
+    return handed.out;
+  };
   return {
     kind: `cpu (${why})`,
     async push(canvas) {
-      const drawn = new VideoFrame(canvas, { timestamp: 0 });
-      const bgr = drawn.format === "BGRA" || drawn.format === "BGRX";
-      try {
-        // In the frame's own order: asking for RGBA from a BGRA canvas cost
-        // 5 ms a 2560x1758 frame, its own 0.8. Either copy comes back
-        // premultiplied (Chromium 151), which is transparency over black,
-        // as an encoder that drops alpha drew it; the browser test's
-        // half-transparent patch holds it to that.
-        if (bgr || drawn.format === "RGBA" || drawn.format === "RGBX")
-          await drawn.copyTo(rgba);
-        else await drawn.copyTo(rgba, { format: "RGBA", colorSpace: "srgb" });
-      } finally {
-        drawn.close();
+      if (failed !== null) throw failed;
+      if (handed !== null) {
+        spare.push(handed);
+        handed = null;
       }
-      rgbxToNv12Bt709(rgba, width, height, out, fullRange, bgr);
-      return out;
+      const job = spare.pop() ?? {
+        rgba: new Uint8Array(rgbaSize),
+        out: new Uint8Array(outSize),
+        bgr: false,
+      };
+      job.bgr = await copy(canvas, job.rgba);
+      const before = pending;
+      pending = new Promise<Job>((resolve, reject) => {
+        waiting.push({ resolve, reject });
+      });
+      // Awaited by the next call or `flush`; a render that stops before
+      // either has already failed for its own reason.
+      pending.catch(() => undefined);
+      worker.postMessage(job, [job.rgba.buffer, job.out.buffer]);
+      if (before === null) return null;
+      handed = await before;
+      return handed.out;
     },
-    async flush() {
-      return null;
+    flush: collect,
+    dispose() {
+      worker.terminate();
+      fail(new Error("bt709: the converter was let go"));
     },
-    dispose() {},
   };
 }
 
