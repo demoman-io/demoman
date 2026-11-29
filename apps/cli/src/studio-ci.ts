@@ -12,6 +12,7 @@ import type {
   CiStopWire,
   StudioCi,
 } from "@demoman/studio";
+import { watchedLines } from "./ci-command.js";
 import { SETUP_BRANCH } from "./ci-pr.js";
 import type { SecretValues } from "./ci-secrets.js";
 import {
@@ -25,7 +26,7 @@ import {
   redact,
 } from "./ci-setup.js";
 import { runOf } from "./ci-tool.js";
-import { foundWorkflow, releaseOlder, watchedLines } from "./ci-workflow.js";
+import { foundWorkflow, releaseOlder } from "./ci-workflow.js";
 
 export function createStudioCi(io: {
   /** Everything the plan reads and does; `progress` is the watch's. */
