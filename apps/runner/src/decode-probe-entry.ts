@@ -127,6 +127,14 @@ export interface CropReading {
   grey?: string;
 }
 
+/** One crop `readCrops` cuts from every frame it reads: `rect` (fractions
+ *  of the frame) drawn at `size`, with its grey levels when `withGrey`. */
+export interface CropRequest {
+  rect: Rect;
+  size: { width: number; height: number };
+  withGrey: boolean;
+}
+
 /** Per image pair, per look (in `looks` order): the share of the picture
  *  that look counts changed in `b`. */
 export interface ImagesDiff {
@@ -163,13 +171,12 @@ export interface DecodeProbeEntry {
     height: number;
     readings: FrameReading[];
   }>;
+  /** One reading list per crop, in `crops` order, from one decode. */
   readCrops(
     base64: string,
     atSecs: number[],
-    rect: Rect,
-    size: { width: number; height: number },
-    withGrey: boolean,
-  ): Promise<CropReading[]>;
+    crops: CropRequest[],
+  ): Promise<CropReading[][]>;
   sampleImage(
     base64: string,
     type: string,
@@ -361,18 +368,22 @@ async function sampleFrames(
 /**
  * The frame at each of `atSecs`, cut at `rect` (fractions of the frame) and
  * drawn at `size` with high-quality smoothing, so two renders of different
- * sizes are compared at one scale. Throws, like `sampleFrames`: a caller
- * comparing two files' detail cannot use a false verdict.
+ * sizes are compared at one scale. Every crop is cut from the same decoded
+ * frame: on CI, where decoding is software, each pass over a 2560-wide film
+ * cost 15-25 s (picture-checks read three crops in three passes). Throws,
+ * like `sampleFrames`: a caller comparing two files' detail cannot use a
+ * false verdict.
  */
 async function readCrops(
   base64: string,
   atSecs: number[],
-  rect: Rect,
-  size: { width: number; height: number },
-  withGrey: boolean,
-): Promise<CropReading[]> {
+  crops: CropRequest[],
+): Promise<CropReading[][]> {
   if (atSecs.length === 0) {
     throw new Error("atSecs is empty: name at least one instant to read");
+  }
+  if (crops.length === 0) {
+    throw new Error("crops is empty: name at least one crop to read");
   }
   const { track } = await openTrack(base64);
   if (!track) throw new Error("this mp4 has no video track to read");
@@ -381,22 +392,24 @@ async function readCrops(
       `this mp4's video track (${track.codec ?? "unknown codec"}) cannot be decoded in this browser`,
     );
   }
-  const readings: CropReading[] = [];
+  const readings: CropReading[][] = crops.map(() => []);
   let index = 0;
   for await (const wrapped of new CanvasSink(track).canvasesAtTimestamps(
     atSecs,
   )) {
     const atSec = atSecs[index++] as number;
     if (!wrapped) throw new Error(`no frame decoded at ${atSec.toFixed(3)}s`);
-    readings.push(
-      cropReading(
-        wrapped.canvas as OffscreenCanvas,
-        wrapped.timestamp,
-        rect,
-        size,
-        withGrey,
-      ),
-    );
+    crops.forEach(({ rect, size, withGrey }, c) => {
+      readings[c]?.push(
+        cropReading(
+          wrapped.canvas as OffscreenCanvas,
+          wrapped.timestamp,
+          rect,
+          size,
+          withGrey,
+        ),
+      );
+    });
   }
   return readings;
 }

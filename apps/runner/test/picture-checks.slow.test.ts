@@ -22,7 +22,7 @@ import type { LocalExecutor } from "../src/executor/types.js";
 import { listenOnLoopback } from "../src/loopback.js";
 import { ownVideo, WALLPAPERS_DIR } from "./fixture.js";
 import { keepOnFailure } from "./keep-on-failure.js";
-import { mp4FrameTimes, readMp4Crops } from "./mp4-probe.js";
+import { mp4FrameTimes, readMp4CropSets } from "./mp4-probe.js";
 
 // x5 for CI (fff4505) on the Mac's ~10 s run and ~15 s export.
 const RUN_MS = 120_000;
@@ -198,15 +198,34 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
         height: Math.round((640 * read.height) / read.width),
       };
 
+      // The field's ink: pixels darker than the page's white, the glyphs
+      // (the cursor rests right of the crop, asserted below). 4 px inside
+      // the border, and left of the field's middle, where the cursor comes
+      // to rest: the eight keys fill 96 px of it.
+      const fieldRect = at(85, 85, 205, 115);
+      // The whole frame for the cursor, the field, and the grating at its
+      // own size in the film (nothing resampled), from one decode: three
+      // passes over the film cost 60-90 s of a loaded CI shard's budget.
+      const crops = await readMp4CropSets(bytes, read.timesSec, [
+        { rect: [0, 0, 1, 1], size: READ, withGrey: true },
+        { rect: fieldRect, size: { width: 120, height: 30 }, withGrey: true },
+        {
+          rect: at(88, 568, 472, 672),
+          size: {
+            width: Math.round(384 * pxPerCss),
+            height: Math.round(104 * pxPerCss),
+          },
+          withGrey: false,
+        },
+      ]);
+      phase("crops read");
+      const [whole = [], field = [], grating = []] = crops;
+      // Premise: each crop was read at every frame.
+      for (const list of crops) {
+        expect(list.length).toBe(read.timesSec.length);
+      }
       // The cursor: the dark pixels' centre, in READ's pixels, never counting
       // the page's own darkest blue (grey 154).
-      const whole = await readMp4Crops(
-        bytes,
-        read.timesSec,
-        [0, 0, 1, 1],
-        READ,
-        true,
-      );
       const cursor = whole.map((c) => {
         const grey = greyOf(c);
         const darkest = grey.reduce((m, g) => Math.min(m, g), 255);
@@ -222,32 +241,7 @@ describe("a typed field and a far zoomed click, recorded as a user's is", () => 
         }
         return { darkest, n, x: sx / n, y: sy / n };
       });
-      // The field's ink: pixels darker than the page's white, the glyphs
-      // (the cursor rests right of the crop, asserted below). 4 px inside
-      // the border, and left of the field's middle, where the cursor comes
-      // to rest: the eight keys fill 96 px of it.
-      const fieldRect = at(85, 85, 205, 115);
-      phase("whole-frame read");
-      const field = await readMp4Crops(
-        bytes,
-        read.timesSec,
-        fieldRect,
-        { width: 120, height: 30 },
-        true,
-      );
       const ink = field.map((c) => greyOf(c).filter((g) => g < 200).length);
-      // The grating, read at its own size in the film: nothing resampled.
-      phase("field read");
-      const grating = await readMp4Crops(
-        bytes,
-        read.timesSec,
-        at(88, 568, 472, 672),
-        {
-          width: Math.round(384 * pxPerCss),
-          height: Math.round(104 * pxPerCss),
-        },
-      );
-      phase("grating read");
       const camera = 0.15;
       const table = () =>
         ms
