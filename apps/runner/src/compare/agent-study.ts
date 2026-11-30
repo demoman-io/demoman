@@ -219,7 +219,8 @@ async function film(brief: Brief, model: string, out: string): Promise<Row> {
     seconds: null,
     note: "",
   };
-  if (r.timedOut) row.note = "timed out after 45 min";
+  if (projectError) row.note = projectError;
+  else if (r.timedOut) row.note = "timed out after 45 min";
   else if (r.code !== 0)
     row.note = `claude exited ${r.code} ${r.stderr.slice(0, 200)}`;
   if (tally.exportPath === null) {
