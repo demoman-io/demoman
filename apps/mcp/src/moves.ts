@@ -372,14 +372,17 @@ export function moveFor(reason: string): string {
   );
 }
 
-/** `o` with `next: moveFor(o.reason)` right after `reason`; `o` itself when it
- *  has no string `reason`, or already has a `next`. */
+/** `o` with `next` right after `reason`: `moveFor(o.reason)`, or the `next` it
+ *  already carries (the ci door writes its own) moved there from wherever it
+ *  was, so it never trails behind a long `tail`. `o` itself when it has no
+ *  string `reason`. */
 export function withNext<T extends Record<string, unknown>>(o: T): T {
-  if (typeof o.reason !== "string" || "next" in o) return o;
+  if (typeof o.reason !== "string") return o;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(o)) {
+    if (k === "next") continue;
     out[k] = v;
-    if (k === "reason") out.next = moveFor(o.reason);
+    if (k === "reason") out.next = o.next ?? moveFor(o.reason);
   }
   return out as T;
 }

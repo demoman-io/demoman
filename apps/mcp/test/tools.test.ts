@@ -415,7 +415,14 @@ describe("demoman-mcp's tools", () => {
     // Premise: the answer is past the 10,000 characters a client keeps.
     expect(text.length).toBeGreaterThan(10_000);
     const head = text.slice(0, 5_000);
-    for (const key of ["summary", "outcome", "reason", "detail", "landed"]) {
+    for (const key of [
+      "summary",
+      "outcome",
+      "reason",
+      "next",
+      "detail",
+      "landed",
+    ]) {
       expect(head, key).toContain(`"${key}"`);
     }
     // The same answer read later through report.
@@ -2525,6 +2532,28 @@ describe("the add and ci tools", () => {
     expect(a.isError).toBe(true);
     // In the words agents are served.
     expect(textOf(a)).toMatchObject({ reason: "unknownFlow" });
+  });
+
+  // Red if a door's own `next` stays where the door put it (last, behind a
+  // long tail) or is replaced by the table's.
+  it("keeps the ci door's own next, right after reason", async () => {
+    const { client } = await withRepo({
+      add: async () => ({}),
+      ci: async () => ({
+        reason: "secretMissing",
+        detail: "d",
+        tail: "t".repeat(3000),
+        command: "npx demoman setup --ci",
+        next: "the door's own move",
+      }),
+    });
+    const c = await client.callTool({ name: "ci", arguments: {} });
+    const said = textOf(c) as Record<string, unknown>;
+    const keys = Object.keys(said);
+    // Premise: the fixture's next did come last.
+    expect(keys).toContain("tail");
+    expect(keys.indexOf("next")).toBe(keys.indexOf("reason") + 1);
+    expect(said.next).toBe("the door's own move");
   });
 
   // Red if a door that throws is answered as anything but a refusal.

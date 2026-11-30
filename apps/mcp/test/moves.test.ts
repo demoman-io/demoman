@@ -173,7 +173,15 @@ describe("every refusal carries next", () => {
                 flow: { id: "11111111-1111-1111-1111-111111111111" },
               },
       );
+      const orderOf = (o: unknown) => {
+        const keys = Object.keys(o as object);
+        expect(keys.indexOf("next"), `${what}: next right after reason`).toBe(
+          keys.indexOf("reason") + 1,
+        );
+      };
+      if (inside.length === 0) orderOf(said);
       for (const key of inside) {
+        orderOf(said[key]);
         expect(
           hasMove(said[key]),
           `${what}: ${key} has next in ${JSON.stringify(said)}`,
@@ -185,6 +193,7 @@ describe("every refusal carries next", () => {
       if (what === "a notAttached") {
         expect(Object.keys(said)[0], "summary stays first").toBe("summary");
         expect(hasMove(said.export), "its nested export has next").toBe(true);
+        orderOf(said.export);
       }
     }
   });
