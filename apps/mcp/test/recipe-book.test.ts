@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { MOVES } from "../src/moves";
 import { bookOf, readRecipe, SECTIONS } from "../src/recipe";
 import { registerTools } from "../src/tools";
-import { holds, MOVE_PINS, PINNED } from "./pinned";
+import { CORE_PINS, holds, MOVE_PINS, PINNED } from "./pinned";
 import { FIXTURE, MARKED } from "./recipe-fixture";
 
 describe("bookOf", () => {
@@ -93,6 +93,15 @@ describe("the real recipe", () => {
     expect(bytes(book.core)).toBeLessThanOrEqual(20_000);
   });
 
+  // Red if a paragraph every agent needs is cut into a section, as the
+  // hand-back once was by the pullRequests marker.
+  it("keeps the core's own paragraphs in the core", () => {
+    const core = book.core.replace(/\s+/g, " ");
+    // Premise: the list names what it was written for.
+    expect(CORE_PINS.length).toBeGreaterThanOrEqual(7);
+    expect(CORE_PINS.filter((p) => !holds(core, p)).map(String)).toEqual([]);
+  });
+
   it("no pinned phrase is lost", () => {
     const joined = [book.core, ...SECTIONS.map((s) => book.sections[s])]
       .join("\n")
@@ -100,8 +109,9 @@ describe("the real recipe", () => {
     // The move pins are said in the generated `reasons` section.
     const pins = [...PINNED, ...Object.values(MOVE_PINS).flat()];
     // Premise: the list has not shrunk (63 at 2026-11-30, two of them since
-    // moved from the recipe to MOVE_PINS, which added three).
-    expect(pins.length).toBeGreaterThanOrEqual(66);
+    // moved from the recipe to MOVE_PINS, which added five; five more pin
+    // the core's own paragraphs).
+    expect(pins.length).toBeGreaterThanOrEqual(71);
     expect(pins.filter((p) => !holds(joined, p)).map(String)).toEqual([]);
   });
 });

@@ -295,7 +295,7 @@ post again; tell the user to check the PR. Other reasons: section 7. An unsaved 
   the element's top edge once scrolled; absent is centred.
 - `viewport` absent means the flow's recorded size, or this screen's on a first run. Leave `viewport` out unless the user asked.
 - `device` is `"phone"` (393x852) or `"tablet"` (820x1180). Name a device or a
-  `viewport`, not both. A phone demo: `snapshot` with the script's `device` and copy targets from that answer only; leave `look.canvas` at `auto` (portrait) or name `9:16`; no `hover` (refused): tap instead. `look` takes `branding` or `kit`, plus `cursor`, `canvas` and
+  `viewport`, not both. A phone demo: `snapshot` with the script's `device` and copy targets from that answer only; leave `look.canvas` at `auto` (portrait) or name `9:16`; no `hover` (refused): tap instead. `look` takes `branding` or `kit` (not both), plus `cursor`, `canvas` and
   `motion`; absent is the user's default brand kit. `kit` names one of
   `snapshot`'s `kits`. An unknown key in `look` is refused and named. A
   `branding` is the whole of one: `background`, `logo` (or `null`) and

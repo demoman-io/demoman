@@ -109,6 +109,22 @@ export const P = {
     /`flow` \(the flow's recorded size\)/,
     /Hand back[\s\S]*`size\.error`/,
   ] as Pin[],
+  // The schema refuses both (scene-schema's look refine).
+  lookNotBoth: /`look` takes `branding` or `kit` \(not both\)/,
+  studioOffer:
+    /When the `studio` tool is listed and there is no `links\.studio`, \*\*offer\*\*/,
+  repoFlowCommit:
+    /A flow in the repo \(\.demoman\/flows\) is rewritten by\s+each run: commit that file with the change/,
+  refusals: {
+    from: "## 7. Refusals",
+    to: "## 8.",
+    has: [
+      "`next`",
+      "lists every reason and its next move",
+      '`recipe({ section: "reasons" })`',
+    ],
+  } as Pin,
+  format: "## 6. The format",
   prSection: {
     from: "### Pull requests",
     to: "## 6. The format",
@@ -118,6 +134,23 @@ export const P = {
 
 /** Every pin, flattened. */
 export const PINNED: Pin[] = Object.values(P).flat() as Pin[];
+
+/**
+ * Pins that must be in the core itself, not only somewhere in the book:
+ * every agent reads the core, and a section only when it asks. Task 3's
+ * markers once cut the hand-back, the Studio offer and the repo-flow line
+ * into sections, and every pin still held. The format stays in the core by
+ * the author's ruling (every run writes a script).
+ */
+export const CORE_PINS: Pin[] = [
+  P.handBack,
+  P.handBackLinks,
+  P.studioOffer,
+  P.repoFlowCommit,
+  P.refusals,
+  P.format,
+  P.lookNotBoth,
+];
 
 /**
  * Pins on a reason's move (`MOVES`, served as `next` and in the generated
