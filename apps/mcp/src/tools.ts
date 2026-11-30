@@ -30,6 +30,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import type { Link } from "./local-link.js";
+import { moveFor, withNext } from "./moves.js";
 import type { LinksFor } from "./session-links.js";
 import type { UpdateAnswer } from "./update-check.js";
 
@@ -64,12 +65,49 @@ const ok = (value: unknown): ToolResult => ({
 });
 const refused = (reason: string, detail: string): ToolResult => ({
   content: [
-    { type: "text", text: JSON.stringify({ reason, detail }, null, 2) },
+    {
+      type: "text",
+      text: JSON.stringify({ reason, next: moveFor(reason), detail }, null, 2),
+    },
   ],
   isError: true,
 });
 const fromOutcome = (o: Outcome): ToolResult =>
   o.ok ? ok(o.value) : refused(o.reason, o.detail);
+
+/** `o` with `next` right after `key`. */
+function nextAfter(
+  o: Record<string, unknown>,
+  key: string,
+  next: string,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(o).flatMap(([k, v]) =>
+      k === key
+        ? [
+            [k, v],
+            ["next", next],
+          ]
+        : [[k, v]],
+    ),
+  );
+}
+
+/** `o`, with `next` on each of its objects under `keys` that carries a
+ *  `reason` (an attach answer's nested `export` is one such). */
+function nextInside(
+  o: Record<string, unknown>,
+  keys: string[],
+): Record<string, unknown> {
+  const out = { ...o };
+  for (const k of keys) {
+    const v = out[k];
+    if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+      out[k] = withNext(v as Record<string, unknown>);
+    }
+  }
+  return out;
+}
 
 /**
  * An answer in the words agents are served (spec 2026-10-30
@@ -83,13 +121,33 @@ function served(op: string, o: Outcome): Outcome {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return o;
   const value = v as Record<string, unknown>;
   if (value.outcome === "refusedBeforeRun") {
-    return { ok: true, value: servedRefusal(value) };
+    return { ok: true, value: withNext(servedRefusal(value)) };
   }
   if ((op === "run" || op === "probe") && "provenance" in value) {
-    return { ok: true, value: servedRunReport(value as unknown as RunReport) };
+    return {
+      ok: true,
+      value: nextInside(servedRunReport(value as unknown as RunReport), [
+        "stopped",
+        "refused",
+      ]),
+    };
+  }
+  // A probe's own report, or a run's with no provenance: a step that could
+  // not play ends in `stopped`, a run the replay refused in `refused`.
+  if (op === "probe" || op === "run") {
+    return { ok: true, value: nextInside(value, ["stopped", "refused"]) };
   }
   if (op === "export" || op === "attach") {
-    return { ok: true, value: servedExportReport(value) };
+    return {
+      ok: true,
+      value: nextInside(withNext(servedExportReport(value)), ["export"]),
+    };
+  }
+  if (op === "snapshot" && value.session === "signedOut") {
+    return {
+      ok: true,
+      value: nextAfter(value, "session", moveFor("signedOut")),
+    };
   }
   if (op === "videos") return { ok: true, value: servedFlowsAnswer(value) };
   if (op === "derive" && typeof value.report === "object") {
@@ -676,7 +734,7 @@ export function registerTools(
         {
           type: "text",
           text: JSON.stringify(
-            { ...v, reason: servedReason(v.reason) },
+            withNext({ ...v, reason: servedReason(v.reason) }),
             null,
             2,
           ),
