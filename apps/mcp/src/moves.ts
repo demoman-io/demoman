@@ -3,8 +3,8 @@
 // The agent's move for every reason a tool can answer, in one table. A
 // refusal carries it as `next`, beside `reason` and `detail`: `detail` says
 // what happened on this call, `next` says what to do about it. Written from
-// the recipe's "Every reason" section; `moves.test.ts` holds it to the
-// reasons the code can answer.
+// the recipe's old "Every reason" table, which it replaced; `moves.test.ts`
+// holds it to the reasons the code can answer.
 
 const ACCOUNTS = 'Read recipe({ section: "accounts" }) and follow it.';
 const PULL_REQUESTS = 'Read recipe({ section: "pullRequests" }) and follow it.';

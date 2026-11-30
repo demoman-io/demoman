@@ -53,12 +53,12 @@ and `scripts/docs-demoscript.test.mjs` are its tests. The design is
 | Introduction | The site's Premise and System sections |
 | Install, Connect your agent | `apps/cli/src/setup.ts` and its questions; one tab per manual agent |
 | Your first video, The run report | The recipe's sections 4 and 5, as what the reader sees |
-| Sign in, accounts.json | The recipe's "Behind a login", `signin` from `USAGE`, CI secrets |
+| Sign in, accounts.json | The recipe's "Behind a login" (`recipe({ section: "accounts" })`), `signin` from `USAGE`, CI secrets |
 | Add to your repo, Keep videos current, Refresh | `apps/runner/src/executor/keep.ts`, `refresh.ts`, `setup --ci` |
 | Commands (Reference) | `USAGE` and the flags `main.ts` and `setup.ts` parse |
 | app.json, Environment | `.demoman/app.json`'s parser; the `DEMOMAN_*` variables the package reads |
 | DemoScript | Generated from `DemoScriptSchema` |
-| Refusals | The human-facing reasons of the recipe's section 7 and setup's stops |
+| Refusals | The human-facing reasons of the MCP's moves (`apps/mcp/src/moves.ts`, served as `recipe({ section: "reasons" })`) and setup's stops |
 | Studio pages | `npx demoman studio`, the Studio's own labels |
 | Data | `internal/docs/disclosure-cli.md` |
 | License | FSL-1.1-ALv2 |

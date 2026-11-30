@@ -17,13 +17,19 @@ import {
 /**
  * The recipe is what an agent actually reads (spec §6, moved here from the
  * record-demo skill by plan 2), so it is held to the code: its examples to
- * the schema, its reasons to every reason the code can answer, and the
+ * the schema, what it serves to every reason the code can answer, and the
  * server's instructions to the length Claude Code delivers whole.
  *
  * One since 2026-10-20: `recipe-extension.md`, the extension executor's,
  * was archived with it, and its scans with it.
  */
 const RECIPE = readRecipe();
+// What the recipe tool serves: the core and every section, `reasons` among
+// them (generated from MOVES). A reason is named there, not in recipe.md.
+const SERVED = (() => {
+  const book = bookOf(RECIPE);
+  return [book.core, ...Object.values(book.sections)].join("\n");
+})();
 const blocksOf = (recipe: string): string[] =>
   [...recipe.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] as string);
 
@@ -288,9 +294,11 @@ describe("the CLI's recipe on demo accounts (launch C2)", () => {
 });
 
 describe("the CLI's recipe", () => {
-  // Red when a reason the CLI can answer is missing from its recipe: an
-  // agent would meet an identifier nothing told it how to read.
-  it("names every reason the CLI can answer", () => {
+  // Red when a reason the CLI can answer is missing from what the recipe
+  // tool serves: an agent would meet an identifier nothing told it how to
+  // read. The reasons live in MOVES, so this reads the served text, never
+  // recipe.md (moves.test.ts asks MOVES for each the same way).
+  it("serves every reason the CLI can answer", () => {
     // `sameFlow` answers `demoman join-flow` at the terminal only: videos.merge
     // has no caller among the agent's sources. Red if one appears, since the
     // recipe would then owe the agent a line on it.
@@ -334,10 +342,17 @@ describe("the CLI's recipe", () => {
     expect(reasonsInCode(CLI_SOURCES)).toEqual(
       expect.arrayContaining(TERMINAL_REASONS),
     );
+    // `failed` is status.expiry's field, not a refusal: section 1 says it
+    // as `{ failed }`, and no move is owed for it.
+    expect(reasons).toContain("failed");
+    expect(SERVED).toContain("`{ failed }`");
     // The recipe names a reason as agents are served it (served-words.ts):
     // the code keeps the library's own names.
     expect(
-      reasons.map(servedReason).filter((r) => !RECIPE.includes(`\`${r}\``)),
+      reasons
+        .filter((r) => r !== "failed")
+        .map(servedReason)
+        .filter((r) => !SERVED.includes(`\`${r}\``)),
     ).toEqual([]);
   });
 
@@ -345,7 +360,7 @@ describe("the CLI's recipe", () => {
   // the ones only the Studio or the old extension raise (a write-flow policy
   // refusal, a cancel, a withheld typed value, an attached debugger) and
   // `noActions`, which a re-record answers as `nothingToRerecord`.
-  it("names every reason the replay engine can stop with", () => {
+  it("serves every reason the replay engine can stop with", () => {
     const table = readFileSync(
       join(repo, "packages/replay-engine/src/explain.ts"),
       "utf8",
@@ -372,7 +387,7 @@ describe("the CLI's recipe", () => {
     expect(
       keys
         .filter((k) => !notACliStop.includes(k))
-        .filter((k) => !RECIPE.includes(`\`${k}\``)),
+        .filter((k) => !SERVED.includes(`\`${k}\``)),
     ).toEqual([]);
   });
 
@@ -384,11 +399,6 @@ describe("the CLI's recipe", () => {
     expect(sec.length, "the section was found").toBeGreaterThan(300);
     has(RECIPE, P.addCi);
     expect(RECIPE).not.toContain("npx demoman add");
-    // From `ci`, a missing or short secret is the person's to give.
-    for (const r of ["secretMissing", "secretTooShort"]) {
-      const row = RECIPE.match(new RegExp(`^\\| \`${r}\` \\|.*$`, "m"))?.[0];
-      expect(row, r).toMatch(/`ci`[^|]*\|.*`ci`: give the person `command`/);
-    }
   });
 
   // Red if a `run({ takeId })` line comes back (run refuses takeId), or the
@@ -400,7 +410,6 @@ describe("the CLI's recipe", () => {
     expect(at(file)).toBeGreaterThan(-1);
     expect(at(file)).toBeLessThan(at(query));
     expect(at(query)).toBeLessThan(at(fresh));
-    has(RECIPE, P.confirmedNew);
   });
 
   // Project A's done-means: no extension wording left. Red if a line about
@@ -440,11 +449,6 @@ describe("the CLI's recipe", () => {
   // schema refuses, and where a Studio export lands.
   it("says an unknown key in a step or look is refused, and where Studio exports go", () => {
     has(RECIPE, P.unknownKeys);
-  });
-
-  // The recipe's count is the one the server keeps.
-  it("says how many finished calls report can still answer", () => {
-    has(RECIPE, P.jobsKept);
   });
 
   // Claude Code cuts server instructions past 4,096 characters; the cap

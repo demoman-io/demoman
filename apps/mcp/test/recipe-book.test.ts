@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { MOVES } from "../src/moves";
 import { bookOf, readRecipe, SECTIONS } from "../src/recipe";
 import { registerTools } from "../src/tools";
-import { holds, PINNED } from "./pinned";
+import { holds, MOVE_PINS, PINNED } from "./pinned";
 import { FIXTURE, MARKED } from "./recipe-fixture";
 
 describe("bookOf", () => {
@@ -87,13 +87,22 @@ describe("the real recipe", () => {
     }
   });
 
+  // An agent reads the core before its first script; the design's budget
+  // for it is 20,000 bytes, half of what the whole recipe was.
+  it("the core is at most 20,000 bytes", () => {
+    expect(bytes(book.core)).toBeLessThanOrEqual(20_000);
+  });
+
   it("no pinned phrase is lost", () => {
     const joined = [book.core, ...SECTIONS.map((s) => book.sections[s])]
       .join("\n")
       .replace(/\s+/g, " ");
-    // Premise: the list has not shrunk (the count at 2026-11-30 is 63).
-    expect(PINNED.length).toBeGreaterThanOrEqual(63);
-    expect(PINNED.filter((p) => !holds(joined, p)).map(String)).toEqual([]);
+    // The move pins are said in the generated `reasons` section.
+    const pins = [...PINNED, ...Object.values(MOVE_PINS).flat()];
+    // Premise: the list has not shrunk (63 at 2026-11-30, two of them since
+    // moved from the recipe to MOVE_PINS, which added three).
+    expect(pins.length).toBeGreaterThanOrEqual(66);
+    expect(pins.filter((p) => !holds(joined, p)).map(String)).toEqual([]);
   });
 });
 

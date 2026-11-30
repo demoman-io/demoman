@@ -81,14 +81,12 @@ export const P = {
   flowsFile: "flows({ file",
   flowsQuery: "flows({ query",
   flowNew: "flow: { new",
-  confirmedNew: "confirmedNew: true",
   pollExport: /none of\s+`exporting`,\s+`stillRunning`/,
   unknownKeys: [
     "An unknown key is refused and named.",
     "An unknown key in `look` is refused and named.",
     "Studio exports go to the Export folder (Settings).",
   ] as Pin[],
-  jobsKept: `it keeps the last ${JOBS_KEPT} finished`,
   handBack:
     /Hand back, on `saved`, two lines and nothing else: the `summary` as it is,\s+then the `links`/,
   handBackLinks:
@@ -120,6 +118,23 @@ export const P = {
 
 /** Every pin, flattened. */
 export const PINNED: Pin[] = Object.values(P).flat() as Pin[];
+
+/**
+ * Pins on a reason's move (`MOVES`, served as `next` and in the generated
+ * `reasons` section): phrases that lived in the recipe's old reasons table
+ * or beside it, held now where they are said. `moves.test.ts` asks each
+ * move for its own, and `recipe-book.test.ts` asks the served text for all.
+ */
+const CI_COMMAND = /from `ci`, give the person `command`/;
+export const MOVE_PINS: Record<string, Pin[]> = {
+  // From `ci`, a missing or short secret is the person's to give.
+  secretMissing: [CI_COMMAND],
+  secretTooShort: [CI_COMMAND],
+  // The count `report` keeps is the one the server keeps.
+  unknownRun: [`it keeps the last ${JOBS_KEPT} finished`],
+  possibleDuplicate: ["confirmedNew: true"],
+  nameTaken: ["confirmedNew: true"],
+};
 
 const scoped = (text: string, from: string | RegExp, to?: string) => {
   const at = typeof from === "string" ? text.indexOf(from) : text.search(from);

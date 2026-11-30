@@ -34,9 +34,9 @@ export interface RecipeBook {
 
 const WHEN: Record<SectionName, string> = {
   accounts: "the app needs a sign-in: demo accounts.",
-  fromVideo: "you are given a video made earlier to redo or derive from.",
-  pullRequests: "the work is for a pull request and the video goes on it.",
-  reasons: "a refusal's `next` is not enough: every reason and its move.",
+  fromVideo: "a video made earlier, to redo or derive from.",
+  pullRequests: "the video goes on a pull request.",
+  reasons: "every reason and its move, when `next` is not enough.",
 };
 
 const MARKER = /^<!-- section: (\S+) -->$/;

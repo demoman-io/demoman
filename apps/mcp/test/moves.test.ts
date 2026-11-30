@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { MOVES, moveFor } from "../src/moves";
 import { bookOf } from "../src/recipe";
 import { registerTools } from "../src/tools";
+import { has, MOVE_PINS } from "./pinned";
 import {
   CLI_SOURCES,
   CLI_TOOL_REASONS,
@@ -77,7 +78,7 @@ describe("every refusal carries next", () => {
           ].includes(k),
       ),
     ]
-      // `failed` is status.expiry's field, not a refusal (recipe section 7).
+      // `failed` is status.expiry's field, not a refusal (recipe section 1).
       .filter((r) => !TERMINAL_REASONS.includes(r) && r !== "failed")
       .map(servedReason);
     expect(answered).toContain("unfilledHoles");
@@ -212,6 +213,20 @@ describe("every refusal carries next", () => {
     const said = await call("snapshot", { url: "http://x" });
     expect(said.session).toBe("signedOut");
     expect(said.next).toContain('recipe({ section: "accounts" })');
+  });
+
+  // Red if a move drops a phrase it took over from the recipe's old
+  // reasons table (a `ci` secret is the person's to give; the count of
+  // finished calls `report` keeps; `confirmedNew` for a different flow).
+  it("each move keeps the phrases pinned on it", () => {
+    // Premise: the pins the old table's rows carried are all here.
+    expect(Object.keys(MOVE_PINS)).toEqual(
+      expect.arrayContaining(["secretMissing", "secretTooShort", "unknownRun"]),
+    );
+    for (const [reason, pins] of Object.entries(MOVE_PINS)) {
+      expect(MOVES[reason], reason).toBeDefined();
+      has(MOVES[reason] as string, pins);
+    }
   });
 
   it("a reason with no move says so", () => {
