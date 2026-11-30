@@ -66,6 +66,12 @@ export const distTags = (text) =>
  */
 export async function finish(version, deps = realDeps()) {
   const { run, log } = deps;
+  // An rc stays dark: pushing the plugin would hand it to every Claude Code and Codex user.
+  if (version.includes("-rc.")) {
+    const why = `${version} is an rc, which stays on npm's next tag only: nothing is pushed for it. Cut the release with pnpm release X.Y.Z`;
+    log(`release: ${version} stopped at the version: ${why}`);
+    return { ok: false, at: "the version", why };
+  }
   const failed = (r) => `exit ${r.status}: ${r.stderr || r.stdout}`;
   /** A sha read from a command, or why it could not be read: an empty
    *  answer is never one, so two failed reads can never match. */
