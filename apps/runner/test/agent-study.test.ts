@@ -254,3 +254,26 @@ it("refuses a project or script value it does not know, naming file and value", 
   writeFileSync(join(dir, "x.md"), md("script: ask"));
   expect(() => loadBriefs(dir)).toThrow(/x\.md.*ask/);
 });
+
+it("never tallies a refusal from a recipe's own text, but does from a recipe refusal", () => {
+  const markdown =
+    '# Recipe\n\nA refusal reads `"reason": "signInFailed"` when {the sign-in} failed.';
+  const refusal = JSON.stringify({
+    reason: "unknownSection",
+    next: "Ask for core",
+    detail: "d",
+  });
+  const t = tallyStream([
+    toolUse("m", "mcp__demoman__recipe"),
+    toolResult("m", markdown),
+    toolUse("n", "mcp__demoman__recipe", { section: "Accounts" }),
+    toolResult("n", refusal),
+  ]);
+  expect(t.recipeCalls).toEqual([
+    { section: null, bytes: markdown.length },
+    { section: "Accounts", bytes: refusal.length },
+  ]);
+  expect(t.refusals).toEqual([
+    { reason: "unknownSection", next: "Ask for core" },
+  ]);
+});

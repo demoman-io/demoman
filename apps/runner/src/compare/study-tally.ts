@@ -52,6 +52,21 @@ export function answerOf(text: string): Record<string, unknown> | null {
   return key === null ? null : { [key[1] as string]: key[2] };
 }
 
+const isJsonAnswer = (text: string): boolean => {
+  for (const json of [
+    text,
+    text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1),
+  ]) {
+    try {
+      const v = JSON.parse(json);
+      if (typeof v?.reason === "string") return true;
+    } catch {
+      // the next reading
+    }
+  }
+  return false;
+};
+
 /** Reads `claude -p --output-format stream-json` lines. A run still going
  *  answers `stillRunning`; the `report` result for its id replaces that. */
 export function tallyStream(lines: string[]): Tally {
@@ -111,6 +126,9 @@ export function tallyStream(lines: string[]): Tally {
         t.recipeCalls[recipe].bytes = Buffer.byteLength(text);
       const a = answerOf(text);
       if (a === null) continue; // not a demoman JSON answer
+      // The recipe is markdown: answerOf's key regex would read an example's
+      // "reason" in it as a refusal. Only a whole JSON answer with a reason counts.
+      if (recipe !== undefined && !isJsonAnswer(text)) continue;
       if (typeof a.reason === "string")
         t.refusals.push({
           reason: a.reason,
