@@ -67,7 +67,10 @@ describe("every refusal carries next", () => {
     const answered = [
       ...reasonsInCode(CLI_SOURCES),
       ...CLI_TOOL_REASONS,
-      // Every stop reason but two can be a CLI run's stopped.reason.
+      // Three stop reasons cannot be a CLI run's stopped.reason; two are
+      // exempt below, the third keeps its move.
+      // `debuggerUnavailable`: no CLI code emits it; its move is kept for the
+      // reasons table.
       // `mutating`: play.ts passes mayReplay: true, so the walk never stops
       // there. `cancelledByAuthor`: only the Studio's Runs panel cancels, and
       // no CLI code emits it.
