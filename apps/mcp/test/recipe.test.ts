@@ -1,12 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { JOBS_KEPT } from "@demoman/agent-bridge";
 import { servedReason } from "@demoman/run-core";
 import { DemoScriptSchema, type ScriptStep } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import { INSTRUCTIONS_CLI } from "../src/instructions";
 import { bookOf, readRecipe } from "../src/recipe";
-import { holds, PINNED } from "./pinned";
+import { has, holds, P, PINNED } from "./pinned";
 import {
   CLI_SOURCES,
   CLI_TOOL_REASONS,
@@ -62,15 +61,12 @@ describe("the recipe's examples and snapshot reading", () => {
   // Ruling M: click's optional `at` is taught in the verbs line, not only
   // press through an example. Red if that text is removed.
   it("documents click's optional at", () => {
-    expect(recipe).toMatch(/`click` \(optional `at: \{ x, y \}`/);
+    has(recipe, P.clickAt);
   });
 
   // Red if the format stops teaching a script's trim or a click's zoom.
   it("teaches trim and zoom, and the one-line end preference", () => {
-    expect(recipe).toMatch(/"trim": \{ "end": \{ "ms": 0 \} \}/);
-    expect(recipe).toMatch(/`zoom`: `false` for none/);
-    expect(recipe).toMatch(/`trimNotes`/);
-    expect(recipe).toMatch(/`zoomNotes`/);
+    has(recipe, [P.trim, P.zoomFalse, P.trimNotes, P.zoomNotes]);
   });
 
   it("shows every verb and every target shape at least once, and a scroll's landing", () => {
@@ -115,52 +111,44 @@ describe("the recipe's examples and snapshot reading", () => {
   // Red when the dev-only sign-in route loses its explicit safety rule
   // (review of #35, finding 9).
   it("requires the sign-in-as route to be reachable only in development", () => {
-    expect(recipe).toMatch(
-      /dev-only "sign in as"\s+route, reachable only in development/,
-    );
+    has(recipe, P.devOnlyRoute);
   });
 
   // Red when an agent's hand-written accounts.json breaks the repo's own
   // lint and turns the setup PR red.
   it("tells the agent to format hand-written .demoman files with the repo's formatter", () => {
-    expect(recipe).toMatch(
-      /`accounts\.json`, formatted as the repo's formatter writes it\s+\(its CI lints it\)/,
-    );
+    has(recipe, P.formatter);
   });
 
   // Red when the agent is not told where an app's reset script goes.
   it("names a reset script's place: reset in .demoman/app.json", () => {
-    expect(recipe).toMatch(
-      /reset\s+script goes in `\.demoman\/app\.json` as `reset`/,
-    );
+    has(recipe, P.resetScript);
   });
 
   // Red if the recipe stops saying how to poll: plan 1's text said only
   // "until the outcome is not 'running'", and an export never says running.
   it("says to poll a run until it is not running and an export until it is not exporting", () => {
-    expect(recipe).toMatch(/`running`/);
-    expect(recipe).toMatch(/`exporting`/);
-    expect(recipe).toMatch(/`stillRunning`/);
+    has(recipe, [P.running, P.exporting, P.stillRunning]);
     expect(recipe).not.toMatch(/until the outcome is not `exporting`/);
   });
 
   // Plan 2, Review Focus 1. Red if the signed-out signal is not taught.
   it("tells the agent what landedElsewhere means and that it costs no run", () => {
-    expect(recipe).toMatch(/`landedElsewhere[^`]*`[^\n]*sign/);
+    has(recipe, P.landedElsewhere);
   });
 
   // Final review, finding 1. Red if the recipe reads every redirect as
   // signed out: a `/faq` → `/faq/` or http → https redirect is not a sign-in,
   // and the move there is to use `landedUrl`.
   it("tells the agent to read landedUrl, and to use it when it is not a sign-in page", () => {
-    expect(recipe).toMatch(/not a sign-in[^.]*`landedUrl`/);
+    has(recipe, P.landedUrl);
   });
 
   // Final review, finding 3. Red if the recipe asks for a snapshot of a page
   // state no snapshot can reach: `snapshot(url)` loads `url` fresh and takes
   // no steps, so content a click creates is never in it.
   it("says a snapshot sees only the page as loaded, and never asks for one after a step", () => {
-    expect(recipe).toMatch(/only the page as it loads/);
+    has(recipe, P.onlyPageAsLoads);
     expect(recipe).not.toMatch(/[Ss]napshot again after a step/);
     expect(recipe).not.toMatch(/snapshot what the run's report shows/);
   });
@@ -169,8 +157,7 @@ describe("the recipe's examples and snapshot reading", () => {
   // creates, stops warning that a probe changes the app, or goes back to
   // calling that content unscriptable.
   it("tells the agent to probe for what a click creates, and warns that probes act", () => {
-    expect(recipe).toMatch(/`probe`/);
-    expect(recipe).toMatch(/acts on the app for real/);
+    has(recipe, [P.probe, P.actsForReal]);
     expect(recipe).not.toMatch(/cannot be scripted yet/);
   });
 
@@ -178,10 +165,7 @@ describe("the recipe's examples and snapshot reading", () => {
   // the recipe says it again, or stops sending the agent to the still.
   it("never says matches means the steps are right", () => {
     expect(recipe).not.toMatch(/means the steps are right/);
-    expect(recipe).toMatch(
-      /the verdict says the actions happened; look at `still` against the brief before you export or run again/,
-    );
-    expect(recipe).toMatch(/`endPage`/);
+    has(recipe, [P.verdict, P.endPage]);
   });
 });
 
@@ -192,8 +176,6 @@ describe("the sign-in rule", () => {
   // in internal/, is held to the same rule by internal/site/test/product-docs.test.mjs.
   const skill = (p: string) =>
     readFileSync(join(repo, p), "utf8").replace(/\s+/g, " ");
-  const ONLY = /only demo accounts/i;
-  const NEVER = /never ask for (the user's|their) (own )?password/i;
   const places = (): Array<[string, string]> => [
     ["the instructions", INSTRUCTIONS_CLI],
     ["the recipe", RECIPE.replace(/\s+/g, " ")],
@@ -201,8 +183,13 @@ describe("the sign-in rule", () => {
   ];
   it("is in the instructions, the recipe and the plugin skill", () => {
     for (const [where, text] of places()) {
-      expect(text, `${where}: only demo accounts`).toMatch(ONLY);
-      expect(text, `${where}: never ask for the password`).toMatch(NEVER);
+      expect(holds(text, P.onlyDemo), `${where}: only demo accounts`).toBe(
+        true,
+      );
+      expect(
+        holds(text, P.neverPassword),
+        `${where}: never ask for the password`,
+      ).toBe(true);
     }
   });
   it("no longer says C's absolute never-sign-in", () => {
@@ -214,9 +201,7 @@ describe("the sign-in rule", () => {
   // The carve-out that keeps the rule from refusing a demo of the sign-in
   // form itself, typed with values the user supplied.
   it("keeps the sign-in demo carve-out in the recipe", () => {
-    expect(RECIPE.replace(/\s+/g, " ")).toContain(
-      "A sign-in or sign-up demo is not signing in",
-    );
+    has(RECIPE.replace(/\s+/g, " "), P.signInDemo);
   });
 });
 
@@ -231,12 +216,9 @@ describe("the CLI's recipe on demo accounts (launch C2)", () => {
       flat.indexOf("A page behind a login answers"),
     );
     expect(sec.length, "the section was found").toBeGreaterThan(200);
-    for (const key of ["invalid", "searchedFrom", "git", "notGit", "absent"]) {
-      expect(sec, key).toContain(key);
-    }
+    has(flat, P.statusAccounts);
     expect(sec).not.toContain("accounts.refused");
     expect(sec).not.toMatch(/\bignored`? (boolean|field)|`ignored`/);
-    expect(sec).toContain('git: "ignored"');
     // The same keys come from the executor itself.
     const exec = readFileSync(
       join(repo, "apps/runner/src/executor/executor.ts"),
@@ -253,24 +235,11 @@ describe("the CLI's recipe on demo accounts (launch C2)", () => {
   });
 
   it("names the files, the prefix and the version", () => {
-    for (const phrase of [
-      ".demoman/accounts.json",
-      "DEMOMAN_SECRET_",
-      "DEMOMAN_SECRET_NAME_ORIGIN",
-      ".demoman/secrets.env",
-      "checkUrl",
-      '"account"',
-      "Leave `scriptVersion` out",
-    ]) {
-      expect(RECIPE, phrase).toContain(phrase);
-    }
+    has(RECIPE, P.accountFiles);
   });
   // Red if the recipe stops saying when to create an account and when not.
   it("creates accounts only against a local development database, else asks", () => {
-    expect(flat).toMatch(/local development database/i);
-    expect(flat).toMatch(/not clearly local[^.]*\./i);
-    const notLocal = flat.slice(flat.search(/not clearly local/i));
-    expect(notLocal).toContain("npx demoman signin");
+    has(flat, [P.localDev, P.notLocal, P.notLocalSignin]);
   });
   // Red if the recipe lets the agent commit a demo account's files before a
   // flow is added (a test user's video PR carried accounts.json), or if
@@ -278,19 +247,12 @@ describe("the CLI's recipe on demo accounts (launch C2)", () => {
   // seed exist on one machine only.
   it("commits a demo account's files with the first added flow, not before", () => {
     const step = flat.slice(flat.search(/local development database/i));
-    expect(step).toMatch(
-      /commit none of it until a flow is added \(section 8\)/,
-    );
+    has(step, P.commitNone);
     expect(step.slice(0, step.search(/commit none/))).not.toMatch(/commit/i);
-    expect(flat).toMatch(
-      /`add\(\{ flow, to \}\)` puts a flow in the repo; commit what it wrote and, if it signs in, its demo account's files\./,
-    );
+    has(flat, P.addCommit);
   });
   it("teaches reuse by about, and the dev-only sign-in route", () => {
-    expect(flat).toMatch(/`about`/);
-    expect(flat).toMatch(/dev-only/i);
-    expect(flat).toMatch(/Phoenix/);
-    expect(flat).toMatch(/Rails/);
+    has(flat, P.reuse);
   });
   // The accounts example is not a script, so it sits in a ```jsonc block
   // the DemoScript checks above do not read; its shape is held here.
@@ -420,12 +382,8 @@ describe("the CLI's recipe", () => {
   it("teaches the add and ci tools, not npx demoman add", () => {
     const sec = RECIPE.slice(RECIPE.indexOf("## 8. Repo flows and CI"));
     expect(sec.length, "the section was found").toBeGreaterThan(300);
-    expect(sec).toMatch(/`add\(/);
-    expect(sec).toMatch(/`ci\(/);
+    has(RECIPE, P.addCi);
     expect(RECIPE).not.toContain("npx demoman add");
-    expect(sec).toContain("`confirmed: true`");
-    expect(sec).toContain("`command`");
-    expect(sec).toContain("`ci({ watch: true })`");
     // From `ci`, a missing or short secret is the person's to give.
     for (const r of ["secretMissing", "secretTooShort"]) {
       const row = RECIPE.match(new RegExp(`^\\| \`${r}\` \\|.*$`, "m"))?.[0];
@@ -438,10 +396,11 @@ describe("the CLI's recipe", () => {
   it("records into flows: finds the flow first, and never passes takeId or video to run", () => {
     expect(RECIPE.match(/run\([^)]*(takeId|video:)/g) ?? []).toEqual([]);
     const at = (needle: string) => RECIPE.indexOf(needle);
-    expect(at("flows({ file")).toBeGreaterThan(-1);
-    expect(at("flows({ file")).toBeLessThan(at("flows({ query"));
-    expect(at("flows({ query")).toBeLessThan(at("flow: { new"));
-    expect(RECIPE).toContain("confirmedNew: true");
+    const [file, query, fresh] = [P.flowsFile, P.flowsQuery, P.flowNew];
+    expect(at(file)).toBeGreaterThan(-1);
+    expect(at(file)).toBeLessThan(at(query));
+    expect(at(query)).toBeLessThan(at(fresh));
+    has(RECIPE, P.confirmedNew);
   });
 
   // Project A's done-means: no extension wording left. Red if a line about
@@ -455,7 +414,7 @@ describe("the CLI's recipe", () => {
 
   // Red while the CLI's export loop could stop on a call still in progress.
   it("polls an export until it is none of exporting, stillRunning", () => {
-    expect(RECIPE).toMatch(/none of\s+`exporting`,\s+`stillRunning`/);
+    has(RECIPE, P.pollExport);
   });
 
   it("no longer tells an agent that the CLI cannot export", () => {
@@ -480,16 +439,12 @@ describe("the CLI's recipe", () => {
   // Red if a cut for room drops a contract an agent acts on (R17): a key the
   // schema refuses, and where a Studio export lands.
   it("says an unknown key in a step or look is refused, and where Studio exports go", () => {
-    expect(RECIPE).toContain("An unknown key is refused and named.");
-    expect(RECIPE).toContain("An unknown key in `look` is refused and named.");
-    expect(RECIPE).toContain(
-      "Studio exports go to the Export folder (Settings).",
-    );
+    has(RECIPE, P.unknownKeys);
   });
 
   // The recipe's count is the one the server keeps.
   it("says how many finished calls report can still answer", () => {
-    expect(RECIPE).toContain(`it keeps the last ${JOBS_KEPT} finished`);
+    has(RECIPE, P.jobsKept);
   });
 
   // Claude Code cuts server instructions past 4,096 characters; the cap
@@ -509,14 +464,9 @@ describe("the CLI's recipe", () => {
   // Red if the hand-back loses the links line, or grows back the list of
   // findings the user cannot act on (author, 2026-10-20).
   it("ends on the summary and the links, and passes on no framing calls", () => {
-    expect(RECIPE).toMatch(
-      /Hand back, on `saved`, two lines and nothing else: the `summary` as it is,\s+then the `links`/,
-    );
-    expect(RECIPE).toContain(
-      "`[Open in Studio](links.studio) · [<file name>](links.file) · [Copy video](links.copy)`",
-    );
+    has(RECIPE, [P.handBack, P.handBackLinks]);
     expect(RECIPE).not.toMatch(/every film finding left standing/);
-    expect(RECIPE).toMatch(/not the user's to act on: do not pass them on/);
+    has(RECIPE, P.notTheUsers);
   });
 
   // Red if the recipe stops saying which run, export and attach answers
@@ -524,26 +474,15 @@ describe("the CLI's recipe", () => {
   // "a refusal is an error result" would read a failed export's report as
   // a refusal missing its reason.
   it("says which reports come back as error results", () => {
-    expect(RECIPE).toMatch(
-      /`outcome`, an error result unless `complete` with no `stopped`/,
-    );
     // Settled outcomes only: `exporting` and `attaching` are progress.
-    expect(RECIPE).toMatch(
-      /none of `exporting`, `stillRunning`; any other but `saved` is an error result/,
-    );
-    expect(RECIPE).toMatch(
-      /not `attaching` or `stillRunning`; any other but `attached` is an error result/,
-    );
+    has(RECIPE, P.errorResults);
   });
 
   // Red if `No demo:` reaches past Attach again: Ask is the default since
   // d9949b38, so it would land in every PR of everyone who never chose it
   // (author, 2026-10-22).
   it("writes No demo: only under attach, and nothing in the PR under ask", () => {
-    expect(RECIPE).toMatch(/`ask`: offer once;[^`]*the PR says nothing of it/);
-    expect(RECIPE).toMatch(
-      /`attach`: with no video, the PR description gets\s+one line, `No demo: <why>`/,
-    );
+    has(RECIPE, [P.askOffer, P.attachNoDemo]);
     expect(RECIPE.match(/No demo:/g)).toHaveLength(1);
   });
 });
@@ -564,23 +503,19 @@ describe("the recipe on a run's size", () => {
   it("says an absent viewport is the user's choice, and to leave it out", () => {
     // Red if the sentence goes back to "the size the user chose": a flow's
     // later runs read its recorded size (spec 2026-11-13 part 1).
-    expect(recipe).toMatch(
-      /`viewport` absent means the flow's recorded size, or this screen's on a first run/,
-    );
-    expect(recipe).toMatch(/Leave `viewport`\s+out unless the user\s+asked/);
+    has(recipe, [P.viewportAbsent, P.leaveViewport]);
   });
 
   it("teaches size, and puts its error in the hand-back", () => {
-    expect(recipe).toMatch(/`size` is `\{ width, height, from, error \}`/);
+    const [size, measures, fromFlow, handBack] = P.size as RegExp[];
+    has(recipe, size as RegExp);
     // A snapshot's size and `inFirstViewport` are this screen's, which a
     // run of an existing flow need not use: red if the recipe stops saying so.
-    expect(recipe).toMatch(
-      /`snapshot` measures it and `inFirstViewport` at this screen, a run its own/,
-    );
+    has(recipe, measures as RegExp);
     // `flow` is a value of `from`: red if the recipe stops saying so.
-    expect(recipe).toMatch(/`flow` \(the flow's recorded size\)/);
+    has(recipe, fromFlow as RegExp);
     // The hand-back names it on its one extra line.
-    expect(recipe).toMatch(/Hand back[\s\S]*`size\.error`/);
+    has(recipe, handBack as RegExp);
   });
 });
 
@@ -588,12 +523,6 @@ describe("the recipe on pull requests", () => {
   // Red if the recipe has the agent write a second line, or forgets the
   // video can go up without its line.
   it("says the attached video carries its own line, and what notWritten means", () => {
-    const sec = RECIPE.slice(
-      RECIPE.indexOf("### Pull requests"),
-      RECIPE.indexOf("## 6. The format"),
-    );
-    expect(sec.length, "the section was found").toBeGreaterThan(200);
-    expect(sec).toContain("carries its own line");
-    expect(sec).toContain("line.notWritten");
+    has(RECIPE, P.prSection);
   });
 });

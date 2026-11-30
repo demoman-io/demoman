@@ -50,17 +50,26 @@ describe("bookOf", () => {
     }
   });
 
-  it("generates reasons from MOVES, sorted, with a | in a move kept in its cell", () => {
+  it("generates reasons from MOVES, one sorted row each", () => {
     const rows = bookOf(FIXTURE)
       .sections.reasons.split("\n")
       .filter((l) => l.startsWith("| `"));
     expect(rows.length).toBe(Object.keys(MOVES).length);
     const names = rows.map((r) => /^\| `(\w+)`/.exec(r)?.[1]);
     expect(names).toEqual([...names].sort());
-    // Premise: some move holds a newline or pipe the table must survive;
-    // each row is still one line of three pipes' worth of cells.
-    for (const r of rows)
-      expect(r.replace(/\\\|/g, "").split("|").length).toBe(4);
+  });
+
+  // No real move holds a pipe or a newline, so the escaping is tested on a
+  // synthetic one; red if cell() stops escaping or flattening.
+  it("keeps a pipe or a newline in a move inside its cell", () => {
+    const moves = { zeta: "a | b\nc", alpha: "plain" };
+    // Premise: the synthetic move holds both.
+    expect(moves.zeta).toContain("|");
+    expect(moves.zeta).toContain("\n");
+    const rows = bookOf(FIXTURE, moves)
+      .sections.reasons.split("\n")
+      .filter((l) => l.startsWith("| `"));
+    expect(rows).toEqual(["| `alpha` | plain |", "| `zeta` | a \\| b c |"]);
   });
 });
 
@@ -82,7 +91,8 @@ describe("the real recipe", () => {
     const joined = [book.core, ...SECTIONS.map((s) => book.sections[s])]
       .join("\n")
       .replace(/\s+/g, " ");
-    expect(PINNED.length).toBeGreaterThan(20);
+    // Premise: the list has not shrunk (the count at 2026-11-30 is 63).
+    expect(PINNED.length).toBeGreaterThanOrEqual(63);
     expect(PINNED.filter((p) => !holds(joined, p)).map(String)).toEqual([]);
   });
 });

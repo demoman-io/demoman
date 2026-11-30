@@ -47,7 +47,10 @@ const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
  *  on a marker for an unknown name or for `reasons` (generated), a name
  *  marked twice, a marker not followed by a heading, an empty section, or
  *  a section left unmarked, so the bin refuses to start on a broken file. */
-export function bookOf(text: string): RecipeBook {
+export function bookOf(
+  text: string,
+  moves: Readonly<Record<string, string>> = MOVES,
+): RecipeBook {
   const lines = text.split("\n");
   const cut: Partial<Record<SectionName, string>> = {};
   const core: string[] = [];
@@ -88,7 +91,7 @@ export function bookOf(text: string): RecipeBook {
       throw new Error(`the recipe has no marker for the section "${name}"`);
     }
   }
-  const rows = Object.entries(MOVES)
+  const rows = Object.entries(moves)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([r, m]) => `| \`${r}\` | ${cell(m)} |`);
   const reasons = [
