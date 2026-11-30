@@ -8,16 +8,17 @@ description: Use when asked to record, shoot or make a demo video, screencast or
 Demoman's tools run a script you write in a browser window of their own on
 this machine, then render the video to an MP4.
 
-1. Call the `recipe` tool and follow it. It is the whole procedure: the
-   script format with examples, how to read each report, and what every
-   refusal means. Do not write a script before reading it.
+1. Call the `recipe` tool and follow it. It is the procedure and the
+   script format with examples, and names the sections to read when you
+   need them; every refusal says its next move in `next`. Do not write a
+   script before reading it.
 2. Every run belongs to a flow (what you film; each run of it is one
    video). Before recording, find it: `flows` with `file` (an exported video
    the repo already has) or else `query`; then `run` with `flow: { id }`, or
    `flow: { new: "<name>" }` for a new one.
 3. The browser is signed in only where the user ran `npx demoman signin <url>`
    or where a demo account in `.demoman/accounts.json` signs it in. On
-   `signedOut`, follow the recipe's "Behind a login: demo accounts": reuse one,
+   `signedOut`, follow `recipe({ section: "accounts" })`: reuse one,
    or create one on a local development database, else give the user the
    command from its detail. Only demo accounts; never ask for the user's own
    password.

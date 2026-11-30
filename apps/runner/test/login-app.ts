@@ -47,6 +47,8 @@ export interface LoginApp {
 }
 
 export interface LoginAppOptions {
+  /** The port to listen on; 0 (the default) takes a free one. */
+  port?: number;
   /** email -> password. Given: POST /login checks them, the cookie names
    *  the account, and a wrong password echoes what was typed. Absent:
    *  C's behaviour (any POST signs in). */
@@ -590,7 +592,9 @@ export async function serveLoginApp(
         res.end();
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) =>
+    server.listen(options.port ?? 0, "127.0.0.1", resolve),
+  );
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,

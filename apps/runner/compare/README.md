@@ -167,14 +167,15 @@ one, is the measurement that adds it.
 
 ## `pnpm agent:study`
 
-Runs a model as an agent against the five briefs in `compare/briefs/` (one per sample app: Nylon, Tremor, Chatbot, Actual, Excalidraw), through this repo's own `apps/mcp/dist`, then has opus judge each export's last frame against the brief's `endState`.
+Runs a model as an agent against the nine briefs in `compare/briefs/` (one per sample app: Nylon, Tremor, Chatbot, Actual, Excalidraw, and four recipe briefs: `public-search`, `sign-in`, `variant`, `broken-target`), through this repo's own `apps/mcp/dist`, then has opus judge each export's last frame against the brief's `endState`.
 
     pnpm agent:study --model haiku [--brief tremor]… [--pass 0]
 
 - Start the apps first: `scripts/samples.sh start tremor|chatbot|actual|excalidraw`, one terminal each. Nylon is served by the command itself. An app that does not answer is named and skipped in `summary.md`.
+- `sign-in` needs the login fixture: `node apps/runner/compare/login-fixture.ts [--port 4300]` prints `login fixture: http://127.0.0.1:4300/ (demo@example.com / demo-password-1)`. Its brief says `project: fresh`, so the agent works in a scratch `git init` directory, removed afterwards. `script: asked` (`variant`, `broken-target`) drops the no-`derive` rule, because the brief says where the script comes from.
 - It costs real tokens: one agent session of tens of minutes per brief, plus one opus judge call. By hand only, never CI. It needs the `claude` CLI on the PATH, ffmpeg and ffprobe.
 - It never uses `bypassPermissions`: the agent gets `mcp__demoman__*` and `ToolSearch`, nothing else.
-- Output, gitignored: `agent-study/<date>/<model>-<pass>/<brief>/{transcript.jsonl,final.png,judge.json}` and `summary.md` beside them (App, Judge, Runs, Probes, Length, Agent's claim, Judge's reason). "unjudged" means the judge could not be read or there was no export; the reason says which.
+- Output, gitignored: `agent-study/<date>/<model>-<pass>/<brief>/{transcript.jsonl,final.png,judge.json}` and `summary.md` beside them (App, Judge, Runs, Probes, Recipe, Refusals, Length, Agent's claim, Judge's reason; Recipe is the `recipe` calls and KB with the sections asked, Refusals the reasons, `→` before the `next` given). "unjudged" means the judge could not be read or there was no export; the reason says which.
 
 ## Settle cost
 

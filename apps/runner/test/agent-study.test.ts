@@ -20,14 +20,18 @@ const named = (name: string): Brief => {
   return b;
 };
 
-it("loads all five briefs, each with a url, reach, video and at least one endState line", () => {
+it("loads all nine briefs, each with a url, reach, video and at least one endState line", () => {
   const briefs = loadBriefs(BRIEFS);
   expect(briefs.map((b) => b.name)).toEqual([
     "actual",
+    "broken-target",
     "chatbot",
     "excalidraw",
     "nylon",
+    "public-search",
+    "sign-in",
     "tremor",
+    "variant",
   ]);
   for (const b of briefs) {
     for (const f of ["url", "reach", "video", "body"] as const)
@@ -43,7 +47,9 @@ it("puts the study's rules after the brief", () => {
   const at = (s: string) => p.indexOf(s);
   expect(at(b.body)).toBe(0);
   expect(at("Do NOT call `derive`")).toBeGreaterThan(b.body.length);
-  expect(at("At most three `run` calls")).toBeGreaterThan(b.body.length);
+  expect(at("At most three `run` calls for each video")).toBeGreaterThan(
+    b.body.length,
+  );
   expect(p).toContain(`named exactly "${b.video}"`);
 });
 
@@ -61,6 +67,8 @@ it("tallies probes, runs, outcomes and the export path from a stream", () => {
   expect(
     lines.filter((l) => l.includes('"name":"mcp__demoman__run"')),
   ).toHaveLength(2);
+  // Premise: the fixture's stopped run nests its reason, which is the refusal.
+  expect(lines.filter((l) => l.includes("targetNotFound"))).toHaveLength(1);
   expect(tallyStream(lines)).toEqual({
     probes: 2,
     runs: 2,
@@ -70,6 +78,9 @@ it("tallies probes, runs, outcomes and the export path from a stream", () => {
     ],
     exportPath: "/tmp/x.mp4",
     finalReport: "Done. The video is at /tmp/x.mp4.",
+    recipeCalls: [],
+    // The stopped run's `stopped.reason`: a refusal nested in a report.
+    refusals: [{ reason: "targetNotFound", next: null }],
   });
 });
 
@@ -170,4 +181,175 @@ it("counts any HTTP answer, a redirect included, as reachable", async () => {
   } finally {
     await new Promise<void>((r) => s.close(() => r()));
   }
+});
+
+const toolUse = (id: string, name: string, input: object = {}) =>
+  JSON.stringify({
+    message: { content: [{ type: "tool_use", id, name, input }] },
+  });
+const toolResult = (id: string, content: string) =>
+  JSON.stringify({
+    message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
+  });
+
+it("tallyStream counts each recipe call with its section and the bytes it returned", () => {
+  const second = "y".repeat(300);
+  const t = tallyStream([
+    toolUse("r1", "mcp__demoman__recipe"),
+    toolResult("r1", "x".repeat(1200)),
+    toolUse("r2", "mcp__demoman__recipe", { section: "accounts" }),
+    toolResult("r2", second),
+  ]);
+  expect(t.recipeCalls).toEqual([
+    { section: null, bytes: 1200 },
+    { section: "accounts", bytes: second.length },
+  ]);
+});
+
+it("tallyStream lists each refusal with its next, and a signed-out snapshot", () => {
+  const t = tallyStream([
+    toolUse("a", "mcp__demoman__run"),
+    toolResult(
+      "a",
+      JSON.stringify({ reason: "signInFailed", next: "Fix it", detail: "d" }),
+    ),
+    toolUse("b", "mcp__demoman__run"),
+    toolResult("b", JSON.stringify({ reason: "flowRequired", detail: "d" })),
+    toolUse("c", "mcp__demoman__snapshot"),
+    toolResult("c", JSON.stringify({ session: "signedOut", targets: [] })),
+  ]);
+  expect(t.refusals).toEqual([
+    { reason: "signInFailed", next: "Fix it" },
+    { reason: "flowRequired", next: null },
+    { reason: "signedOut", next: null },
+  ]);
+});
+
+it("loadBriefs reads project: fresh and script: asked, and repo and scratch by default", () => {
+  expect(named("actual")).toMatchObject({ project: "repo", script: "scratch" });
+  expect(named("sign-in").project).toBe("fresh");
+  expect(named("variant").script).toBe("asked");
+  expect(named("broken-target").script).toBe("asked");
+});
+
+it("studyPrompt drops the derive ban for script: asked, and names the scratch repository for project: fresh", () => {
+  const asked = studyPrompt(named("variant"));
+  expect(asked).not.toContain("Do NOT call `derive`");
+  expect(asked).toContain(
+    "Do not read or reuse anything under apps/runner/compare/",
+  );
+  expect(studyPrompt(named("actual"))).toContain("Do NOT call `derive`");
+  const fresh = studyPrompt(named("sign-in"));
+  expect(fresh).toContain("scratch repository made for this run");
+  expect(fresh).not.toContain("Do not edit, create or commit any file");
+  expect(studyPrompt(named("actual"))).toContain(
+    "Do not edit, create or commit any file",
+  );
+  expect(asked).not.toContain("mcp__demoman__videos");
+});
+
+it("refuses a project or script value it does not know, naming file and value", () => {
+  const dir = mkdtempSync(join(tmpdir(), "briefs-"));
+  const md = (extra: string) =>
+    `---\nurl: u\nreach: r\nvideo: v\n${extra}\nendState:\n- e\n---\nbody\n`;
+  writeFileSync(join(dir, "x.md"), md("project: frsh"));
+  expect(() => loadBriefs(dir)).toThrow(/x\.md.*frsh/);
+  writeFileSync(join(dir, "x.md"), md("script: ask"));
+  expect(() => loadBriefs(dir)).toThrow(/x\.md.*ask/);
+});
+
+it("never tallies a refusal from a recipe's own text, but does from a recipe refusal", () => {
+  const markdown =
+    '# Recipe\n\nA refusal reads `"reason": "signInFailed"` when {the sign-in} failed.';
+  const refusal = JSON.stringify({
+    reason: "unknownSection",
+    next: "Ask for core",
+    detail: "d",
+  });
+  const t = tallyStream([
+    toolUse("m", "mcp__demoman__recipe"),
+    toolResult("m", markdown),
+    toolUse("n", "mcp__demoman__recipe", { section: "Accounts" }),
+    toolResult("n", refusal),
+  ]);
+  expect(t.recipeCalls).toEqual([
+    { section: null, bytes: markdown.length },
+    { section: "Accounts", bytes: refusal.length },
+  ]);
+  expect(t.refusals).toEqual([
+    { reason: "unknownSection", next: "Ask for core" },
+  ]);
+});
+
+it("tallyStream records a signed-out snapshot's own next", () => {
+  const t = tallyStream([
+    toolUse("c", "mcp__demoman__snapshot"),
+    toolResult(
+      "c",
+      JSON.stringify({
+        session: "signedOut",
+        next: "Use an account",
+        targets: [],
+      }),
+    ),
+  ]);
+  expect(t.refusals).toEqual([{ reason: "signedOut", next: "Use an account" }]);
+});
+
+// Red if only a top-level reason counts: a report's stopped, refused and an
+// attach's nested export say nothing in Refusals; or if a report(id) re-read
+// counts the same finished run twice.
+it("tallyStream counts nested refusals, and a run's once however often it is read", () => {
+  const stopped = JSON.stringify({
+    outcome: "stopped",
+    provenance: { takeId: "t" },
+    stopped: {
+      at: 1,
+      reason: "unresolvedAnchor",
+      next: "Check it",
+      detail: "d",
+    },
+  });
+  const attach = JSON.stringify({
+    outcome: "notAttached",
+    reason: "partial",
+    next: "Do not post again",
+    export: {
+      outcome: "refusedBeforeExport",
+      reason: "busy",
+      next: "report it",
+    },
+  });
+  const lines = [
+    toolUse("r", "mcp__demoman__run"),
+    toolResult("r", JSON.stringify({ outcome: "stillRunning", id: "job1" })),
+    toolUse("p1", "mcp__demoman__report", { id: "job1" }),
+    toolResult("p1", stopped),
+    toolUse("p2", "mcp__demoman__report", { id: "job1" }),
+    toolResult("p2", stopped),
+    toolUse("a", "mcp__demoman__attach"),
+    toolResult("a", attach),
+  ];
+  // Premise: the same finished report is read twice, so a double count shows.
+  expect(
+    lines.filter((l) => l.includes(`\\"unresolvedAnchor\\"`)),
+  ).toHaveLength(2);
+  expect(tallyStream(lines).refusals).toEqual([
+    { reason: "unresolvedAnchor", next: "Check it" },
+    { reason: "partial", next: "Do not post again" },
+    { reason: "busy", next: "report it" },
+  ]);
+});
+
+it("a recipe whose only braces are one JSON example is not a refusal", () => {
+  const markdown =
+    'Example answer:\n{"reason": "signInFailed", "next": "x"}\nThat is all.';
+  const wrapped = `<tool_use_error>${JSON.stringify({ reason: "unknownSection", next: "n" })}</tool_use_error>`;
+  const t = tallyStream([
+    toolUse("m", "mcp__demoman__recipe"),
+    toolResult("m", markdown),
+    toolUse("n", "mcp__demoman__recipe", { section: "x" }),
+    toolResult("n", wrapped),
+  ]);
+  expect(t.refusals).toEqual([{ reason: "unknownSection", next: "n" }]);
 });

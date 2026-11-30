@@ -191,7 +191,7 @@ export type RunVerdict =
    *  again with an agent is the fix. */
   | { kind: "failed"; detail: string; rerecord?: true };
 
-/** Refused at the door for the script itself (recipe section 7). */
+/** Refused at the door for the script itself (`recipe({ section: "reasons" })`). */
 const SCRIPT_REFUSALS = new Set([
   "invalidScript",
   "notAnObject",

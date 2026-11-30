@@ -30,6 +30,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import type { Link } from "./local-link.js";
+import { moveFor, withNext } from "./moves.js";
+import { type RecipeBook, SECTIONS, type SectionName } from "./recipe.js";
 import type { LinksFor } from "./session-links.js";
 import type { UpdateAnswer } from "./update-check.js";
 
@@ -64,12 +66,49 @@ const ok = (value: unknown): ToolResult => ({
 });
 const refused = (reason: string, detail: string): ToolResult => ({
   content: [
-    { type: "text", text: JSON.stringify({ reason, detail }, null, 2) },
+    {
+      type: "text",
+      text: JSON.stringify({ reason, next: moveFor(reason), detail }, null, 2),
+    },
   ],
   isError: true,
 });
 const fromOutcome = (o: Outcome): ToolResult =>
   o.ok ? ok(o.value) : refused(o.reason, o.detail);
+
+/** `o` with `next` right after `key`. */
+function nextAfter(
+  o: Record<string, unknown>,
+  key: string,
+  next: string,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(o).flatMap(([k, v]) =>
+      k === key
+        ? [
+            [k, v],
+            ["next", next],
+          ]
+        : [[k, v]],
+    ),
+  );
+}
+
+/** `o`, with `next` on each of its objects under `keys` that carries a
+ *  `reason` (an attach answer's nested `export` is one such). */
+function nextInside(
+  o: Record<string, unknown>,
+  keys: string[],
+): Record<string, unknown> {
+  const out = { ...o };
+  for (const k of keys) {
+    const v = out[k];
+    if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+      out[k] = withNext(v as Record<string, unknown>);
+    }
+  }
+  return out;
+}
 
 /**
  * An answer in the words agents are served (spec 2026-10-30
@@ -83,13 +122,45 @@ function served(op: string, o: Outcome): Outcome {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return o;
   const value = v as Record<string, unknown>;
   if (value.outcome === "refusedBeforeRun") {
-    return { ok: true, value: servedRefusal(value) };
+    return { ok: true, value: withNext(servedRefusal(value)) };
   }
+  // `refused` (the replay policy: settingOff, publishedTargetUnattended, …)
+  // gets no `next`: only the runner's `replay` command consults the policy;
+  // the CLI's play passes mayReplay: true (apps/runner/src/executor/play.ts),
+  // so no run answer carries it. Were one to, `moveFor` would say "tell the
+  // user `detail`" of a refusal that has `routes`, not `detail`.
   if ((op === "run" || op === "probe") && "provenance" in value) {
-    return { ok: true, value: servedRunReport(value as unknown as RunReport) };
+    return {
+      ok: true,
+      value: nextInside(servedRunReport(value as unknown as RunReport), [
+        "stopped",
+      ]),
+    };
+  }
+  // A probe's own report, or a run's with no provenance: a step that could
+  // not play ends in `stopped`. A probe that arrived on a sign-in page says
+  // what to do, as a snapshot does.
+  if (op === "probe" || op === "run") {
+    const inside = nextInside(value, ["stopped"]);
+    return {
+      ok: true,
+      value:
+        op === "probe" && value.session === "signedOut"
+          ? nextAfter(inside, "session", moveFor("signedOut"))
+          : inside,
+    };
   }
   if (op === "export" || op === "attach") {
-    return { ok: true, value: servedExportReport(value) };
+    return {
+      ok: true,
+      value: nextInside(withNext(servedExportReport(value)), ["export"]),
+    };
+  }
+  if (op === "snapshot" && value.session === "signedOut") {
+    return {
+      ok: true,
+      value: nextAfter(value, "session", moveFor("signedOut")),
+    };
   }
   if (op === "videos") return { ok: true, value: servedFlowsAnswer(value) };
   if (op === "derive" && typeof value.report === "object") {
@@ -482,7 +553,7 @@ const DESCRIPTIONS: Record<
 > = {
   status:
     "Is its browser up? executor \"cli\": scripts run in this server's own browser, nothing to connect. Answers version, browserInstalled (false: snapshot and run answer browserMissing with the install command), browserLibraries (Linux, before it starts: {missing: [names]} makes browserInstalled false; {unchecked} says why not), browserRunning (opens on the first snapshot, run or export), runnerVersion, runPage (the latest run's report or progress), update (newer: true: a newer Demoman is out; tell the user once), and ciWorkflow (older: true: CI runs an older Demoman; tell the user its detail; unreadable or failed: why unknown). expiry: the last cleanup of old videos: {ranAt, keepFootage, expired, freedBytes, removed: [videos], skippedLeased, skippedUnreadable: [why]}, {ranAt, failed}, {never: true} or {unreadable}; lastRemoval: those last removed. exportsTo: the next export's folder, or null with exportsToUnusable saying why (quote it). sessions: those saved (site, savedAt, refreshedAt, signInUrl; an account's also carries account and origin; a plain one is the site's manual session), or {unreadable} saying why. accounts: the demo accounts in .demoman/accounts.json: {file, sites: [{origin, default, accounts: [{name, about, session}]}]}, {file: null, searchedFrom} when none, or {file, invalid, field} when unusable; secretsFile is null, {path, absent}, {path, git: ignored or notGit, exposed?} (exposed: others can read it; tell the user, it names the chmod) or {path, refused}. Never a value. pullRequests: the pull-request video setting: {value: off, ask or attach, from: repo, user or default, file?}, or {unreadable, file} (never read as off; file null: project is no usable folder). recordingFrameRate (repo's .demoman/config.json only): {value: 30 or 60, from: repo or default, file?}, or {unreadable, file} (a bad value refuses run and probe; an unparsable file records at 30, saying why); 60: smoother, up to 2x longer to record. project: another checkout's absolute path.",
-  snapshot: `Open url in this server's own browser — signed in where the user ran npx demoman signin, or as a demo account (account; project: absolute path) — and ${SNAPSHOT_TARGETS} kits is {ok: true, kits: [{name, default, valid}]}: the user's brand kits; name one in look.kit only if asked; {ok: false, reason}: unreadable, name none. landedElsewhere true: the app redirected. session "signedOut" (or a plain sign-in landedUrl with "none"/"unchecked"): a sign-in page; spend no run; set up a demo account (recipe) or give the user sessionDetail's command. Else sessionDetail: a check not made; tell the user. signedIn: Demoman signed in first. If landedUrl is not a sign-in page, use it as the target. ${SNAPSHOT_TAIL} Past about 50 s it answers {outcome: "stillRunning", id}; then call report with that id.`,
+  snapshot: `Open url in this server's browser — signed in where the user ran npx demoman signin, or as a demo account (account; project: absolute path) — and ${SNAPSHOT_TARGETS} kits {ok: true, kits: [{name, default, valid}]}: the user's brand kits; name one in look.kit only if asked; {ok: false, reason}: unreadable, name none. landedElsewhere true: the app redirected. session "signedOut" (or a plain sign-in landedUrl with "none"/"unchecked"): a sign-in page; spend no run; use a demo account (recipe({ section: "accounts" })) or give the user sessionDetail's command. Else sessionDetail: a check not made; tell the user. signedIn: Demoman signed in first. If landedUrl is not a sign-in page, use it as the target. ${SNAPSHOT_TAIL} Past about 50 s it answers {outcome: "stillRunning", id}; then call report(id).`,
   flows:
     "The flows in this repo — a flow is what you record, a video one recording of it (project: absolute path of another checkout; flows of unknown repo are listed everywhere), newest first: flows [{id, name, repo, startPage, videos (how many), current {number, videoId, recordedAt, expired}, pages, steps (the first 12), exports {videoId, path, fileType, exists} of every video}]. Pass query to find the ones about a phrase (best match first, over every step; no match is an empty list), or file (absolute path of an exported MP4, GIF or PNG) to find the flow it was exported from, and file {videoId, number, current, expired} saying which video it is ({videoId, notInFlow} when that video is no longer in one). outsideFlows lists videos in no flow yet, newest first, each {videoId, name, createdAt} (a run that could not join its flow; export and studio accept its videoId). unreadable lists videos and flow records that could not be read, each {id, unreadable}. deferred is null, or why videos not yet in a flow were left out this time (another Demoman process holds the library; ask again). Refused: noTag (the file carries no Demoman tag), unknownFlow (its flow is not in this library; detail names the id), repoFlowNameTaken (the file's repo flow has a same-named flow here; detail gives the join-flow command to tell the user), duplicateFlow (two DemoScripts name its flow; delete one), fileNotFound, flowUnreadable, invalidProject, invalidArgs (file with query).",
   probe: `Play a draft script's steps in this server's own browser, unfilmed, and list the targets on the page they end on: the way to see what a click, hover or typing creates (a menu, dialog, panel, results), which snapshot cannot list. script is the script you mean to run, with its steps cut off after the one that opens what you need; it is refused exactly as run would refuse it. The steps really act on the app, every time: "Add item" adds one on each probe and again in the run, and a delete deletes. Data the app keeps on its server carries into the run; browser storage does not (a run on a signed-in site saves its own with the session). Prefer demo data and steps that look rather than change. No video is made and it is not a run. Answers snapshot's fields: url, landedUrl, landedElsewhere and session describe the arrival at script.target, before any step; title, settled, targets, unresolvable, unlisted, notExamined and size describe the page the steps ended on (endedUrl). Plus steps {played, of}, counted as a run counts them (pauses are not steps), and stopped: null, or {at, reason, detail} with a run's reason when a step could not play; targets then list the page where it stopped (empty, with settleNote saying why, when it cannot be listed), and detail is worded for a run: where it says run again, probe again. Copy targets verbatim; never compose one. still is the viewport where the steps ended, attached as an image after this text (its file still.path), and endPage that page's url, text and each field's value. account, project and contains as for snapshot. Past about 50 s it answers {outcome: "stillRunning", id}; then call report with that id.`,
@@ -533,7 +604,7 @@ export function registerTools(
   server: McpServer,
   bare: Link,
   options: {
-    recipe: string;
+    recipe: RecipeBook;
     /** This server's version: the package's, for an npm install. */
     version: string;
     /** The CLI's daily npm check (launch B); absent, status says that no
@@ -676,7 +747,7 @@ export function registerTools(
         {
           type: "text",
           text: JSON.stringify(
-            { ...v, reason: servedReason(v.reason) },
+            withNext({ ...v, reason: servedReason(v.reason) }),
             null,
             2,
           ),
@@ -756,12 +827,31 @@ export function registerTools(
     {
       annotations: TOOL_ANNOTATIONS.recipe,
       description:
-        "How to record a demo with Demoman: the procedure, the DemoScript format with examples, how to read run and export reports, and what every refusal reason means. Read it before writing a script. Needs no browser.",
-      inputSchema: {},
+        'How to record a demo with Demoman: the procedure, the DemoScript format with examples, and how to read run and export reports. Read it before writing a script. Needs no browser. section is optional: leave it out for the core, or give one of accounts, fromVideo, pullRequests, reasons (every refusal reason and its move) as the core\'s "More, when you need it" list says.',
+      inputSchema: { section: z.string().optional() },
     },
-    async () => ({
-      content: [{ type: "text" as const, text: options.recipe }],
-    }),
+    async ({ section }) => {
+      if (section === undefined) {
+        return {
+          content: [{ type: "text" as const, text: options.recipe.core }],
+        };
+      }
+      const known = (SECTIONS as readonly string[]).includes(section);
+      if (!known) {
+        return refused(
+          "unknownSection",
+          `no section "${section}"; the sections are ${SECTIONS.join(", ")}`,
+        );
+      }
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: options.recipe.sections[section as SectionName],
+          },
+        ],
+      };
+    },
   );
 
   server.registerTool(

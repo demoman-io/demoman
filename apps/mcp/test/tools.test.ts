@@ -24,6 +24,8 @@ import {
 import { TOOL_ANNOTATIONS } from "../src/annotations";
 import { INSTRUCTIONS_CLI } from "../src/instructions";
 import type { Link } from "../src/local-link";
+import { withNext } from "../src/moves";
+import { bookOf } from "../src/recipe";
 import type { LinksFor } from "../src/session-links";
 import {
   progressReading,
@@ -32,10 +34,27 @@ import {
   type StudioToolAnswer,
 } from "../src/tools";
 import type { UpdateAnswer } from "../src/update-check";
+import { FIXTURE } from "./recipe-fixture";
+
+const RECIPE_BOOK = bookOf(FIXTURE);
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/** A served answer as the tools give it: `next` after every `reason`, in the
+ *  answer and in the objects a report nests one in. */
+const moved = <T extends Record<string, unknown>>(v: T): T => {
+  const out: Record<string, unknown> = { ...withNext(v) };
+  // `refused` is left out: tools.ts gives it no `next` (see served()).
+  for (const k of ["stopped", "export"]) {
+    const n = out[k];
+    if (typeof n === "object" && n !== null && !Array.isArray(n)) {
+      out[k] = moved(n as Record<string, unknown>);
+    }
+  }
+  return out as T;
+};
 
 type Handler = (
   args: Record<string, unknown>,
@@ -74,7 +93,7 @@ async function connect(
   );
   let n = 0;
   registerTools(server, link, {
-    recipe: "RECIPE TEXT",
+    recipe: RECIPE_BOOK,
     version: "0.1.0",
     ...(updateCheck === undefined ? {} : { updateCheck }),
     ...(studio === undefined ? {} : { studio }),
@@ -214,10 +233,12 @@ describe("demoman-mcp's tools", () => {
       arguments: { script: { steps: [] } },
     });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toEqual({
-      reason: "extensionNotConnected",
-      detail: "not connected",
-    });
+    expect(textOf(result)).toEqual(
+      withNext({
+        reason: "extensionNotConnected",
+        detail: "not connected",
+      }),
+    );
   });
 
   it("returns a run's report when it finishes inside the cap, and forwards the script whole", async () => {
@@ -266,7 +287,7 @@ describe("demoman-mcp's tools", () => {
         arguments: { script: {} },
       });
       expect(r.isError, JSON.stringify(report)).toBe(true);
-      expect(textOf(r)).toEqual(report);
+      expect(textOf(r)).toEqual(moved(report));
     }
     // The same answer read later through report.
     let finish: (o: Outcome) => void = () => {};
@@ -321,7 +342,7 @@ describe("demoman-mcp's tools", () => {
         arguments: { script: {} },
       });
       expect(r.isError === true, JSON.stringify(value)).toBe(flagged);
-      expect(textOf(r)).toEqual(value);
+      expect(textOf(r)).toEqual(moved(value as Record<string, unknown>));
     }
   });
 
@@ -370,7 +391,7 @@ describe("demoman-mcp's tools", () => {
       expect(r.isError === true, `${op} ${JSON.stringify(value)}`).toBe(
         flagged,
       );
-      expect(textOf(r)).toEqual(value);
+      expect(textOf(r)).toEqual(moved(value as Record<string, unknown>));
     }
     // Red if what an agent acts on stops opening a flagged attach: a client
     // keeps an error's head and tail, so a long nested export would cut it.
@@ -399,7 +420,14 @@ describe("demoman-mcp's tools", () => {
     // Premise: the answer is past the 10,000 characters a client keeps.
     expect(text.length).toBeGreaterThan(10_000);
     const head = text.slice(0, 5_000);
-    for (const key of ["summary", "outcome", "reason", "detail", "landed"]) {
+    for (const key of [
+      "summary",
+      "outcome",
+      "reason",
+      "next",
+      "detail",
+      "landed",
+    ]) {
       expect(head, key).toContain(`"${key}"`);
     }
     // The same answer read later through report.
@@ -480,15 +508,19 @@ describe("demoman-mcp's tools", () => {
     };
     expect(
       await said({ video: { id: "11111111-1111-4111-8111-111111111111" } }),
-    ).toEqual({
-      reason: "invalidArgs",
-      detail:
-        "`video` is now `flow`: a flow is what you record; a video is one recording of it.",
-    });
-    expect(await said({ takeId: "scene-1" })).toEqual({
-      reason: "invalidArgs",
-      detail: "`takeId` is now `videoId`.",
-    });
+    ).toEqual(
+      withNext({
+        reason: "invalidArgs",
+        detail:
+          "`video` is now `flow`: a flow is what you record; a video is one recording of it.",
+      }),
+    );
+    expect(await said({ takeId: "scene-1" })).toEqual(
+      withNext({
+        reason: "invalidArgs",
+        detail: "`takeId` is now `videoId`.",
+      }),
+    );
     // A flow of neither shape is the schema's to refuse.
     for (const args of [
       { flow: { id: "11111111-1111-4111-8111-111111111111", new: "Pay" } },
@@ -516,11 +548,13 @@ describe("demoman-mcp's tools", () => {
       arguments: { flow: { id: "scene-1793-abc" } },
     });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toEqual({
-      reason: "wrongIdKind",
-      detail:
-        "scene-1793-abc is not a flow's id (a flow's id is a UUID); if it is a video's, pass its flow's id — flows({}) lists them",
-    });
+    expect(textOf(result)).toEqual(
+      withNext({
+        reason: "wrongIdKind",
+        detail:
+          "scene-1793-abc is not a flow's id (a flow's id is a UUID); if it is a video's, pass its flow's id — flows({}) lists them",
+      }),
+    );
     expect(calls).toEqual([]);
   });
 
@@ -533,20 +567,24 @@ describe("demoman-mcp's tools", () => {
         name,
         arguments: { videoId: "11111111-1111-4111-8111-111111111111" },
       });
-      expect(textOf(result), name).toEqual({
-        reason: "wrongIdKind",
-        detail:
-          "11111111-1111-4111-8111-111111111111 is a flow's id; pass one of its videos' ids — flows({}) lists them",
-      });
+      expect(textOf(result), name).toEqual(
+        withNext({
+          reason: "wrongIdKind",
+          detail:
+            "11111111-1111-4111-8111-111111111111 is a flow's id; pass one of its videos' ids — flows({}) lists them",
+        }),
+      );
     }
     const old = await client.callTool({
       name: "export",
       arguments: { takeId: "scene-1" },
     });
-    expect(textOf(old)).toEqual({
-      reason: "invalidArgs",
-      detail: "`takeId` is now `videoId`.",
-    });
+    expect(textOf(old)).toEqual(
+      withNext({
+        reason: "invalidArgs",
+        detail: "`takeId` is now `videoId`.",
+      }),
+    );
     expect(calls).toEqual([]);
   });
 
@@ -651,10 +689,12 @@ describe("demoman-mcp's tools", () => {
       arguments: { videoId: "scene-1" },
     });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toEqual({
-      reason: "videoNotFound",
-      detail: "no video scene-1",
-    });
+    expect(textOf(result)).toEqual(
+      withNext({
+        reason: "videoNotFound",
+        detail: "no video scene-1",
+      }),
+    );
   });
 
   // Red if the tool drops quality on its way to the CLI's executor.
@@ -1736,7 +1776,7 @@ describe("demoman-mcp's tools", () => {
     expect(result.isError).toBeFalsy();
     expect(
       (result as { content: Array<{ text: string }> }).content[0]?.text,
-    ).toBe("RECIPE TEXT");
+    ).toBe(RECIPE_BOOK.core);
     expect(calls).toEqual([]);
   });
 
@@ -2025,7 +2065,9 @@ describe("demoman-mcp's tools", () => {
       arguments: { url: "http://bad/" },
     });
     expect(bad.isError).toBe(true);
-    expect(textOf(bad)).toEqual({ reason: "pageSilent", detail: "no answer" });
+    expect(textOf(bad)).toEqual(
+      withNext({ reason: "pageSilent", detail: "no answer" }),
+    );
     expect(calls).toEqual([
       {
         op: "snapshot",
@@ -2118,7 +2160,9 @@ describe("demoman-mcp's tools", () => {
       arguments: { id: "id-1" },
     });
     expect(r.isError).toBe(true);
-    expect(textOf(r)).toEqual({ reason: "bridgeLost", detail: "the hub went" });
+    expect(textOf(r)).toEqual(
+      withNext({ reason: "bridgeLost", detail: "the hub went" }),
+    );
     expect(calls.map((c) => c.op)).toEqual(["probe"]);
   });
 
@@ -2228,7 +2272,9 @@ describe("demoman-mcp's tools", () => {
       arguments: { id: "id-1" },
     });
     expect(r.isError).toBe(true);
-    expect(textOf(r)).toEqual({ reason: "bridgeLost", detail: "the hub went" });
+    expect(textOf(r)).toEqual(
+      withNext({ reason: "bridgeLost", detail: "the hub went" }),
+    );
     expect(calls.map((c) => c.op)).toEqual(["snapshot"]);
   });
 
@@ -2385,10 +2431,12 @@ describe("demoman-mcp's tools", () => {
     });
     expect(r.isError).toBe(true);
     // The reason in the words agents are served.
-    expect(textOf(r)).toEqual({
-      reason: "videoNotFound",
-      detail: "No video has the id nope.",
-    });
+    expect(textOf(r)).toEqual(
+      withNext({
+        reason: "videoNotFound",
+        detail: "No video has the id nope.",
+      }),
+    );
   });
 });
 
@@ -2474,12 +2522,14 @@ describe("the add and ci tools", () => {
     });
     const c = await client.callTool({ name: "ci", arguments: {} });
     expect(c.isError).toBe(true);
-    expect(textOf(c)).toEqual({
-      reason: "secretMissing",
-      detail: "no value for DEMOMAN_SECRET_SELLER",
-      secrets: [{ name: "DEMOMAN_SECRET_SELLER" }],
-      command: "npx demoman setup --ci",
-    });
+    expect(textOf(c)).toEqual(
+      withNext({
+        reason: "secretMissing",
+        detail: "no value for DEMOMAN_SECRET_SELLER",
+        secrets: [{ name: "DEMOMAN_SECRET_SELLER" }],
+        command: "npx demoman setup --ci",
+      }),
+    );
     const a = await client.callTool({
       name: "add",
       arguments: { flow: "x", to: ["docs/x.mp4"] },
@@ -2487,6 +2537,28 @@ describe("the add and ci tools", () => {
     expect(a.isError).toBe(true);
     // In the words agents are served.
     expect(textOf(a)).toMatchObject({ reason: "unknownFlow" });
+  });
+
+  // Red if a door's own `next` stays where the door put it (last, behind a
+  // long tail) or is replaced by the table's.
+  it("keeps the ci door's own next, right after reason", async () => {
+    const { client } = await withRepo({
+      add: async () => ({}),
+      ci: async () => ({
+        reason: "secretMissing",
+        detail: "d",
+        tail: "t".repeat(3000),
+        command: "npx demoman setup --ci",
+        next: "the door's own move",
+      }),
+    });
+    const c = await client.callTool({ name: "ci", arguments: {} });
+    const said = textOf(c) as Record<string, unknown>;
+    const keys = Object.keys(said);
+    // Premise: the fixture's next did come last.
+    expect(keys).toContain("tail");
+    expect(keys.indexOf("next")).toBe(keys.indexOf("reason") + 1);
+    expect(said.next).toBe("the door's own move");
   });
 
   // Red if a door that throws is answered as anything but a refusal.
@@ -2502,7 +2574,9 @@ describe("the add and ci tools", () => {
       arguments: { flow: "x", to: ["docs/x.mp4"] },
     });
     expect(r.isError).toBe(true);
-    expect(textOf(r)).toEqual({ reason: "threw", detail: "disk full" });
+    expect(textOf(r)).toEqual(
+      withNext({ reason: "threw", detail: "disk full" }),
+    );
   });
 
   // Red if a call past the cap is waited on (an MCP client cuts it), or

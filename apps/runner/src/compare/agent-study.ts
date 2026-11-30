@@ -34,6 +34,7 @@ function claude(
   args: string[],
   prompt: string,
   timeoutMs: number,
+  cwd?: string,
 ): Promise<{
   lines: string[];
   code: number | null;
@@ -43,6 +44,7 @@ function claude(
   return new Promise((done) => {
     const child = spawn("claude", ["-p", ...args], {
       stdio: ["pipe", "pipe", "pipe"],
+      cwd,
     });
     let out = "";
     let stderr = "";
@@ -172,27 +174,40 @@ async function film(brief: Brief, model: string, out: string): Promise<Row> {
       },
     },
   });
+  let project: string | undefined;
+  let projectError = "";
+  if (brief.project === "fresh") {
+    project = mkdtempSync(join(tmpdir(), "agent-study-project-"));
+    const g = spawnSync("git", ["init", "-q"], { cwd: project });
+    if (g.status !== 0)
+      projectError = `git init in ${project} exited ${g.status} ${String(g.stderr).slice(-200)}`;
+  }
   say(`${brief.name}: ${model} is working (this takes minutes)`);
-  const r = await claude(
-    [
-      "--model",
-      model,
-      "--strict-mcp-config",
-      "--mcp-config",
-      mcp,
-      "--allowedTools",
-      "mcp__demoman__*",
-      "ToolSearch",
-      "--permission-mode",
-      "dontAsk",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--no-session-persistence",
-    ],
-    studyPrompt(brief),
-    45 * 60_000,
-  );
+  // A scratch repository that did not come up is said, never swapped for this one.
+  const r = projectError
+    ? { lines: [], code: null, stderr: projectError, timedOut: false }
+    : await claude(
+        [
+          "--model",
+          model,
+          "--strict-mcp-config",
+          "--mcp-config",
+          mcp,
+          "--allowedTools",
+          "mcp__demoman__*",
+          "ToolSearch",
+          "--permission-mode",
+          "dontAsk",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--no-session-persistence",
+        ],
+        studyPrompt(brief),
+        45 * 60_000,
+        project,
+      );
+  if (project) rmSync(project, { recursive: true, force: true });
   writeFileSync(join(dir, "transcript.jsonl"), `${r.lines.join("\n")}\n`);
   rmSync(home, { recursive: true, force: true });
   const tally = tallyStream(r.lines);
@@ -204,7 +219,8 @@ async function film(brief: Brief, model: string, out: string): Promise<Row> {
     seconds: null,
     note: "",
   };
-  if (r.timedOut) row.note = "timed out after 45 min";
+  if (projectError) row.note = projectError;
+  else if (r.timedOut) row.note = "timed out after 45 min";
   else if (r.code !== 0)
     row.note = `claude exited ${r.code} ${r.stderr.slice(0, 200)}`;
   if (tally.exportPath === null) {
@@ -230,12 +246,24 @@ const word = (j: Judged | null) =>
       ? "correct"
       : "wrong";
 
+/** `3 · 24.1 KB (core, accounts)`: the calls, their bytes, the sections asked. */
+const recipeCell = (t: Tally): string =>
+  t.recipeCalls.length === 0
+    ? "0"
+    : `${t.recipeCalls.length} · ${(t.recipeCalls.reduce((n, c) => n + c.bytes, 0) / 1000).toFixed(1)} KB (${t.recipeCalls.map((c) => c.section ?? "whole").join(", ")})`;
+
+/** Each refusal's reason, with its `next` after an arrow. */
+const refusalCell = (t: Tally): string =>
+  t.refusals
+    .map((r) => (r.next ? `${r.reason} → ${r.next}` : r.reason))
+    .join("; ");
+
 function summary(rows: Row[], model: string): string {
-  const head = `# agent:study ${model}\n\n| App | Judge | Runs | Probes | Length (s) | Agent's claim | Judge's reason |\n| --- | --- | --- | --- | --- | --- | --- |\n`;
+  const head = `# agent:study ${model}\n\n| App | Judge | Runs | Probes | Recipe | Refusals | Length (s) | Agent's claim | Judge's reason |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n`;
   const body = rows.map((r) =>
     r.skipped !== null
-      ? `| ${r.brief.name} | skipped | | | | | ${cell(r.skipped)} |`
-      : `| ${r.brief.name} | ${word(r.judged)} | ${r.tally?.runOutcomes.map((o) => `${o.outcome}${o.verdict ? `/${o.verdict}` : ""}`).join(", ") || "0"} | ${r.tally?.probes} | ${r.seconds ?? ""} | ${cell(r.tally?.finalReport ?? "")} | ${cell(`${r.judged?.reason ?? ""} ${r.note}`)} |`,
+      ? `| ${r.brief.name} | skipped | | | | | | | ${cell(r.skipped)} |`
+      : `| ${r.brief.name} | ${word(r.judged)} | ${r.tally?.runOutcomes.map((o) => `${o.outcome}${o.verdict ? `/${o.verdict}` : ""}`).join(", ") || "0"} | ${r.tally?.probes} | ${r.tally ? recipeCell(r.tally) : ""} | ${r.tally ? cell(refusalCell(r.tally)) : ""} | ${r.seconds ?? ""} | ${cell(r.tally?.finalReport ?? "")} | ${cell(`${r.judged?.reason ?? ""} ${r.note}`)} |`,
   );
   return `${head}${body.join("\n")}\n`;
 }

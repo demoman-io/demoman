@@ -12,6 +12,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { demomanHome } from "./home.js";
 import { INSTRUCTIONS_CLI } from "./instructions.js";
 import { type ExecutorLike, localLink } from "./local-link.js";
+import type { RecipeBook } from "./recipe.js";
 import { createSessionLinks } from "./session-links.js";
 import {
   type RepoDoors,
@@ -21,6 +22,7 @@ import {
 import type { UpdateAnswer } from "./update-check.js";
 
 export { browserFlagRefusal, RETIRED_EXTENSION } from "./browser-flag.js";
+export { bookOf, type RecipeBook } from "./recipe.js";
 export type { RepoDoors };
 export { demomanHome };
 
@@ -54,7 +56,7 @@ export function headlessFrom(
 
 export interface ServeCliOptions {
   createLocalExecutor: (o: ExecutorOptions) => ExecutorLike;
-  recipe: string;
+  recipe: RecipeBook;
   version: string;
   headless: boolean;
   /** The built-in wallpapers' folder, for exports (`ExportDeps`). */

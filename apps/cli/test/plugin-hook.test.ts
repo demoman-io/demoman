@@ -87,6 +87,10 @@ describe("the plugin's PostToolUse wrapper", () => {
     expect(out.hookSpecificOutput.additionalContext).toContain(
       "did not answer",
     );
+    // The Pull requests part is a section; a plain recipe() answers only the core.
+    expect(out.hookSpecificOutput.additionalContext).toContain(
+      'recipe({ section: "pullRequests" })',
+    );
   });
 
   // Final review I-1: a pattern with two parts rescanned the input at every

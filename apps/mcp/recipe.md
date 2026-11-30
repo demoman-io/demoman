@@ -2,15 +2,15 @@
 
 You write a DemoScript. Demoman runs it in a browser of its own on
 this machine and saves the video on disk; `export` renders that video to an MP4. Every tool answers JSON. A refusal is an error result with
-`reason` (to branch on) and `detail` (a sentence for the
-user); section 7 lists them all.
+`reason`, `next` and `detail`: section 7.
 
 ## 1. Preflight
 
-1. Call `status`; its description lists its answers. `sessions` and `display` can be `{unreadable}`: tell the user why. `accounts` and `secretsFile`: the demo accounts below.
-2. The browser is signed in only where the user ran `npx demoman signin <url>` (`status.sessions` lists them). A demo account records best. A page that sends this browser to sign-in answers `signedOut` with the exact command in `detail`: give it to the user and spend no run until they have, unless a demo account can sign in (below). Only demo accounts: never ask for the user's own password, or type it. A sign-in or sign-up demo is not signing in: when the user asks for one and gives demo values, start the script at that form's page and type them; a password field's text is hidden on disk and in reports.
+1. Call `status`; its description lists its answers. `sessions` and `display` can be `{unreadable}`: tell the user why. `accounts` and `secretsFile`: `recipe({ section: "accounts" })`. `expiry` (the last cleanup): quote it only if `{ failed }` or `{ unreadable }`.
+2. The browser is signed in only where the user ran `npx demoman signin <url>` (`status.sessions` lists them). A demo account records best. A page that sends this browser to sign-in answers `signedOut` with the exact command in `detail`: give it to the user and spend no run until they have, unless a demo account can sign in (`recipe({ section: "accounts" })`). Only demo accounts: never ask for the user's own password, or type it. A sign-in or sign-up demo is not signing in: when the user asks for one and gives demo values, start the script at that form's page and type them; a password field's text is hidden on disk and in reports.
 3. Videos are saved under `<DEMOMAN_HOME, default ~/.demoman>/takes/<id>/`. No telemetry.
 
+<!-- section: accounts -->
 ### Behind a login: demo accounts
 
 `status.accounts` is one of:
@@ -107,21 +107,18 @@ targets. Each entry is
 `{ target, kind, text, value, rect, shown, inFirstViewport }`. Every `target` resolves in a run.
 
 - **Copy a `target` into a step verbatim. Never compose one**, nor
-  translate a name from another tool's accessibility tree: Demoman's roles
-  are not Chrome's.
+  translate a name from another tool's accessibility tree (Demoman's roles
+  are not Chrome's).
 - `landedElsewhere: true` - the app redirected, often to its sign-in page;
-  `landedUrl` says where. A sign-in page: see `session` below. If not a sign-in page (a
+  `landedUrl` says where. If not a sign-in page (a
   trailing slash, `https`, a locale prefix), use `landedUrl` as the
   script's `target`; this snapshot stands.
   `landedElsewhere: null`: the address was unreadable; not an all-clear.
-- `session` - `"saved"`: a session is saved for this site; `"none"`: none
-  is (a public page); `"signedOut"`: the page is a sign-in page,
-  and `sessionDetail` holds the command to give the user (spend no run, or
-  set up a demo account: section 1);
-  `"unchecked"`: `sessionDetail` says why. A plainly sign-in `landedUrl` with `"none"` or
-  `"unchecked"` (an SSO-only page) means the same. Tell the user to run
-  `npx demoman signin <the page to record>`; spend no run. Otherwise on
-  `"unchecked"`, carry on only if `landedUrl` is not a sign-in page.
+- `session` - `"saved"` (saved for this site), `"none"` (a public page), `"signedOut"` (a sign-in page, as section 1 says;
+  `sessionDetail` holds the command) or `"unchecked"` (`sessionDetail` says why; carry on
+  only if `landedUrl` is not a sign-in page). A plainly sign-in `landedUrl`
+  with `"none"` or `"unchecked"` (an SSO-only page) is `"signedOut"`:
+  `npx demoman signin <the page to record>`.
 - `settled: false` - the page was still loading; `settleNote` says what
   remained. Snapshot again before calling something absent.
 - `rect` is in page coordinates; `inFirstViewport`: in view before any
@@ -137,20 +134,9 @@ targets. Each entry is
   (name, text, stableId, kind, value) to narrow. `containsNote`: no match.
 - A snapshot sees only the page as it loads: hidden content is listed; content a click creates (a menu, dialog, results, a new row) is not. To list it, `probe` your script
   cut off after the step that opens it; copy targets from that answer. A probe acts on the app for real: an "Add item"
-  can make a unique target ambiguous in the run; in the Studio an edit saves into the video. `stopped`: a step did not play; fix it as a
-  run's stop with that reason says; probe again.
-
-### Recording a phone demo
-
-1. Call `snapshot` with `device` (`"phone"` or `"tablet"`); copy targets
-   from that answer only.
-2. `run` a script that names the same `device`.
-3. Leave `look.canvas` at `auto` (portrait) or name `9:16`.
-4. No `hover` steps: tap instead.
+  can make a unique target ambiguous in the run; in the Studio an edit saves into the video. `stopped`: a step did not play; do as its `next` says; probe again.
 
 ## 3. Get a script
-
-### A new script (usually: a feature just built)
 
 1. `snapshot` the page the flow starts on.
 2. Write each step with a `target` copied from it.
@@ -160,6 +146,7 @@ targets. Each entry is
    marked. Use one in `look.kit` only if asked for a look.
    `{ "ok": false, "reason": … }`: unreadable; say so, name none.
 
+<!-- section: fromVideo -->
 ### From a video made earlier
 
 `derive(videoId)` answers `{ report, script }`: the video's steps as a script
@@ -195,56 +182,55 @@ re-films the flow's current video from its saved script and current
 value: `derive`, fill, `run`. `invalidScript` (`field` `steps.<i>.do`): a
 verb was changed by hand: `derive`, check it, `run` the draft.
 
-A flow in the repo (.demoman/flows) is rewritten by each run: commit that file with the change. To add one: section 8.
-
 ## 4. Run and read
 
-0. Name the flow first: every run adds a video to one. If the repo has an exported file of it, `flows({ file: <absolute path> })`. Else `flows({ query: "<what the flow shows>" })`; `flows()` lists the repo's. Then `run({ script, flow: { id } })` adds a video; `flow: { new: "<name>" }` starts one. `possibleDuplicate` lists `matches`: use one's `id`, or repeat with `confirmedNew: true` for a different flow. `nameTaken` names the `holder`: use its `id` or another name. The report's `flow` says what was made; `flow.otherRepo`: joined another repo's flow; say so.
+0. Name the flow first: every run adds a video to one. If the repo has an exported file of it, `flows({ file: <absolute path> })`. Else `flows({ query: "<what the flow shows>" })`; `flows()` lists the repo's. Then `run({ script, flow: { id } })` adds a video; `flow: { new: "<name>" }` starts one. The report's `flow` says what was made; `flow.otherRepo`: joined another repo's flow; say so.
 1. `run(script, flow)` answers its report, or `{ "outcome": "stillRunning", "id": … }` after about 50 s; then call `report(id)` until the outcome is not `running` or `stillRunning`. A retry of a run still going, or within 10 min of one that matched and kept its video (same `requestKey`, or none and the same script, `flow` and `project`), records nothing: it answers that run's `id` or report, `repeated` first; no new video, not a run: say so. To record again (the app changed), pass a new `requestKey`.
 2. The report's `outcome`, an error result unless `complete` with no `stopped`:
-   - `refusedBeforeRun` - refused before opening anything; `reason` and `field` name what to fix (section 7).
+   - `refusedBeforeRun` - refused before opening anything: do as `next` says; `field` names where (section 7).
    - `refused` - the replay policy refused; `refused.routes` names the user's move. Tell them.
    - `stopped` - `stopped.at` names the step, `stopped.sentence` why. A `steps[i].pageUrl` on a sign-in page: the app sent this browser to sign in mid-run; tell the user, keep the targets. (Stopped on the site's recorded sign-in page: relabelled `signedOut`; its detail ends "The run itself stopped at script step N: ...".)
    - `complete` - read `verdict`: `verdict.kind` is `"matches"` or `"diverged"`, and `verdict.diverged[]` lists each step the video does not show as the script asked. `still`, the image after the text, is the last frame: the verdict says the actions happened; look at `still` against the brief before you export or run again. `endPage`: the end page's `url`, `text` and `fields`.
-   - In any outcome, a step whose `textHidden` is set typed into a credential field (`"credentialField"`, or `"credentialUnchecked"` if the page could not say): its text is kept nowhere. Re-filming or deriving that video asks for a demo value. `landing`: `startedElsewhere` (where it landed), `unchecked`, `unmarked` or `markerMissed` (a sign-in check not made: tell the user), `protected` (Vercel protection: no sign-in helps). `notStored` with `what: "session"`: the saved session could not be refreshed; tell the user.
+   - In any outcome, a step whose `textHidden` is set typed into a credential field (`"credentialField"`, or `"credentialUnchecked"` if the page could not say): its text is kept nowhere. Re-filming or deriving that video asks for a demo value. `landing`: `startedElsewhere` (where it landed), `unchecked`, `unmarked` or `markerMissed` (a sign-in check not made: tell the user), `protected` (Vercel protection: no sign-in helps). `notStored`: `what: "session"`, the saved session could not be refreshed: tell the user; `what: "video"`, nothing saved (`provenance.videoId` is null): quote its `error`.
    - `threw` - a fault in the run; report `error`.
    - Then read `frames.degradations` and `frames.storageRefused`, about the video (`surfaceMismatch`: wrong-size frames; `dragPictureMissing`: a drag's item jumps) or refresh screens (`step*`, `requestNotWaited`), not the script. `notDragged`: a drag did nothing; `verdict.diverged` lists it. Name them to the user; spend no run. `clickUnconfirmed`: a click may not have reached its target; `frames.unconfirmedClicks` names each step and why; check the video before saying so.
-   - A re-film's report has `rerecord`: `from` (the old video), `notes` (as `report.skeleton` above; `stepDropped` with `why` `actionGone` or `neverPerformed`; `migrated`, `trimClampedToStep`, `zoomNotWritten`: a `sentence`) and `notCarried` (each `removed`, `split`, mask, hold, gap or trim the old video had and the new one lacks, and each zoom added or moved in the editor, `zoom`; others are remade from clicks). Name each to the user; a mask not carried may show what the old video hid.
-3. **Read the video.** The report carries `video` and `recording`. Read `video.summary` first (counts: `inside`, `atEdge`, `cutOff`, `outOfFrame`, `strayArrival`, `detour`, `longStill`), then `video.steps[i].framing.label`, and `video.journeys[j].arrival` / `.detour` for the cursor.
+   - A re-film's report has `rerecord`: `from` (the old video), `notes` (as `report.skeleton` in `recipe({ section: "fromVideo" })`; `stepDropped` with `why` `actionGone` or `neverPerformed`; `migrated`, `trimClampedToStep`, `zoomNotWritten`: a `sentence`) and `notCarried` (each `removed`, `split`, mask, hold, gap or trim the old video had and the new one lacks, and each zoom added or moved in the editor, `zoom`; others are remade from clicks). Name each to the user; a mask not carried may show what the old video hid.
+3. **Read the video.** Read `video.summary` first (counts: `inside`, `atEdge`, `cutOff`, `outOfFrame`, `strayArrival`, `detour`, `longStill`), then `video.steps[i].framing.label`, and `video.journeys[j].arrival` / `.detour` for the cursor.
    - **Which script step a video step is:** `video.steps` lists the video's actions, and a `pause` makes no action. Match `steps[k].actionId` to `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
    - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`, `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise `video.steps[i].unknown`, `video.noCursor: true`.
+   - `returnsPanned` lists each zoom whose planned return was drawn as a pan because the video had no room for it, with its `step`. Add a `pause` before that step to make room.
+   - `cameraUnchecked` says the zooms could not be checked when the video was saved; the video is unchanged. Not the script's to fix: spend no run on it.
    - `video.pacing: "planned"`: `plannedMs` is its length before trim, `recordedMs` how long it ran. `video.unplacedBeats`: pauses played as recorded, named in `frames.unplacedBeats[].step`.
    - `dialogs` lists each dialog answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
    - `recording` is `{ "unavailable": … }` or `{ recordingVideoId, steps[], notInRecording[] }`: the run against the video a derived script came from.
 
-   | Finding | Whose | The move |
-   | --- | --- | --- |
-   | `cutOff`, `outOfFrame` | the script | add a `scrollTo` on that element before the step |
-   | `atEdge` | the script, if a run remains | as above; else leave it |
-   | `longStill` beyond what a `pause` asked for | Demoman | leave it; keep the steps |
-   | `opening` long | the script | add `trim.start` |
-   | `zoomNotes` | the script | set that click's `zoom` |
-   | `trimNotes` | the script | name another step in `trim` |
-   | stray arrival, `detour`, `zoomDefault` | Demoman | leave it |
-   | drift from the earlier video | the app | report it |
-
-   A finding that is Demoman's earns no run and is not passed on (the user can change it in the Studio). A step's `roomMs` is pacing, not a stall.
+   The script's findings: `cutOff`, `outOfFrame`: add a `scrollTo` on that element before the step; `atEdge`: the same if a run remains, else leave it; `opening` long: add `trim.start`; `zoomNotes`: set that click's `zoom`; `trimNotes`: name another step in `trim`. Demoman's, to leave: `longStill` beyond what a `pause` asked for (keep the steps), a stray arrival, `detour`, `zoomDefault`. Drift from the earlier video is the app's: report it. A finding that is Demoman's earns no run and is not passed on (the user can change it in the Studio). A step's `roomMs` is pacing, not a stall.
 4. Tighten a step whose `candidates` is above 1 or whose `strategy` is weaker than the target you named. `foundWeaker` names each anchor (`steps[k].anchorId`, or a drag's end) the page changed under mid-step: check the video shows it.
 
 **Stop after three runs**, done or not, then export: each drives the
-user's real app. A video zooms on every click and starts from `look.kit`, else the
-user's default brand kit; a derived draft keeps its video's branding. `look.branding` says where it came from: `script`,
-`kit` (`look.kit.name` says which), `defaultKit`, or `defaults`. A non-null `look.brandKitError` (default kit unreadable),
-`look.wallpaperError` (its image) or `size.error` goes into your hand-back.
+user's real app. A video zooms on every click; a derived draft keeps its video's branding. `look.branding` says where it came from: `script`,
+`kit` (`look.kit.name` says which), `defaultKit`, or `defaults`.
 
 ## 5. Export and hand back
 
-1. `export(videoId)` with the accepted run's `provenance.videoId`. It answers the export report, or `stillRunning` with an `id`; then call `report(id)` until the outcome is none of `exporting`, `stillRunning`; any other but `saved` is an error result. `fileType`, only if asked: `mp4` (default), `gif` or `stills`. An MP4 follows Settings (unset: ~1 MB/s); `quality: "full"` is largest. `maxMB: 9.5` fits GitHub's 10 MB drag-in, or says it could not. A GIF is as wide as fits 10 MB (`warnings.gifSize`: how wide, which widths were refused); one over 10 MB at its narrowest says so: offer the MP4. Stills take optional `stills: { width, zoom }`; by default a still is the whole window, up to 2560 px wide. `width` is px (320-3840) or `"native"`, the video's own size; `zoom` is `"none"` or `"step"`, which frames each step as the video zooms on it, all the way in. Only when asked.
-2. `saved` - the file is at `file.path`, absolute: in `status.exportsTo`. For `stills`, the answer carries `folder: { path, files }` instead of `file`: give the user `folder.path`; `warnings.unplacedStills` lists steps with no still. `summary` is one sentence: what was saved and what was asked for but is missing (a logo, motion, a still, an edit). `warnings` holds more: Demoman's calls (`zooms`, `detailViolations`, a size cap's `steps`, a GIF's widths, `targetCheck`): not the user's to act on: do not pass them on. None is the script's. Except `wallpaperWarning.sentence` (wallpaper left out: plain gradient; or will look soft): quote it. `warnings.editedSinceRecorded` lists steps whose `scene.json` no longer matches the frames; the summary names the re-film (`run({ flow: { id } })`; `derive` then `run` if a verb changed). Re-record only on request. `untagged` and `taggedWithoutCommit` warnings: not the user's. `links` holds one-click actions, each only where it works: `studio`, `file` and `copy` (to the clipboard; none for stills). `linksError`, set instead, says why: tell the user.
+1. `export(videoId)` with the accepted run's `provenance.videoId`. It answers the export report, or `stillRunning` with an `id`; then call `report(id)` until the outcome is none of `exporting`, `stillRunning`; any other but `saved` is an error result. `fileType`, only if asked: `mp4` (default), `gif` or `stills`. An MP4 follows Settings (unset: ~1 MB/s); `quality: "full"` is largest. `maxMB: 9.5` fits GitHub's 10 MB drag-in, or says it could not. A GIF is as wide as fits 10 MB (`warnings.gifSize`: how wide, which widths were refused); one over 10 MB at its narrowest says so: offer the MP4. Stills take `stills: { width, zoom }`, only when asked: `width` is px (320-3840) or `"native"`, the video's own size (absent: the whole window, up to 2560 px wide); `zoom` is `"none"` or `"step"`, framing each step as the video zooms on it, all the way in.
+2. `saved` - the file is at `file.path`, absolute, in `status.exportsTo`; for `stills`, `folder: { path, files }` instead: give the user `folder.path` (`warnings.unplacedStills`: steps with no still). `summary` is one sentence: what was saved and what was asked for but is missing (a logo, motion, a still, an edit). `warnings` holds Demoman's calls (`zooms`, `detailViolations`, a size cap's `steps`, a GIF's widths, `targetCheck`, `untagged`, `taggedWithoutCommit`): not the user's to act on: do not pass them on; none is the script's. Except `wallpaperWarning.sentence` (wallpaper left out: plain gradient; or will look soft): quote it. `warnings.editedSinceRecorded` lists steps whose `scene.json` no longer matches the frames; the summary names the re-film (`run({ flow: { id } })`; `derive` then `run` if a verb changed); re-record only on request. `links` holds one-click actions, each only where it works: `studio`, `file` and `copy` (to the clipboard; none for stills); `linksError`, set instead, says why.
 3. `renderFailed` - export **once** more; never re-run the script. `saveFailed` - its `error` names the folder and why it cannot be written: tell the user; export again only once fixed. A stills export that stopped partway carries `partial: { folder, written, notWritten }`; those `written` are whole PNGs.
-4. `pathUnknown`, `refusedBeforeExport` or `threw` - quote `detail` or `error`; do not retry.
+4. `refusedBeforeExport` - do as `next` says. `pathUnknown` or `threw` - quote `detail` or `error`; do not retry.
 5. An export is not one of the three runs.
 
+Hand back, on `saved`, two lines and nothing else: the `summary` as it is,
+then the `links` as markdown links on one line, in this order, only
+those present: `[Open in Studio](links.studio) · [<file name>](links.file) · [Copy video](links.copy)` (`Copy GIF` for a GIF). Add a line only for a non-null `look.brandKitError` (default kit unreadable),
+`look.wallpaperError` (its image), `size.error`, `linksError`, or what you could not fix. Any other
+outcome: quote its `error` or `detail`.
+
+When the `studio` tool is listed and there is no `links.studio`, **offer**
+it; never open it unasked. `studio({ videoId })` opens a window to edit and export.
+`{ outcome: "opened", videoId?, note? }`: say it is open; quote `note`.
+Studio exports go to the Export folder (Settings).
+
+<!-- section: pullRequests -->
 ### Pull requests
 
 Before opening a PR, read `status.pullRequests` (`project` for
@@ -263,17 +249,6 @@ until the outcome is not `attaching` or `stillRunning`; any other but `attached`
 `export({ videoId, maxMB: 9.5 })` and give the user its `file.path` to drag
 into the PR, saying why. On `uploadRefused` or `prNotFound`, do as `detail` says. On `partial` or `unconfirmed`, do not
 post again; tell the user to check the PR. Other reasons: section 7. An unsaved export answers as `export` does.
-
-Hand back, on `saved`, two lines and nothing else: the `summary` as it is,
-then the `links` as markdown links on one line, in this order, only
-those present: `[Open in Studio](links.studio) · [<file name>](links.file) · [Copy video](links.copy)` (`Copy GIF` for a GIF). Add a line only for `look.brandKitError`,
-`look.wallpaperError`, `size.error`, `linksError`, or what you could not fix. Any other
-outcome: quote its `error` or `detail`.
-
-When the `studio` tool is listed and there is no `links.studio`, **offer**
-it; never open it unasked. `studio({ videoId })` opens a window to edit and export.
-`{ outcome: "opened", videoId?, note? }`: say it is open; quote `note`.
-Studio exports go to the Export folder (Settings).
 
 ## 6. The format
 
@@ -295,15 +270,11 @@ Studio exports go to the Export folder (Settings).
 ```
 
 ```json
-{"name": "Move a card", "target": "https://app.example.com/board",
- "steps": [{ "do": "drag", "from": { "on": { "text": "Card A" } }, "to": { "on": { "text": "Done" } } }]}
-```
-
-```json
-{"name": "Search", "target": "https://app.example.com/",
+{"name": "Find a card and move it", "target": "https://app.example.com/board",
  "steps": [
    { "do": "type", "into": { "role": "searchbox", "name": "Search" }, "text": "invoices" },
-   { "do": "press", "key": "Enter" }
+   { "do": "press", "key": "Enter" },
+   { "do": "drag", "from": { "on": { "text": "Card A" } }, "to": { "on": { "text": "Done" } } }
  ]}
 ```
 
@@ -312,7 +283,7 @@ Studio exports go to the Export folder (Settings).
   `{ "text" }` or `{ "treePath" }`. Two in one target is refused. Copy them
   from `snapshot` or a derived draft. A `treePath` is a position in the
   page: it breaks when the structure does.
-- **Verbs:** `click` (optional `at: { x, y }`, a spot in the box, 0–1, as drag's; absent is the centre; `button: "right"`; `clicks: 2|3`, not with a right click; `holding: "Shift"`, no `Ctrl`; a phone or tablet refuses all three; `dialog`: `"accept"` | `"dismiss"` | `{ "text" }` answers a dialog the click opens, absent is OK, `text` fills a `prompt()`), `type` (replaces the field's contents), `hover`,
+- **Verbs:** `click` (optional `at: { x, y }`, as drag's; absent is the centre; `button: "right"`; `clicks: 2|3`, not with a right click; `holding: "Shift"`, no `Ctrl`; a phone or tablet refuses all three; `dialog`: `"accept"` | `"dismiss"` | `{ "text" }` answers a dialog the click opens, absent is OK, `text` fills a `prompt()`), `type` (replaces the field's contents), `hover`,
   `scrollTo`, `waitFor` (`until`: `visible` | `hidden`; `opacity: 0` or
   `visibility: hidden` is hidden), `waitForLoad`, `pause` (`ms`), `press` (`key`: `Enter` | `Tab` | `Escape` |
   `Backspace` | `Delete` | `ArrowUp` | `ArrowDown` | `ArrowLeft` | `ArrowRight` |
@@ -324,9 +295,9 @@ Studio exports go to the Export folder (Settings).
   the element's top edge once scrolled; absent is centred.
 - `viewport` absent means the flow's recorded size, or this screen's on a first run. Leave `viewport` out unless the user asked.
 - `device` is `"phone"` (393x852) or `"tablet"` (820x1180). Name a device or a
-  `viewport`, not both. A device has no hover: `hover` is refused. `look` takes `branding` or `kit`, plus `cursor`, `canvas` and
+  `viewport`, not both. A phone demo: `snapshot` with the script's `device` and copy targets from that answer only; leave `look.canvas` at `auto` (portrait) or name `9:16`; no `hover` (refused): tap instead. `look` takes `branding` or `kit` (not both), plus `cursor`, `canvas` and
   `motion`; absent is the user's default brand kit. `kit` names one of
-  `snapshot`'s `kits`; not both. An unknown key in `look` is refused and named. A
+  `snapshot`'s `kits`. An unknown key in `look` is refused and named. A
   `branding` is the whole of one: `background`, `logo` (or `null`) and
   `padding`, the margin as a fraction of the frame's shorter side (0 to
   0.2; left out is 0.12); a missing `background` or `logo` is refused.
@@ -341,83 +312,15 @@ Studio exports go to the Export folder (Settings).
   that is not `http(s)`; a `click` whose `button` is not `"right"`.
 - No branching, loops or assertions. Add `pause` only where a viewer must read.
 
-## 7. Every reason
+## 7. Refusals
 
-`probe` can answer any reason `snapshot` can, and `run`'s `refusedBeforeRun` ones. Where: ¹ in `refusedBeforeRun`, `refusedBeforeExport` or `refusedBeforeAttach`; ² in `stopped.reason`, or `notAttached` for `attach`.
-
-| Reason | Where | What it means, and the move |
-| --- | --- | --- |
-| `browserMissing` | `snapshot`, `run`¹, `studio` | Demoman's browser or libraries are missing; `detail` gives the command. Ask the user to run it, then retry. |
-| `unsupportedPlatform` | `snapshot`, `run`, `export` | This machine cannot record (arm64 Linux, other OSes); quote `detail`. |
-| `sessionUnreadable` | `snapshot`, `run`¹ | A saved session could not be read, or others can read it; `detail` names the fix. Tell the user. |
-| `sessionNotLoaded` | `snapshot`, `run`¹ | The browser refused the saved sessions; `detail` says why. Tell the user to run `npx demoman signin` again there. |
-| `signInFailed` | `snapshot`, `run`¹ | Signed in as the account, the page still showed sign-in, or a step could not run; `detail` says where. It tried once. Fix the account's steps or secret, or tell the user; never rerun unchanged. |
-| `secretMissing` | `snapshot`, `run`¹, `ci` | No `DEMOMAN_SECRET_NAME` for a `{secret:NAME}` in the environment (unused through `project`) or `.demoman/secrets.env`; `detail` names both. Write one (section 1) or ask the user; `ci`: give the person `command`. |
-| `secretTooShort` | `snapshot`, `run`¹, `ci` | Secret `NAME` is under 8 characters. Write a longer one; `ci`: give the person `command`. |
-| `secretUnbound` | `snapshot`, `run`¹ | `DEMOMAN_SECRET_NAME` has no valid `DEMOMAN_SECRET_NAME_ORIGIN` beside it; `detail` names the line and site. Nothing typed. Add it to `secrets.env` for an account you made; else tell the user. |
-| `secretOffOrigin` | `snapshot`, `run`¹ | A secret was about to be typed off its site (a sign-in page off the site's origin, or `_ORIGIN` naming another); `detail` names both. Nothing typed. Check the account's site and `goto`; tell the user. |
-| `secretsFileNotIgnored` | `snapshot`, `run`¹ | Git does not ignore `.demoman/secrets.env`, so it was not read. Add it to `.gitignore` (`detail` says the line), or untrack it. |
-| `secretsFileInvalid` | `snapshot`, `run`¹ | A line of `.demoman/secrets.env` is not `DEMOMAN_SECRET_NAME=value`, a comment or blank; `detail` gives the line. Fix it. |
-| `accountsInvalid` | `snapshot`, `run`¹ | `.demoman/accounts.json` is malformed or breaks a rule; `detail` names it. Fix it. |
-| `unknownAccount` | `snapshot`, `run`¹ | The script names an account the site lacks, or none and the site has no `default`; `detail` lists the accounts. Name one, or add it (section 1). |
-| `invalidProject` | `snapshot`, `run`¹, `attach` | `project` is not an absolute folder path. Fix it or omit it. |
-| `settingUnreadable` | `run`¹, `probe` | `.demoman/config.json` holds a `recordingFrameRate` that is not 30 or 60; `detail` names the file. Fix it. |
-| `ghMissing`, `ghOutdated`, `ghSignedOut`, `notGitHub`, `prNotFound`, `prUnreadable` | `attach`¹, `ci` | `gh` is missing, too old or signed out; not a GitHub remote; no such PR, or GitHub did not answer. Nothing posted; do as `detail` says. |
-| `invalidAttach` | `attach`¹ | The call is malformed; `detail` says how. Fix it. |
-| `uploadRefused` | `attach`² | GitHub refused the video. Retry as the Pull requests text says. |
-| `partial` | `attach`² | `gh` failed but the video is on the PR; do not post again. |
-| `unconfirmed` | `attach`² | Unknown what landed. Do not post again; tell the user to check the PR. |
-| `copyFailed` | `attach`² | The video could not be copied; nothing posted. Hand the user the capped export. |
-| `windowDidNotOpen` | `snapshot`; `run`¹; `studio` | Retry once, unless `detail` says no display. |
-| `studioDidNotStart` | `studio` | `detail` quotes the end of `~/.demoman/studio.log`. Tell the user, quoting it. |
-| `alreadyRunning` | `snapshot`, `probe`, `run`, `derive` | A run, probe, snapshot or export is in progress. `report(id)` it; retry when it settles. |
-| `requestKeyReused` | `run` | That `requestKey` ran another script; nothing ran. Use a new one. |
-| `busy` | `export`¹ | A run, probe or snapshot is in progress; `report(id)` it first. |
-| `browserSilent` | `status`, `flows`, `derive`, `report` | No answer in about 50 s. Call `status` once; if again, tell the user. From `report` the run may still be going: call it again. |
-| `libraryUnreadable` | `flows`, `studio` | Report it. |
-| `libraryUnwritable` | `run` (in `notStored`) | Not a `reason`: `notStored` has `{ "what": "video", "error": … }`; `provenance.videoId` is null. Nothing saved; quote the `error`. |
-| `unknownRun` | `report` | This server never issued that id, or let it go (it keeps the last 50 finished; ids die with a restart). |
-| `noReport` | `report` | No report for that id: this server keeps only its latest; `detail` says which. Do not rerun. |
-| `notAnObject` | `run` | The script is not a JSON object. |
-| `invalidScript` | `run` | The schema refused the script; `field` names where. |
-| `unfilledHoles` | `run` | A derived draft still has holes (section 3); also a re-film of a video that did not keep a value. |
-| `flowRequired` | `run`¹ | No `flow` was given. Find one (section 4), or pass `{ new }`. |
-| `possibleDuplicate`, `nameTaken` | `run`¹ | A similar flow exists (`matches`) or the name is taken (`holder`). Section 4. |
-| `repoFlowNameTaken`, `duplicateFlow`, `repoFlowUnreadable` | `run`¹; the first two also `flows` with `file` | Repo flows: this library has another flow with that name (`detail` gives the `join-flow` command to tell the user); two files in `.demoman/flows` (or the old folder) name one flow (delete one); a file there will not read (`detail` names it and the fix). |
-| `flowNotFound` | `run`¹ | No flow has that `id`; call `flows`. |
-| `wrongIdKind` | any | Wrong kind of id; see `detail`. |
-| `flowUnreadable`, `flowUnwritable` | `run`¹, `flows` | The flow records could not be read or written; quote `detail`. Nothing recorded. |
-| `noTag`, `unknownFlow`, `fileNotFound` | `flows` | No Demoman tag; its flow is not in this library; no file there. Use `query`. |
-| `invalidArgs` | any | `file` with `query`, not absolute; an old name (`video`, `takeId`): `detail` gives the new. |
-| `videoExpired` | `export`¹ | The video's frames expired: `run({ flow: { id } })`, then export. |
-| `failed` | `status` (`expiry`) | Not a refusal: `expiry` is the last cleanup; say nothing unless `{ failed }` or `{ unreadable }`: quote it. |
-| `nothingToRerecord` | `run`¹ | The video has no step left that acts; tell the user. |
-| `unknownKit` | `run`¹ | `look.kit` names no kit, or an unreadable one; `detail` lists the kits. Fix it from `snapshot`'s `kits`, or ask the user. |
-| `kitsUnreadable` | `run`¹ | The kits file would not read, so `look.kit` went unchecked. Quote `detail`; keep the name. |
-| `wallpaperUnreadable` | `run`¹ | The image would not open. Quote `detail`; fix or drop `look.branding`/`look.kit`. |
-| `invalidDevice` | `snapshot` | `device` is no phone or tablet Demoman has; `detail` lists them. |
-| `deviceFailed` | `snapshot`, `run` | The device could not be emulated; nothing listed or recorded. Tell the user `detail`; do not run again. |
-| `nonHttpTarget` | `run`, `snapshot` | The target or url is not `http(s)`, or its host contains `*`. |
-| `invalidFileType` | `export`¹ | Not answered: the schema takes only `mp4`, `gif`, `stills`. |
-| `invalidStillsOptions` | `export`¹ | `stills` was given for an MP4 or GIF, or breaks section 5's width or zoom; `detail` says which. Fix the call. |
-| `invalidQuality`, `invalidMaxMB` | `export`¹, `attach` | Only `quality` or `maxMB` given for a GIF or stills; the schema rejects a bad value first. |
-| `noVideoId`, `noFrames` | `export`¹ | No video id; no frames to render. |
-| `videoNotFound`, `videoUnreadable` | `export`¹, `run` re-film ¹, `studio` (`videoNotFound`: call `flows`) | No such video; it could not be read (or, for `run`, built into a script). |
-| `unresolvedAnchor`, `anchorNotRendered`, `waitTimeout` | `run`² | The target was not there in the 10 s a step waits, or a `waitFor`/`waitForLoad` timed out. Check it against a `snapshot` and the step before; `scrollTo` first in a long list. A `detail` naming a closed shadow root: pick a target outside it. |
-| `ambiguousAnchor`, `anchorDrifted` | `run`² | Several matched, or a lookalike: name the target exactly. |
-| `anchorFrameMismatch`, `anchorUnreachable`, `occlusionTimeout` | `run`² | `anchorFrameMismatch`: its frame changed; pick another target. The others are not the script (unmeasurable, or window covered): run again once. |
-| `pageWentElsewhere`, `unperformableStep` | `run`² | The app left the page unasked (sign-in expired, or a missing `waitForLoad`); or the step asks the impossible. |
-| `dragEndOutOfView`, `dragNoDistance` | `run`² | A drag's end was off screen (a drag cannot scroll), or on its start. Fix the script. |
-| `dialogNotOpened`, `dialogAnswerUnfit` | `run`² | The click's `dialog` opened none, or its answer did not fit (an alert has only OK, only a prompt gets text; for that one the run answered OK). Click what asks, or drop `dialog`. |
-| `clickNotDelivered` | `run`² | The browser put a click elsewhere than sent; `stopped.detail` says where. Not the script's fault: run again (it counts); tell the user if it repeats. |
-| `signedOut` | `run`² | The app sent this browser to sign-in. Nothing kept; not a script fault. Give the user the command in `stopped.detail`; run once they have. As an account the detail says if Demoman signed in again; repeat only if it did. |
-| `windowClosed` | `run`² | `--headed` only: the window closed mid-run; the script is fine. Ask the user to leave it open; run once more. In an export it answers `renderFailed`; export again. |
-| `pageDidNotLoad` | `snapshot`, `probe` stop | The url did not load. Ask whether the app runs there; spend no run. |
-| `pageSilent` | `snapshot` | The page never answered. Call once more; if again, the page blocked Demoman: tell the user. |
-| `pageFaulted`, `snapshotThrew`, `probeThrew` | `snapshot`, `probe` | The page threw, or a fault; quote `detail`. |
-| `portFailure` | `probe` | The browser gave way, not the script. Probe once more; quote `detail` if it repeats. |
-| `notInRepo`, `outsideRepo`, `outputTaken`, `logoUnreadable`, `handSignIn`, `cannotRefilm`, `keepRefused`, `exportFailed`, `repoFlowUnwritable` | `add`, `ci` | `detail`: what was written, the fix. |
-| `checkNeedsPerson`, `appInvalid`, `appOriginMismatch`, `appUnknown`, `appHoles`, `appInstallFailed`, `appStartExited`, `appNeverAnswered`, `appServiceFailed`, `appPortTaken`, `appDockerMissing`, `appNowInFuture`, `appNowTooOld`, `appNowNotPinned`, `checkoutFailed`, `noRepoFlow`, `refreshFailed`, `checkThrew`, `alreadySetUp`, `setupPrOpen`, `setupBranchExists`, `noRepoFlows`, `noRelease`, `noDeployment`, `routeRefused`, `githubUnreadable`, `noSetupBranch`, `secretsUnknown`, `secretsUnreadable`, `workflowRefused`, `filesUnreadable`, `setupUnreadable`, `secretRefused`, `actionsRefused`, `actionsUnknown`, `prFailed` | `ci` | `detail`: what was done, the fix. |
+Every refusal carries `reason` (to branch on), `next` (your move) and
+`detail` (what happened, for the user): do what `next` says and tell the
+user `detail`. It is the whole answer, or in a report's `refusedBeforeRun`,
+`refusedBeforeExport`, `refusedBeforeAttach` (before anything opened),
+`stopped.reason` (a run's or probe's step) or `notAttached`. `probe` can answer any reason `snapshot` can, and
+`run`'s `refusedBeforeRun` ones.
+`recipe({ section: "reasons" })` lists every reason and its next move.
 
 ## 8. Repo flows and CI
 
@@ -426,4 +329,5 @@ signs in, its demo account's files. `ci`
 sets up CI for them, acting only on `confirmed: true` after the person
 agreed to the plan's `lines`. Never ask for a secret: give the person
 `command`. After pushing a fix to `demoman/setup`, `ci({ watch: true })`;
-at `gaveUp`, hand back.
+at `gaveUp`, hand back. A flow in the repo (.demoman/flows) is rewritten by
+each run: commit that file with the change.
