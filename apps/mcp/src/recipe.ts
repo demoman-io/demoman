@@ -57,10 +57,21 @@ export function bookOf(
   for (let i = 0; i < lines.length; i++) {
     const name = MARKER.exec(lines[i] as string)?.[1];
     if (name === undefined) {
+      // A misspelt marker would otherwise be served in the core as text.
+      if (/^<!-- section/.test(lines[i] as string)) {
+        throw new Error(
+          `line ${i + 1} looks like a section marker but is not one: ${lines[i]}`,
+        );
+      }
       core.push(lines[i] as string);
       continue;
     }
-    if (!SECTIONS.includes(name as SectionName) || name === "reasons") {
+    if (name === "reasons") {
+      throw new Error(
+        'the recipe marks the section "reasons", which is generated from MOVES and takes no marker',
+      );
+    }
+    if (!SECTIONS.includes(name as SectionName)) {
       throw new Error(`the recipe marks a section "${name}", which is not one`);
     }
     if (name in cut) throw new Error(`the recipe marks "${name}" twice`);

@@ -67,16 +67,11 @@ describe("every refusal carries next", () => {
     const answered = [
       ...reasonsInCode(CLI_SOURCES),
       ...CLI_TOOL_REASONS,
-      ...stops.filter(
-        (k) =>
-          ![
-            "mutating",
-            "cancelledByAuthor",
-            "redactedWithoutReplacement",
-            "debuggerUnavailable",
-            "noActions",
-          ].includes(k),
-      ),
+      // Every stop reason but two can be a CLI run's stopped.reason.
+      // `mutating`: play.ts passes mayReplay: true, so the walk never stops
+      // there. `cancelledByAuthor`: only the Studio's Runs panel cancels, and
+      // no CLI code emits it.
+      ...stops.filter((k) => !["mutating", "cancelledByAuthor"].includes(k)),
     ]
       // `failed` is status.expiry's field, not a refusal (recipe section 1).
       .filter((r) => !TERMINAL_REASONS.includes(r) && r !== "failed")
@@ -124,16 +119,6 @@ describe("every refusal carries next", () => {
           stopped: { at: 1, reason: "waitTimeout", detail: "d" },
         },
         ["stopped"],
-      ],
-      [
-        "run",
-        "a run that was refused",
-        {
-          provenance: { takeId: "t" },
-          outcome: "refused",
-          refused: { reason: "invalidScript", detail: "d" },
-        },
-        ["refused"],
       ],
       [
         "export",
@@ -206,6 +191,39 @@ describe("every refusal carries next", () => {
     }
   });
 
+  // Red if `refused` goes back into nextInside: moveFor would answer it with
+  // the fallback, "tell the user `detail`", of a refusal that has `routes`.
+  it("a run report's refused is not given a next that names a detail it lacks", async () => {
+    const call = await serving(
+      ok({
+        provenance: { takeId: "t" },
+        outcome: "refused",
+        refused: { reason: "settingOff", routes: [] },
+      }),
+    );
+    const said = await call("run", {
+      script: {},
+      flow: { id: "11111111-1111-1111-1111-111111111111" },
+    });
+    expect(said.refused).toEqual({ reason: "settingOff", routes: [] });
+  });
+
+  it("a probe that arrived signed out carries next naming the accounts section", async () => {
+    const call = await serving(
+      ok({
+        url: "u",
+        session: "signedOut",
+        sessionDetail: "d",
+        stopped: null,
+      }),
+    );
+    const said = await call("probe", { script: {} });
+    expect(Object.keys(said).indexOf("next")).toBe(
+      Object.keys(said).indexOf("session") + 1,
+    );
+    expect(said.next).toContain('recipe({ section: "accounts" })');
+  });
+
   it("a signedOut snapshot carries next naming the accounts section", async () => {
     const call = await serving(
       ok({ url: "u", session: "signedOut", sessionDetail: "d" }),
@@ -227,6 +245,14 @@ describe("every refusal carries next", () => {
       expect(MOVES[reason], reason).toBeDefined();
       has(MOVES[reason] as string, pins);
     }
+  });
+
+  // Red if nameTaken shares possibleDuplicate's move again: confirmedNew
+  // lifts a duplicate, never a taken name.
+  it("nameTaken has its own move, which does not offer confirmedNew", () => {
+    expect(MOVES.nameTaken).not.toBe(MOVES.possibleDuplicate);
+    expect(MOVES.nameTaken).not.toContain("confirmedNew: true");
+    expect(MOVES.possibleDuplicate).toContain("confirmedNew: true");
   });
 
   it("a reason with no move says so", () => {

@@ -35,7 +35,7 @@ export const MOVES: Readonly<Record<string, string>> = {
     "sessionNotLoaded",
   ),
   ...move(
-    `${ACCOUNTS} The sign-in tried once: fix the account's steps or secret, or tell the user; never rerun unchanged.`,
+    `${ACCOUNTS} The sign-in tried once, and the page still showed sign-in or a step could not run: fix the account's steps or secret, or tell the user; never rerun unchanged.`,
     "signInFailed",
   ),
   ...move(
@@ -47,11 +47,11 @@ export const MOVES: Readonly<Record<string, string>> = {
     "secretTooShort",
   ),
   ...move(
-    "Nothing was typed. Add the missing `DEMOMAN_SECRET_NAME_ORIGIN` line to `secrets.env` for an account you made; else tell the user.",
+    "Nothing was typed: `detail` names the line and site. Add the missing `DEMOMAN_SECRET_NAME_ORIGIN` line to `secrets.env` for an account you made; else tell the user.",
     "secretUnbound",
   ),
   ...move(
-    "Nothing was typed. Check the account's site and the script's `goto`; `detail` names both. Tell the user.",
+    "Nothing was typed: a sign-in page off the site's origin, or an `_ORIGIN` naming another. Check the account's site and the script's `goto`; `detail` names both. Tell the user.",
     "secretOffOrigin",
   ),
   ...move(
@@ -67,7 +67,7 @@ export const MOVES: Readonly<Record<string, string>> = {
     "accountsInvalid",
   ),
   ...move(
-    `${ACCOUNTS} \`detail\` lists the accounts: name one, or add it.`,
+    `${ACCOUNTS} The script names an account the site lacks, or none was named and the site has no default; \`detail\` lists the accounts: name one, or add it.`,
     "unknownAccount",
   ),
   ...move(
@@ -133,7 +133,7 @@ export const MOVES: Readonly<Record<string, string>> = {
     "libraryUnreadable",
   ),
   ...move(
-    "Nothing was saved: quote `detail` to the user. The video's `provenance.videoId` is null.",
+    'Nothing was saved: it comes as `notStored: {what: "video", error}`, not a `detail`; quote the `error` to the user. The video\'s `provenance.videoId` is null.',
     "libraryUnwritable",
   ),
   ...move(
@@ -162,8 +162,11 @@ export const MOVES: Readonly<Record<string, string>> = {
     "flowRequired",
   ),
   ...move(
-    "A similar flow exists (`matches`) or the name is taken (`holder`). Reuse the flow with `{ id }`, or pass `confirmedNew: true` if it is a different flow, or choose another name.",
+    "A similar flow exists (`matches`). Reuse the flow with `{ id }`, or pass `confirmedNew: true` if it is a different flow, or choose another name.",
     "possibleDuplicate",
+  ),
+  ...move(
+    "A flow already has that name (`holder`). Use `holder`'s id as `{ id }`, or choose another name; `confirmedNew` does not lift it.",
     "nameTaken",
   ),
   ...move(
@@ -272,7 +275,7 @@ export const MOVES: Readonly<Record<string, string>> = {
     "dragNoDistance",
   ),
   ...move(
-    "The click's `dialog` opened none, or its answer did not fit (an alert has only OK, only a prompt gets text). Click what asks, or drop `dialog`.",
+    "The click's `dialog` opened none, or its answer did not fit (an alert has only OK, only a prompt gets text; for `dialogAnswerUnfit` the run answered OK). Click what asks, or drop `dialog`.",
     "dialogNotOpened",
     "dialogAnswerUnfit",
   ),
@@ -301,6 +304,18 @@ export const MOVES: Readonly<Record<string, string>> = {
     "pageFaulted",
     "snapshotThrew",
     "probeThrew",
+  ),
+  ...move(
+    "The script is not at fault: a typed value was withheld (a credential field or secret-shaped value) with no demo-safe replacement. Give it one in the Studio's Replace on-screen text, then run again.",
+    "redactedWithoutReplacement",
+  ),
+  ...move(
+    "The script has no step that acts on the page. Add one and run again.",
+    "noActions",
+  ),
+  ...move(
+    "The debugger could not attach to the replay tab: ask the user to close DevTools on it, then run again.",
+    "debuggerUnavailable",
   ),
   ...move(
     "The browser gave way, not the script. Probe once more; quote `detail` if it repeats.",

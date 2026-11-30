@@ -46,7 +46,8 @@ afterEach(() => {
  *  answer and in the objects a report nests one in. */
 const moved = <T extends Record<string, unknown>>(v: T): T => {
   const out: Record<string, unknown> = { ...withNext(v) };
-  for (const k of ["stopped", "refused", "export"]) {
+  // `refused` is left out: tools.ts gives it no `next` (see served()).
+  for (const k of ["stopped", "export"]) {
     const n = out[k];
     if (typeof n === "object" && n !== null && !Array.isArray(n)) {
       out[k] = moved(n as Record<string, unknown>);

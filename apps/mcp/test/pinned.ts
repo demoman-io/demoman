@@ -14,6 +14,7 @@ export type Pin =
   | { from: string | RegExp; to?: string; has: Array<string | RegExp> };
 
 export const P = {
+  cameraUnchecked: /`cameraUnchecked`[^\n]*spend no run on it/,
   clickAt: /`click` \(optional `at: \{ x, y \}`/,
   trim: /"trim": \{ "end": \{ "ms": 0 \} \}/,
   zoomFalse: /`zoom`: `false` for none/,
@@ -166,7 +167,15 @@ export const MOVE_PINS: Record<string, Pin[]> = {
   // The count `report` keeps is the one the server keeps.
   unknownRun: [`it keeps the last ${JOBS_KEPT} finished`],
   possibleDuplicate: ["confirmedNew: true"],
-  nameTaken: ["confirmedNew: true"],
+  nameTaken: ["holder"],
+  // Row meanings the old reasons table gave and the first cut of MOVES lost.
+  dialogAnswerUnfit: ["the run answered OK"],
+  unknownAccount: ["none was named and the site has no default"],
+  signInFailed: ["the page still showed sign-in", "a step could not run"],
+  secretOffOrigin: ["a sign-in page off the site's origin"],
+  secretUnbound: ["names the line and site"],
+  // `libraryUnwritable` comes as notStored, not as a detail.
+  libraryUnwritable: ["notStored", "`error`"],
 };
 
 const scoped = (text: string, from: string | RegExp, to?: string) => {

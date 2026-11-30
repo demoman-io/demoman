@@ -1,4 +1,3 @@
-// A recipe text with the three marked sections, for tests that need a book.
 export const MARKED = (name: string) => `<!-- section: ${name} -->`;
 // A recipe text with the three marked sections.
 export const FIXTURE = [

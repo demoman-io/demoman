@@ -31,7 +31,7 @@ import { z } from "zod";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import type { Link } from "./local-link.js";
 import { moveFor, withNext } from "./moves.js";
-import { type RecipeBook, SECTIONS } from "./recipe.js";
+import { type RecipeBook, SECTIONS, type SectionName } from "./recipe.js";
 import type { LinksFor } from "./session-links.js";
 import type { UpdateAnswer } from "./update-check.js";
 
@@ -124,19 +124,31 @@ function served(op: string, o: Outcome): Outcome {
   if (value.outcome === "refusedBeforeRun") {
     return { ok: true, value: withNext(servedRefusal(value)) };
   }
+  // `refused` (the replay policy: settingOff, publishedTargetUnattended, …)
+  // gets no `next`: only the runner's `replay` command consults the policy;
+  // the CLI's play passes mayReplay: true (apps/runner/src/executor/play.ts),
+  // so no run answer carries it. Were one to, `moveFor` would say "tell the
+  // user `detail`" of a refusal that has `routes`, not `detail`.
   if ((op === "run" || op === "probe") && "provenance" in value) {
     return {
       ok: true,
       value: nextInside(servedRunReport(value as unknown as RunReport), [
         "stopped",
-        "refused",
       ]),
     };
   }
   // A probe's own report, or a run's with no provenance: a step that could
-  // not play ends in `stopped`, a run the replay refused in `refused`.
+  // not play ends in `stopped`. A probe that arrived on a sign-in page says
+  // what to do, as a snapshot does.
   if (op === "probe" || op === "run") {
-    return { ok: true, value: nextInside(value, ["stopped", "refused"]) };
+    const inside = nextInside(value, ["stopped"]);
+    return {
+      ok: true,
+      value:
+        op === "probe" && value.session === "signedOut"
+          ? nextAfter(inside, "session", moveFor("signedOut"))
+          : inside,
+    };
   }
   if (op === "export" || op === "attach") {
     return {
@@ -835,7 +847,7 @@ export function registerTools(
         content: [
           {
             type: "text" as const,
-            text: options.recipe.sections[section as (typeof SECTIONS)[number]],
+            text: options.recipe.sections[section as SectionName],
           },
         ],
       };

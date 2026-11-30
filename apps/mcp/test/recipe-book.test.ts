@@ -38,7 +38,15 @@ describe("bookOf", () => {
     );
     // `reasons` is generated; marking it would be a second source.
     expect(() => bookOf(`${FIXTURE}\n${MARKED("reasons")}\n### R\nr`)).toThrow(
-      /reasons/,
+      /generated from MOVES/,
+    );
+  });
+
+  // Red if a marker line that does not match is let through into the core.
+  it("refuses a line that starts like a marker but is not one, naming it", () => {
+    const bad = "<!-- section: accounts-->";
+    expect(() => bookOf(`${FIXTURE}\n${bad}\n`)).toThrow(
+      /looks like a section marker.*accounts-->/,
     );
   });
 

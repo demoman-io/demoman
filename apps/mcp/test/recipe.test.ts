@@ -445,6 +445,12 @@ describe("the CLI's recipe", () => {
     expect(RECIPE).not.toContain("--browser");
   });
 
+  // Red if the line loses that it is not the script's to fix: an agent
+  // would spend one of its three runs on it.
+  it("says cameraUnchecked costs no run", () => {
+    has(RECIPE, P.cameraUnchecked);
+  });
+
   // Red if a cut for room drops a contract an agent acts on (R17): a key the
   // schema refuses, and where a Studio export lands.
   it("says an unknown key in a step or look is refused, and where Studio exports go", () => {

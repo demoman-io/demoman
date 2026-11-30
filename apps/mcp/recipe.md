@@ -199,7 +199,7 @@ verb was changed by hand: `derive`, check it, `run` the draft.
    - **Which script step a video step is:** `video.steps` lists the video's actions, and a `pause` makes no action. Match `steps[k].actionId` to `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
    - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`, `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise `video.steps[i].unknown`, `video.noCursor: true`.
    - `returnsPanned` lists each zoom whose planned return was drawn as a pan because the video had no room for it, with its `step`. Add a `pause` before that step to make room.
-   - `cameraUnchecked` says the zooms could not be checked when the video was saved; the video is unchanged.
+   - `cameraUnchecked` says the zooms could not be checked when the video was saved; the video is unchanged. Not the script's to fix: spend no run on it.
    - `video.pacing: "planned"`: `plannedMs` is its length before trim, `recordedMs` how long it ran. `video.unplacedBeats`: pauses played as recorded, named in `frames.unplacedBeats[].step`.
    - `dialogs` lists each dialog answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
    - `recording` is `{ "unavailable": … }` or `{ recordingVideoId, steps[], notInRecording[] }`: the run against the video a derived script came from.
