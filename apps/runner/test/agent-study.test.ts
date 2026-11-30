@@ -20,14 +20,18 @@ const named = (name: string): Brief => {
   return b;
 };
 
-it("loads all five briefs, each with a url, reach, video and at least one endState line", () => {
+it("loads all nine briefs, each with a url, reach, video and at least one endState line", () => {
   const briefs = loadBriefs(BRIEFS);
   expect(briefs.map((b) => b.name)).toEqual([
     "actual",
+    "broken-target",
     "chatbot",
     "excalidraw",
     "nylon",
+    "public-search",
+    "sign-in",
     "tremor",
+    "variant",
   ]);
   for (const b of briefs) {
     for (const f of ["url", "reach", "video", "body"] as const)
@@ -43,7 +47,9 @@ it("puts the study's rules after the brief", () => {
   const at = (s: string) => p.indexOf(s);
   expect(at(b.body)).toBe(0);
   expect(at("Do NOT call `derive`")).toBeGreaterThan(b.body.length);
-  expect(at("At most three `run` calls")).toBeGreaterThan(b.body.length);
+  expect(at("At most three `run` calls for each video")).toBeGreaterThan(
+    b.body.length,
+  );
   expect(p).toContain(`named exactly "${b.video}"`);
 });
 
@@ -70,6 +76,8 @@ it("tallies probes, runs, outcomes and the export path from a stream", () => {
     ],
     exportPath: "/tmp/x.mp4",
     finalReport: "Done. The video is at /tmp/x.mp4.",
+    recipeCalls: [],
+    refusals: [],
   });
 });
 
@@ -170,4 +178,79 @@ it("counts any HTTP answer, a redirect included, as reachable", async () => {
   } finally {
     await new Promise<void>((r) => s.close(() => r()));
   }
+});
+
+const toolUse = (id: string, name: string, input: object = {}) =>
+  JSON.stringify({
+    message: { content: [{ type: "tool_use", id, name, input }] },
+  });
+const toolResult = (id: string, content: string) =>
+  JSON.stringify({
+    message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
+  });
+
+it("tallyStream counts each recipe call with its section and the bytes it returned", () => {
+  const second = "y".repeat(300);
+  const t = tallyStream([
+    toolUse("r1", "mcp__demoman__recipe"),
+    toolResult("r1", "x".repeat(1200)),
+    toolUse("r2", "mcp__demoman__recipe", { section: "accounts" }),
+    toolResult("r2", second),
+  ]);
+  expect(t.recipeCalls).toEqual([
+    { section: null, bytes: 1200 },
+    { section: "accounts", bytes: second.length },
+  ]);
+});
+
+it("tallyStream lists each refusal with its next, and a signed-out snapshot", () => {
+  const t = tallyStream([
+    toolUse("a", "mcp__demoman__run"),
+    toolResult(
+      "a",
+      JSON.stringify({ reason: "signInFailed", next: "Fix it", detail: "d" }),
+    ),
+    toolUse("b", "mcp__demoman__run"),
+    toolResult("b", JSON.stringify({ reason: "flowRequired", detail: "d" })),
+    toolUse("c", "mcp__demoman__snapshot"),
+    toolResult("c", JSON.stringify({ session: "signedOut", targets: [] })),
+  ]);
+  expect(t.refusals).toEqual([
+    { reason: "signInFailed", next: "Fix it" },
+    { reason: "flowRequired", next: null },
+    { reason: "signedOut", next: null },
+  ]);
+});
+
+it("loadBriefs reads project: fresh and script: asked, and repo and scratch by default", () => {
+  expect(named("actual")).toMatchObject({ project: "repo", script: "scratch" });
+  expect(named("sign-in").project).toBe("fresh");
+  expect(named("variant").script).toBe("asked");
+  expect(named("broken-target").script).toBe("asked");
+});
+
+it("studyPrompt drops the derive ban for script: asked, and names the scratch repository for project: fresh", () => {
+  const asked = studyPrompt(named("variant"));
+  expect(asked).not.toContain("Do NOT call `derive`");
+  expect(asked).toContain(
+    "Do not read or reuse anything under apps/runner/compare/",
+  );
+  expect(studyPrompt(named("actual"))).toContain("Do NOT call `derive`");
+  const fresh = studyPrompt(named("sign-in"));
+  expect(fresh).toContain("scratch repository made for this run");
+  expect(fresh).not.toContain("Do not edit, create or commit any file");
+  expect(studyPrompt(named("actual"))).toContain(
+    "Do not edit, create or commit any file",
+  );
+  expect(asked).not.toContain("mcp__demoman__videos");
+});
+
+it("refuses a project or script value it does not know, naming file and value", () => {
+  const dir = mkdtempSync(join(tmpdir(), "briefs-"));
+  const md = (extra: string) =>
+    `---\nurl: u\nreach: r\nvideo: v\n${extra}\nendState:\n- e\n---\nbody\n`;
+  writeFileSync(join(dir, "x.md"), md("project: frsh"));
+  expect(() => loadBriefs(dir)).toThrow(/x\.md.*frsh/);
+  writeFileSync(join(dir, "x.md"), md("script: ask"));
+  expect(() => loadBriefs(dir)).toThrow(/x\.md.*ask/);
 });

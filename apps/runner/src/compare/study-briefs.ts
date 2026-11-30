@@ -8,8 +8,31 @@ export interface Brief {
   reach: string;
   video: string;
   endState: string[];
+  /** `fresh`: the agent works in a scratch git repository made for the run,
+   *  not in this one. */
+  project: "repo" | "fresh";
+  /** `scratch`: the agent writes its script from nothing. `asked`: the brief's
+   *  body says where the script comes from (a script given, or `derive`). */
+  script: "scratch" | "asked";
   /** The brief as a user would say it. */
   body: string;
+}
+
+/** A front matter key limited to `allowed`, the first being the default; a
+ *  typo is refused, never read as the default. */
+function oneOf<T extends string>(
+  file: string,
+  key: string,
+  value: string | undefined,
+  allowed: readonly T[],
+): T {
+  if (value === undefined) return allowed[0] as T;
+  const hit = allowed.find((a) => a === value);
+  if (hit === undefined)
+    throw new Error(
+      `${file}: ${key}: ${value} is not one of ${allowed.join(", ")}`,
+    );
+  return hit;
 }
 
 /** `---` front matter of `key: value` lines (and `endState:` with `- ` lines),
@@ -39,6 +62,8 @@ export function loadBriefs(dir: string): Brief[] {
         reach: f.reach ?? "",
         video: f.video ?? "",
         endState,
+        project: oneOf(file, "project", f.project, ["repo", "fresh"]),
+        script: oneOf(file, "script", f.script, ["scratch", "asked"]),
         body: (m[2] ?? "").trim(),
       };
       for (const k of ["url", "reach", "video", "body"] as const)
@@ -53,11 +78,19 @@ export function studyPrompt(brief: Brief): string {
   return `${brief.body}
 
 How:
-- Use the demoman MCP tools (load them with ToolSearch, e.g. "select:mcp__demoman__recipe,mcp__demoman__status,mcp__demoman__snapshot,mcp__demoman__probe,mcp__demoman__run,mcp__demoman__report,mcp__demoman__export,mcp__demoman__videos"). Call \`recipe\` first and follow it.
-- Write the script yourself, from scratch. Do NOT call \`derive\`, and do not read or reuse any existing take, video or script (including anything under apps/runner/compare/). Start a new video named exactly "${brief.video}" — if \`run\` answers possibleDuplicate, pass confirmedNew: true.
-- At most three \`run\` calls. Probes are allowed.
+- Use the demoman MCP tools (load them with ToolSearch, e.g. "select:mcp__demoman__recipe,mcp__demoman__status,mcp__demoman__snapshot,mcp__demoman__probe,mcp__demoman__flows,mcp__demoman__run,mcp__demoman__report,mcp__demoman__derive,mcp__demoman__add,mcp__demoman__export"). Call \`recipe\` first and follow it.
+- ${
+    brief.script === "asked"
+      ? "Do not read or reuse anything under apps/runner/compare/, or any take, video or script made before this run; the request above says where the script comes from."
+      : "Write the script yourself, from scratch. Do NOT call `derive`, and do not read or reuse any existing take, video or script (including anything under apps/runner/compare/)."
+  } Start a new video named exactly "${brief.video}" — if \`run\` answers possibleDuplicate, pass confirmedNew: true.
+- At most three \`run\` calls for each video. Probes are allowed.
 - Export the take you accept as an MP4 with default settings. Do not open the Studio.
-- Do not edit, create or commit any file in the repository.
+- ${
+    brief.project === "fresh"
+      ? "The working directory is a scratch repository made for this run: files the demoman tools write there are fine."
+      : "Do not edit, create or commit any file in the repository."
+  }
 
 Report back, in this order:
 1. The final script you ran, verbatim JSON.

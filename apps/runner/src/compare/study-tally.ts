@@ -5,15 +5,22 @@ export interface Tally {
   runOutcomes: { outcome: string; verdict: string | null }[];
   exportPath: string | null;
   finalReport: string;
+  /** Each `recipe` read: the section asked for (null: the whole front) and
+   *  the bytes the answer carried. */
+  recipeCalls: { section: string | null; bytes: number }[];
+  /** Each answer that refused, by its `reason`, with the `next` it gave. */
+  refusals: { reason: string; next: string | null }[];
 }
 
 const PROBE = "mcp__demoman__probe";
 const RUN = "mcp__demoman__run";
+const RECIPE = "mcp__demoman__recipe";
 
 type Block = {
   type?: string;
   id?: string;
   name?: string;
+  input?: { section?: unknown };
   tool_use_id?: string;
   content?: unknown;
 };
@@ -54,7 +61,10 @@ export function tallyStream(lines: string[]): Tally {
     runOutcomes: [],
     exportPath: null,
     finalReport: "",
+    recipeCalls: [],
+    refusals: [],
   };
+  const recipeSlot = new Map<string, number>(); // tool_use id -> recipeCalls index
   const runSlot = new Map<string, number>(); // tool_use id -> runOutcomes index
   const runById = new Map<string, number>(); // demoman run id -> index
   const setRun = (i: number, a: Record<string, unknown>) => {
@@ -80,6 +90,14 @@ export function tallyStream(lines: string[]): Tally {
     for (const b of ev.message?.content ?? []) {
       if (b.type === "tool_use" && b.id) {
         if (b.name === PROBE) t.probes++;
+        if (b.name === RECIPE) {
+          recipeSlot.set(b.id, t.recipeCalls.length);
+          const section = b.input?.section;
+          t.recipeCalls.push({
+            section: typeof section === "string" ? section : null,
+            bytes: 0,
+          });
+        }
         if (b.name === RUN) {
           runSlot.set(b.id, t.runOutcomes.length);
           t.runOutcomes.push({ outcome: "unanswered", verdict: null });
@@ -87,8 +105,19 @@ export function tallyStream(lines: string[]): Tally {
         }
       }
       if (b.type !== "tool_result") continue;
-      const a = answerOf(textOf(b.content));
+      const text = textOf(b.content);
+      const recipe = b.tool_use_id ? recipeSlot.get(b.tool_use_id) : undefined;
+      if (recipe !== undefined && t.recipeCalls[recipe])
+        t.recipeCalls[recipe].bytes = Buffer.byteLength(text);
+      const a = answerOf(text);
       if (a === null) continue; // not a demoman JSON answer
+      if (typeof a.reason === "string")
+        t.refusals.push({
+          reason: a.reason,
+          next: typeof a.next === "string" ? a.next : null,
+        });
+      else if (a.session === "signedOut")
+        t.refusals.push({ reason: "signedOut", next: null });
       const slot = b.tool_use_id ? runSlot.get(b.tool_use_id) : undefined;
       if (slot !== undefined) {
         setRun(slot, a);
