@@ -144,6 +144,10 @@ export const MOVES: Readonly<Record<string, string>> = {
     "No report is kept for that id: this server keeps only its latest, and `detail` says which. Do not rerun.",
     "noReport",
   ),
+  ...move(
+    'The `section` is not one: call `recipe()` and use a section its "More, when you need it" list names.',
+    "unknownSection",
+  ),
   ...move("The script is not a JSON object. Send an object.", "notAnObject"),
   ...move(
     "The schema refused the script; `field` names where. Fix it there.",

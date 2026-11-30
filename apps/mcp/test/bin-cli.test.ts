@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { bookOf } from "../src/recipe.js";
 import { SERVER_VERSION } from "../src/version.js";
 
 // `demoman-mcp`, spawned the way an MCP host spawns it. (bin.test.ts, about
@@ -123,10 +124,12 @@ describe("--browser cli", () => {
         browserRunning: false,
       });
       expect(await text("recipe")).toBe(
-        readFileSync(
-          fileURLToPath(new URL("../recipe.md", import.meta.url)),
-          "utf8",
-        ),
+        bookOf(
+          readFileSync(
+            fileURLToPath(new URL("../recipe.md", import.meta.url)),
+            "utf8",
+          ),
+        ).core,
       );
     } finally {
       await client.close();

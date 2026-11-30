@@ -25,6 +25,7 @@ import { TOOL_ANNOTATIONS } from "../src/annotations";
 import { INSTRUCTIONS_CLI } from "../src/instructions";
 import type { Link } from "../src/local-link";
 import { withNext } from "../src/moves";
+import { bookOf } from "../src/recipe";
 import type { LinksFor } from "../src/session-links";
 import {
   progressReading,
@@ -33,6 +34,9 @@ import {
   type StudioToolAnswer,
 } from "../src/tools";
 import type { UpdateAnswer } from "../src/update-check";
+import { FIXTURE } from "./recipe-fixture";
+
+const RECIPE_BOOK = bookOf(FIXTURE);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -88,7 +92,7 @@ async function connect(
   );
   let n = 0;
   registerTools(server, link, {
-    recipe: "RECIPE TEXT",
+    recipe: RECIPE_BOOK,
     version: "0.1.0",
     ...(updateCheck === undefined ? {} : { updateCheck }),
     ...(studio === undefined ? {} : { studio }),
@@ -1771,7 +1775,7 @@ describe("demoman-mcp's tools", () => {
     expect(result.isError).toBeFalsy();
     expect(
       (result as { content: Array<{ text: string }> }).content[0]?.text,
-    ).toBe("RECIPE TEXT");
+    ).toBe(RECIPE_BOOK.core);
     expect(calls).toEqual([]);
   });
 

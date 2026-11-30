@@ -5,7 +5,8 @@ import { servedReason } from "@demoman/run-core";
 import { DemoScriptSchema, type ScriptStep } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import { INSTRUCTIONS_CLI } from "../src/instructions";
-import { readRecipe } from "../src/recipe";
+import { bookOf, readRecipe } from "../src/recipe";
+import { holds, PINNED } from "./pinned";
 import {
   CLI_SOURCES,
   CLI_TOOL_REASONS,
@@ -26,6 +27,16 @@ import {
 const RECIPE = readRecipe();
 const blocksOf = (recipe: string): string[] =>
   [...recipe.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] as string);
+
+// `recipe-book.test.ts` asks that no pinned phrase is lost in the cut; this
+// asks that the list still describes the recipe, or that test pins nothing.
+describe("the pinned phrases", () => {
+  it("are all in the recipe", () => {
+    expect(PINNED.length).toBeGreaterThan(20);
+    const flat = RECIPE.replace(/\s+/g, " ");
+    expect(PINNED.filter((p) => !holds(flat, p)).map(String)).toEqual([]);
+  });
+});
 
 // The format and the reading of a snapshot.
 describe("the recipe's examples and snapshot reading", () => {
@@ -487,8 +498,12 @@ describe("the CLI's recipe", () => {
     expect(INSTRUCTIONS_CLI.length).toBeLessThanOrEqual(3_500);
   });
 
-  it("keeps the CLI recipe within Codex's 10,000-token cut", () => {
-    expect(Buffer.byteLength(RECIPE, "utf8")).toBeLessThanOrEqual(40_000);
+  // What an agent is served is the core or one section, never the file.
+  it("keeps what the recipe tool serves within Codex's 10,000-token cut", () => {
+    const book = bookOf(RECIPE);
+    for (const text of [book.core, ...Object.values(book.sections)]) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(40_000);
+    }
   });
 
   // Red if the hand-back loses the links line, or grows back the list of

@@ -11,6 +11,7 @@ user); section 7 lists them all.
 2. The browser is signed in only where the user ran `npx demoman signin <url>` (`status.sessions` lists them). A demo account records best. A page that sends this browser to sign-in answers `signedOut` with the exact command in `detail`: give it to the user and spend no run until they have, unless a demo account can sign in (below). Only demo accounts: never ask for the user's own password, or type it. A sign-in or sign-up demo is not signing in: when the user asks for one and gives demo values, start the script at that form's page and type them; a password field's text is hidden on disk and in reports.
 3. Videos are saved under `<DEMOMAN_HOME, default ~/.demoman>/takes/<id>/`. No telemetry.
 
+<!-- section: accounts -->
 ### Behind a login: demo accounts
 
 `status.accounts` is one of:
@@ -160,6 +161,7 @@ targets. Each entry is
    marked. Use one in `look.kit` only if asked for a look.
    `{ "ok": false, "reason": … }`: unreadable; say so, name none.
 
+<!-- section: fromVideo -->
 ### From a video made earlier
 
 `derive(videoId)` answers `{ report, script }`: the video's steps as a script
@@ -245,6 +247,7 @@ user's default brand kit; a derived draft keeps its video's branding. `look.bran
 4. `pathUnknown`, `refusedBeforeExport` or `threw` - quote `detail` or `error`; do not retry.
 5. An export is not one of the three runs.
 
+<!-- section: pullRequests -->
 ### Pull requests
 
 Before opening a PR, read `status.pullRequests` (`project` for
@@ -378,6 +381,7 @@ Studio exports go to the Export folder (Settings).
 | `libraryUnwritable` | `run` (in `notStored`) | Not a `reason`: `notStored` has `{ "what": "video", "error": … }`; `provenance.videoId` is null. Nothing saved; quote the `error`. |
 | `unknownRun` | `report` | This server never issued that id, or let it go (it keeps the last 50 finished; ids die with a restart). |
 | `noReport` | `report` | No report for that id: this server keeps only its latest; `detail` says which. Do not rerun. |
+| `unknownSection` | `recipe` | `section` is not one the core's "More, when you need it" list names; call `recipe()`. |
 | `notAnObject` | `run` | The script is not a JSON object. |
 | `invalidScript` | `run` | The schema refused the script; `field` names where. |
 | `unfilledHoles` | `run` | A derived draft still has holes (section 3); also a re-film of a video that did not keep a value. |

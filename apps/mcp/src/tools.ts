@@ -31,6 +31,7 @@ import { z } from "zod";
 import { TOOL_ANNOTATIONS } from "./annotations.js";
 import type { Link } from "./local-link.js";
 import { moveFor, withNext } from "./moves.js";
+import { type RecipeBook, SECTIONS } from "./recipe.js";
 import type { LinksFor } from "./session-links.js";
 import type { UpdateAnswer } from "./update-check.js";
 
@@ -591,7 +592,7 @@ export function registerTools(
   server: McpServer,
   bare: Link,
   options: {
-    recipe: string;
+    recipe: RecipeBook;
     /** This server's version: the package's, for an npm install. */
     version: string;
     /** The CLI's daily npm check (launch B); absent, status says that no
@@ -814,12 +815,31 @@ export function registerTools(
     {
       annotations: TOOL_ANNOTATIONS.recipe,
       description:
-        "How to record a demo with Demoman: the procedure, the DemoScript format with examples, how to read run and export reports, and what every refusal reason means. Read it before writing a script. Needs no browser.",
-      inputSchema: {},
+        'How to record a demo with Demoman: the procedure, the DemoScript format with examples, and how to read run and export reports. Read it before writing a script. Needs no browser. section is optional: leave it out for the core, or give one of accounts, fromVideo, pullRequests, reasons (every refusal reason and its move) as the core\'s "More, when you need it" list says.',
+      inputSchema: { section: z.string().optional() },
     },
-    async () => ({
-      content: [{ type: "text" as const, text: options.recipe }],
-    }),
+    async ({ section }) => {
+      if (section === undefined) {
+        return {
+          content: [{ type: "text" as const, text: options.recipe.core }],
+        };
+      }
+      const known = (SECTIONS as readonly string[]).includes(section);
+      if (!known) {
+        return refused(
+          "unknownSection",
+          `no section "${section}"; the sections are ${SECTIONS.join(", ")}`,
+        );
+      }
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: options.recipe.sections[section as (typeof SECTIONS)[number]],
+          },
+        ],
+      };
+    },
   );
 
   server.registerTool(

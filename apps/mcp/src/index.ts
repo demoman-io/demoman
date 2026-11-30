@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createLocalExecutor, fullChromiumPath } from "@demoman/runner/package";
 import { browserFlagRefusal } from "./browser-flag.js";
-import { readRecipe } from "./recipe.js";
+import { bookOf, type RecipeBook, readRecipe } from "./recipe.js";
 import { headlessFrom, serveCli } from "./serve-cli.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -58,9 +58,9 @@ if (!browserMode.ok) {
   process.exit(2);
 }
 
-let recipe: string;
+let recipe: RecipeBook;
 try {
-  recipe = readRecipe();
+  recipe = bookOf(readRecipe());
 } catch (error) {
   log(
     `the recipe could not be read (${error instanceof Error ? error.message : String(error)}) — this demoman-mcp is incomplete; rebuild or reinstall it`,

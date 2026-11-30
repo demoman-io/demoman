@@ -16,9 +16,11 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  bookOf,
   browserFlagRefusal,
   demomanHome,
   headlessFrom,
+  type RecipeBook,
   type RepoDoors,
   serveCli,
 } from "@demoman/mcp/serve-cli";
@@ -189,12 +191,13 @@ async function mcp(args: string[]): Promise<void> {
   // answer windowDidNotOpen on every call.
   const pages = join(here, "page");
   requirePageBundles(pages, (line) => log(line));
-  let recipe: string;
+  let recipe: RecipeBook;
   try {
-    recipe = readFileSync(join(here, "recipe.md"), "utf8");
-    if (recipe.trim() === "") {
+    const recipeText = readFileSync(join(here, "recipe.md"), "utf8");
+    if (recipeText.trim() === "") {
       throw new Error(`${join(here, "recipe.md")} is empty`);
     }
+    recipe = bookOf(recipeText);
   } catch (error) {
     log(
       `the recipe could not be read (${error instanceof Error ? error.message : String(error)}) — ${REINSTALL}`,

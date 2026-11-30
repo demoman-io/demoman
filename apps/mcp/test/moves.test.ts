@@ -7,6 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it } from "vitest";
 import { MOVES, moveFor } from "../src/moves";
+import { bookOf } from "../src/recipe";
 import { registerTools } from "../src/tools";
 import {
   CLI_SOURCES,
@@ -15,6 +16,7 @@ import {
   repo,
   TERMINAL_REASONS,
 } from "./reasons-in-code";
+import { FIXTURE as RECIPE_FIXTURE } from "./recipe-fixture";
 
 /** A server whose link answers `value` to every op. */
 async function serving(answer: Outcome) {
@@ -25,7 +27,12 @@ async function serving(answer: Outcome) {
       connected: () => ({ browser: "TestBrowser 1" }),
       request: async () => answer,
     },
-    { recipe: "R", version: "0.1.0", capMs: 200, newId: () => "id-1" },
+    {
+      recipe: bookOf(RECIPE_FIXTURE),
+      version: "0.1.0",
+      capMs: 200,
+      newId: () => "id-1",
+    },
   );
   const client = new Client({ name: "test", version: "1.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
