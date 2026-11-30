@@ -27,8 +27,10 @@ const SILENT = Symbol("silent");
 class Retake extends Error {
   constructor(
     message: string,
-    /** Whether the first read has answered since. */
-    readonly firstAnswered: () => boolean,
+    /** How the first read ended, in words ("answered 16012 ms after it was
+     *  asked", "failed … (why)", "was refused (why)"); null while it is
+     *  still pending. */
+    readonly ended: () => string | null,
     /** The read, as the sentence names it ("its screenshot"). */
     readonly what: string,
     /** The first read's answer once it came: how long after it was asked,
@@ -49,9 +51,10 @@ const SCREENSHOT = "its screenshot";
  *  then: taken again once, not given way to. */
 const REFUSED = /Unable to capture screenshot/;
 
-/** A retake's read that went unanswered where its caller can stand the
- *  first read's late answer in for it (`answered`'s `spare`): the run is
- *  not given up, and the caller says what stood in. */
+/** A retake's screenshot that went unanswered where its caller can go on
+ *  past it (`answered`'s `spare`): with the first read's late picture in
+ *  its place, or with no frame there. The run is not given up, and the
+ *  caller says which. */
 class Spared extends Error {}
 
 /** `p`'s answer or its error, or SILENT after SECOND_READ_MS. */
@@ -662,12 +665,13 @@ export function createHeldClock(deps: {
   const waitsSinceLook = (looked: { real: number; held: number }) =>
     network.waitsSince(looked.real, looked.held - pageSlack());
   const unpinned: { atMs: number; what: string }[] = [];
-  /** `HeldClock.retaken`; `retaking` while the retake's reads run: whether
-   *  the first read has answered since. */
+  /** `HeldClock.retaken`; `retaking` while the retake's reads run: the
+   *  first read's, which says how it ended. */
   const retaken: { atMs: number; what: string }[] = [];
-  let retaking: (() => boolean) | null = null;
-  /** A late first screenshot has stood in for a hung retake (`shoot`):
-   *  once a run, so a page whose screenshots keep hanging still stops. */
+  let retaking: Retake | null = null;
+  /** A hung retake has been gone past (`shoot`), the first's late picture
+   *  in its place or no frame there: once a run, so a page whose
+   *  screenshots keep hanging still stops. */
   let spared = false;
   /** Page time retakes took past a designed sleep's end, owed back. */
   let behind = 0;
@@ -788,13 +792,18 @@ export function createHeldClock(deps: {
     let over = false;
     const askedAt = realNow();
     let answer: { value: unknown; ms: number; heldAt: number } | null = null;
+    /** How it ended, for a retake's sentence: a late failure leaves no
+     *  picture, and the stop must say so rather than look answered. */
+    let ended: string | null = null;
     read.then(
       (value) => {
         over = true;
         answer = { value, ms: realNow() - askedAt, heldAt: held };
+        ended = `answered ${Math.round(answer.ms)} ms after it was asked`;
       },
-      () => {
+      (e: unknown) => {
         over = true;
+        ended = `failed ${Math.round(realNow() - askedAt)} ms after it was asked (${e instanceof Error ? e.message : String(e)})`;
       },
     );
     const late = new Promise<never>((_, reject) => {
@@ -814,7 +823,7 @@ export function createHeldClock(deps: {
               return reject(
                 new Retake(
                   error.message,
-                  () => over,
+                  () => ended,
                   what,
                   () => answer,
                 ),
@@ -864,7 +873,8 @@ export function createHeldClock(deps: {
       Array.isArray(a) && typeof a[0] === "string"
         ? `at ${where(a[0])}, document ${String(a[1])}`
         : "with no address";
-    const head = `the page did not answer within ${GRANT_EXPIRY_TIMEOUT_MS / 1000} s ${at}: ${what} went unanswered${retaking === null ? "" : ` when the frame was taken again a frame of page time later${retaking() ? "" : ", the first read still unanswered"}`}`;
+    const first = retaking?.ended() ?? null;
+    const head = `the page did not answer within ${GRANT_EXPIRY_TIMEOUT_MS / 1000} s ${at}: ${what} went unanswered${retaking === null ? "" : ` when the frame was taken again a frame of page time later${first === null ? ", the first read still unanswered" : `, after the first read (${retaking.what}) ${first}`}`}`;
     if (page instanceof Error)
       return {
         error: new Error(
@@ -913,11 +923,11 @@ export function createHeldClock(deps: {
       }
       await grant(frameTo(held) + frameMs);
       if (span?.endMs === from) span.endMs = held;
-      retaking = e.firstAnswered;
+      retaking = e;
       // The first screenshot, if it answered late, is a picture of the page
-      // at the held time it answered: once a run (`spared`).
+      // at the held time it answered.
       const first = () =>
-        e.what === SCREENSHOT && !spared
+        e.what === SCREENSHOT
           ? (e.late() as {
               value: { bytes: Uint8Array; width: number; height: number };
               ms: number;
@@ -926,15 +936,23 @@ export function createHeldClock(deps: {
           : null;
       const retakeFrom = realNow();
       try {
-        await shootOnce(server, false, () => first() !== null);
+        // Gone past once a run (`spared`), and only once the first read has
+        // ended: a first still pending may hold the retake behind it.
+        await shootOnce(server, false, () => !spared && e.ended() !== null);
       } catch (hung) {
-        const stood = first();
-        if (!(hung instanceof Spared) || stood === null) throw hung;
-        // On nylon, 2026-11-24, the retake hung too, after the first
-        // had answered. Its picture is filed at the page time it shows, and
-        // said on the frame's one retake note.
+        if (!(hung instanceof Spared)) throw hung;
         spared = true;
-        retake.what = `${retake.what}; then the retake's screenshot went unanswered too (${hung.message}), and the first picture, answered ${Math.round(stood.ms)} ms after it was asked, stands for the frame ${heldSaid(stood.heldAt)}`;
+        const stood = first();
+        // On nylon, 2026-11-24, the retake hung too, after the first had
+        // answered: its picture is filed at the page time it shows. On the
+        // packed sign-in test's CI, 2026-11-30, the first had ended with no
+        // picture: the frame before holds on. Either way said on the
+        // frame's one retake note.
+        retake.what = `${retake.what}; then the retake's screenshot went unanswered too (${hung.message}), and ${
+          stood === null
+            ? `the first read (${e.what}) ${e.ended()}, with no picture to stand in, so the video has no frame of the page ${heldSaid(held)} and the one before it holds on`
+            : `the first picture, answered ${Math.round(stood.ms)} ms after it was asked, stands for the frame ${heldSaid(stood.heldAt)}`
+        }`;
         // The retake's hang was not the server's either: a stretch going on
         // follows none of it, as the first hang above.
         if (span?.endMs === held)
@@ -946,12 +964,14 @@ export function createHeldClock(deps: {
         // took the hangs, and read as one would stamp the next frame of a
         // stretch tens of seconds ahead.
         shotAt = realNow();
-        if (listeners.length === 0)
-          throw new Error(
-            "a frame was captured with no frame listener to file it",
-          );
-        for (const listener of listeners)
-          await listener({ sourceTimeMs: stood.heldAt, ...stood.value });
+        if (stood !== null) {
+          if (listeners.length === 0)
+            throw new Error(
+              "a frame was captured with no frame listener to file it",
+            );
+          for (const listener of listeners)
+            await listener({ sourceTimeMs: stood.heldAt, ...stood.value });
+        }
       } finally {
         retaking = null;
       }
@@ -1014,7 +1034,7 @@ export function createHeldClock(deps: {
         if (!(page instanceof Error) && page !== SILENT)
           throw new Retake(
             `the page did not give a frame ${whenSaid()}: its screenshot was refused (${e.message}), though the page answered a second read`,
-            () => true,
+            () => `was refused (${e.message})`,
             SCREENSHOT,
             () => null,
           );
