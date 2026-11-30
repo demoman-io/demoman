@@ -54,7 +54,7 @@ describe("postToolUseAnswer", () => {
     );
     expect(text).toContain('"attach"');
     expect(text).toContain(URL7);
-    expect(text).toContain("Pull requests section");
+    expect(text).toContain('recipe({ section: "pullRequests" })');
   });
 
   it("ask reminds", async () => {
@@ -85,6 +85,7 @@ describe("postToolUseAnswer", () => {
       await postToolUseAnswer(bash(repo, "gh pr create --fill"), home),
     );
     expect(text).toContain("could not be read");
+    expect(text).toContain('recipe({ section: "pullRequests" })');
     expect(text).toContain('not "off"');
     expect(text).toContain(URL7);
   });
@@ -103,6 +104,7 @@ describe("postToolUseAnswer", () => {
     expect(text).toContain(ghe);
     expect(text).toContain("on git.corp.example");
     expect(text).toContain("attach works only on github.com");
+    expect(text).toContain('recipe({ section: "pullRequests" })');
     expect(text).toContain("export({ videoId, maxMB: 9.5 })");
     expect(text).toContain('"attach"');
     // Off is still off, on any host.

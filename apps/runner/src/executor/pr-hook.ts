@@ -37,7 +37,7 @@ function answer(text: string): string {
 
 export function couldNotCheck(why: string): string {
   return answer(
-    `Demoman could not check this repo's pull-request video setting (${why}). Call the demoman status tool and follow the recipe's Pull requests section.`,
+    `Demoman could not check this repo's pull-request video setting (${why}). Call the demoman status tool and follow the recipe's Pull requests section, recipe({ section: "pullRequests" }).`,
   );
 }
 
@@ -87,16 +87,16 @@ export async function postToolUseAnswer(
   }
   if ("unreadable" in setting) {
     return answer(
-      `Demoman: that call names pull request ${url}, but this repo's Demoman pullRequests setting could not be read (${setting.unreadable}). That is not "off": tell the user. If that pull request was opened now, follow the recipe's Pull requests section.`,
+      `Demoman: that call names pull request ${url}, but this repo's Demoman pullRequests setting could not be read (${setting.unreadable}). That is not "off": tell the user. If that pull request was opened now, follow the recipe's Pull requests section, recipe({ section: "pullRequests" }).`,
     );
   }
   if (setting.value === "off") return null;
   if (host !== "github.com") {
     return answer(
-      `Demoman: that call names pull request ${url}, on ${host}, and this repo's Demoman pullRequests setting is "${setting.value}", but attach works only on github.com. If that pull request was opened now, follow the recipe's Pull requests section with export({ videoId, maxMB: 9.5 }) in place of attach, giving the user its file.path to drag into the PR (call the recipe tool if it is not in context).`,
+      `Demoman: that call names pull request ${url}, on ${host}, and this repo's Demoman pullRequests setting is "${setting.value}", but attach works only on github.com. If that pull request was opened now, follow the recipe's Pull requests section, recipe({ section: "pullRequests" }), with export({ videoId, maxMB: 9.5 }) in place of attach, giving the user its file.path to drag into the PR.`,
     );
   }
   return answer(
-    `Demoman: that call names pull request ${url}, and this repo's Demoman pullRequests setting is "${setting.value}". If that pull request was opened now, follow the recipe's Pull requests section (call the recipe tool if it is not in context).`,
+    `Demoman: that call names pull request ${url}, and this repo's Demoman pullRequests setting is "${setting.value}". If that pull request was opened now, follow the recipe's Pull requests section, recipe({ section: "pullRequests" }).`,
   );
 }

@@ -58,5 +58,5 @@ else
     why="the demoman hook did not answer: exit $code"
   fi
 fi
-printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Demoman could not check this repo's pull-request video setting ($why). Call the demoman status tool and follow the recipe's Pull requests section.\"}}"
+printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Demoman could not check this repo's pull-request video setting ($why). Call the demoman status tool and follow the recipe's Pull requests section, recipe({ section: \\\"pullRequests\\\" }).\"}}"
 exit 0

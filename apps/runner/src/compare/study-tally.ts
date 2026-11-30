@@ -15,12 +15,13 @@ export interface Tally {
 const PROBE = "mcp__demoman__probe";
 const RUN = "mcp__demoman__run";
 const RECIPE = "mcp__demoman__recipe";
+const REPORT = "mcp__demoman__report";
 
 type Block = {
   type?: string;
   id?: string;
   name?: string;
-  input?: { section?: unknown };
+  input?: { section?: unknown; id?: unknown };
   tool_use_id?: string;
   content?: unknown;
 };
@@ -52,20 +53,48 @@ export function answerOf(text: string): Record<string, unknown> | null {
   return key === null ? null : { [key[1] as string]: key[2] };
 }
 
+/** A recipe result is markdown: it counts as an answer only when the whole
+ *  text (under Claude Code's error wrapper, if any) is one JSON object with a
+ *  string `reason`. The outer-brace slice `answerOf` falls back on would read
+ *  a recipe whose only braces are one JSON example as a refusal. */
 const isJsonAnswer = (text: string): boolean => {
-  for (const json of [
-    text,
-    text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1),
-  ]) {
-    try {
-      const v = JSON.parse(json);
-      if (typeof v?.reason === "string") return true;
-    } catch {
-      // the next reading
-    }
+  const body = text.replace(
+    /^\s*<tool_use_error>([\s\S]*)<\/tool_use_error>\s*$/,
+    "$1",
+  );
+  try {
+    return typeof JSON.parse(body)?.reason === "string";
+  } catch {
+    return false;
   }
-  return false;
 };
+
+/** Where an answer nests a refusal: a run or probe report's `stopped`, a
+ *  run report's `refused`, an attach's `export`. The top level's own `reason`
+ *  (a refusedBeforeRun among them) is the path "". */
+const NESTED = ["stopped", "refused", "export"];
+
+function refusalsIn(a: Record<string, unknown>) {
+  const found: { path: string; reason: string; next: string | null }[] = [];
+  const add = (path: string, o: unknown) => {
+    const r = o as { reason?: unknown; next?: unknown } | null;
+    if (typeof o === "object" && r !== null && typeof r.reason === "string")
+      found.push({
+        path,
+        reason: r.reason,
+        next: typeof r.next === "string" ? r.next : null,
+      });
+  };
+  add("", a);
+  for (const k of NESTED) add(k, a[k]);
+  if (a.session === "signedOut")
+    found.push({
+      path: "session",
+      reason: "signedOut",
+      next: typeof a.next === "string" ? a.next : null,
+    });
+  return found;
+}
 
 /** Reads `claude -p --output-format stream-json` lines. A run still going
  *  answers `stillRunning`; the `report` result for its id replaces that. */
@@ -82,6 +111,12 @@ export function tallyStream(lines: string[]): Tally {
   const recipeSlot = new Map<string, number>(); // tool_use id -> recipeCalls index
   const runSlot = new Map<string, number>(); // tool_use id -> runOutcomes index
   const runById = new Map<string, number>(); // demoman run id -> index
+  // A call's own id (stillRunning's) -> the tool_use that started it, and a
+  // report tool_use -> the id it reads, so a re-read of a finished call is the
+  // same call's answer and its refusals are counted once.
+  const originOf = new Map<string, string>();
+  const readOf = new Map<string, string>(); // report tool_use id -> call id
+  const seen = new Set<string>();
   const setRun = (i: number, a: Record<string, unknown>) => {
     const v = a.verdict as { kind?: string } | string | undefined;
     t.runOutcomes[i] = {
@@ -113,6 +148,8 @@ export function tallyStream(lines: string[]): Tally {
             bytes: 0,
           });
         }
+        if (b.name === REPORT && typeof b.input?.id === "string")
+          readOf.set(b.id, b.input.id);
         if (b.name === RUN) {
           runSlot.set(b.id, t.runOutcomes.length);
           t.runOutcomes.push({ outcome: "unanswered", verdict: null });
@@ -129,13 +166,18 @@ export function tallyStream(lines: string[]): Tally {
       // The recipe is markdown: answerOf's key regex would read an example's
       // "reason" in it as a refusal. Only a whole JSON answer with a reason counts.
       if (recipe !== undefined && !isJsonAnswer(text)) continue;
-      if (typeof a.reason === "string")
-        t.refusals.push({
-          reason: a.reason,
-          next: typeof a.next === "string" ? a.next : null,
-        });
-      else if (a.session === "signedOut")
-        t.refusals.push({ reason: "signedOut", next: null });
+      const origin =
+        (b.tool_use_id && readOf.has(b.tool_use_id)
+          ? originOf.get(readOf.get(b.tool_use_id) as string)
+          : undefined) ?? b.tool_use_id;
+      if (typeof a.id === "string" && b.tool_use_id && !originOf.has(a.id))
+        originOf.set(a.id, origin as string);
+      for (const r of refusalsIn(a)) {
+        const key = `${origin}|${r.path}|${r.reason}`;
+        if (origin !== undefined && seen.has(key)) continue;
+        seen.add(key);
+        t.refusals.push({ reason: r.reason, next: r.next });
+      }
       const slot = b.tool_use_id ? runSlot.get(b.tool_use_id) : undefined;
       if (slot !== undefined) {
         setRun(slot, a);

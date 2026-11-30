@@ -67,6 +67,8 @@ it("tallies probes, runs, outcomes and the export path from a stream", () => {
   expect(
     lines.filter((l) => l.includes('"name":"mcp__demoman__run"')),
   ).toHaveLength(2);
+  // Premise: the fixture's stopped run nests its reason, which is the refusal.
+  expect(lines.filter((l) => l.includes("targetNotFound"))).toHaveLength(1);
   expect(tallyStream(lines)).toEqual({
     probes: 2,
     runs: 2,
@@ -77,7 +79,8 @@ it("tallies probes, runs, outcomes and the export path from a stream", () => {
     exportPath: "/tmp/x.mp4",
     finalReport: "Done. The video is at /tmp/x.mp4.",
     recipeCalls: [],
-    refusals: [],
+    // The stopped run's `stopped.reason`: a refusal nested in a report.
+    refusals: [{ reason: "targetNotFound", next: null }],
   });
 });
 
@@ -276,4 +279,77 @@ it("never tallies a refusal from a recipe's own text, but does from a recipe ref
   expect(t.refusals).toEqual([
     { reason: "unknownSection", next: "Ask for core" },
   ]);
+});
+
+it("tallyStream records a signed-out snapshot's own next", () => {
+  const t = tallyStream([
+    toolUse("c", "mcp__demoman__snapshot"),
+    toolResult(
+      "c",
+      JSON.stringify({
+        session: "signedOut",
+        next: "Use an account",
+        targets: [],
+      }),
+    ),
+  ]);
+  expect(t.refusals).toEqual([{ reason: "signedOut", next: "Use an account" }]);
+});
+
+// Red if only a top-level reason counts: a report's stopped, refused and an
+// attach's nested export say nothing in Refusals; or if a report(id) re-read
+// counts the same finished run twice.
+it("tallyStream counts nested refusals, and a run's once however often it is read", () => {
+  const stopped = JSON.stringify({
+    outcome: "stopped",
+    provenance: { takeId: "t" },
+    stopped: {
+      at: 1,
+      reason: "unresolvedAnchor",
+      next: "Check it",
+      detail: "d",
+    },
+  });
+  const attach = JSON.stringify({
+    outcome: "notAttached",
+    reason: "partial",
+    next: "Do not post again",
+    export: {
+      outcome: "refusedBeforeExport",
+      reason: "busy",
+      next: "report it",
+    },
+  });
+  const lines = [
+    toolUse("r", "mcp__demoman__run"),
+    toolResult("r", JSON.stringify({ outcome: "stillRunning", id: "job1" })),
+    toolUse("p1", "mcp__demoman__report", { id: "job1" }),
+    toolResult("p1", stopped),
+    toolUse("p2", "mcp__demoman__report", { id: "job1" }),
+    toolResult("p2", stopped),
+    toolUse("a", "mcp__demoman__attach"),
+    toolResult("a", attach),
+  ];
+  // Premise: the same finished report is read twice, so a double count shows.
+  expect(
+    lines.filter((l) => l.includes(`\\"unresolvedAnchor\\"`)),
+  ).toHaveLength(2);
+  expect(tallyStream(lines).refusals).toEqual([
+    { reason: "unresolvedAnchor", next: "Check it" },
+    { reason: "partial", next: "Do not post again" },
+    { reason: "busy", next: "report it" },
+  ]);
+});
+
+it("a recipe whose only braces are one JSON example is not a refusal", () => {
+  const markdown =
+    'Example answer:\n{"reason": "signInFailed", "next": "x"}\nThat is all.';
+  const wrapped = `<tool_use_error>${JSON.stringify({ reason: "unknownSection", next: "n" })}</tool_use_error>`;
+  const t = tallyStream([
+    toolUse("m", "mcp__demoman__recipe"),
+    toolResult("m", markdown),
+    toolUse("n", "mcp__demoman__recipe", { section: "x" }),
+    toolResult("n", wrapped),
+  ]);
+  expect(t.refusals).toEqual([{ reason: "unknownSection", next: "n" }]);
 });
