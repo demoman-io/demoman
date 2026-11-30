@@ -1600,12 +1600,14 @@ describe("createHeldClock", () => {
     );
   });
 
-  /** Screenshots by call: `late` ones answer after 1.5 waits, `hung` ones
-   *  never, the rest at once; byte 0 is the call's number. A page whose
-   *  second read answers unless `silentFrom` (that read and after hang). */
+  /** Screenshots by call: `late` ones answer after 1.5 waits, `failed`
+   *  ones fail then, `hung` ones never, the rest at once; byte 0 is the
+   *  call's number. A page whose second read answers unless `silentFrom`
+   *  (that read and after hang). */
   const shots = (o: {
     late: number[];
     hung: number[];
+    failed?: number[];
     silentFrom?: number;
   }) => {
     let n = 0;
@@ -1628,6 +1630,13 @@ describe("createHeldClock", () => {
         const k = ++n;
         const shot = { bytes: new Uint8Array([k]), width: 2, height: 1 };
         if (o.hung.includes(k)) return new Promise<never>(() => undefined);
+        if (o.failed?.includes(k))
+          return new Promise<never>((_, reject) =>
+            setTimeout(() => {
+              advance(1.5 * GRANT_EXPIRY_TIMEOUT_MS);
+              reject(new Error("Target closed"));
+            }, 1.5 * GRANT_EXPIRY_TIMEOUT_MS),
+          );
         return o.late.includes(k)
           ? new Promise<typeof shot>((r) =>
               setTimeout(() => {
@@ -1723,7 +1732,7 @@ describe("createHeldClock", () => {
     );
     await slept;
     expect(String(failed)).toMatch(
-      /its screenshot went unanswered when the frame was taken again a frame of page time later, and a second read too/,
+      /its screenshot went unanswered when the frame was taken again a frame of page time later, after the first read \(its screenshot\) answered \d+ ms after it was asked, and a second read too/,
     );
   });
 
@@ -1745,8 +1754,103 @@ describe("createHeldClock", () => {
     // Premise: the second hang was reached.
     expect(page.calls()).toBeGreaterThanOrEqual(5);
     expect(clock.retaken()).toHaveLength(2);
+    // And says how the first read of the second hang ended.
     expect(String(failed)).toMatch(
-      /its screenshot went unanswered when the frame was taken again a frame of page time later, though the page answered/,
+      /its screenshot went unanswered when the frame was taken again a frame of page time later, after the first read \(its screenshot\) answered \d+ ms after it was asked, though the page answered/,
+    );
+  });
+
+  // On the packed sign-in test's CI, 2026-11-30, the retake hung after a
+  // first screenshot that had ended with no picture. Red if the run stops
+  // there, if a frame is filed for the hung one, or if the note does not
+  // say how the first ended.
+  it("goes on without the frame when the first read left no picture and its retake goes unanswered too", async () => {
+    vi.useFakeTimers();
+    const page = shots({ late: [], failed: [1], hung: [2] });
+    const { clock, frames, advance } = setup(page);
+    page.tick(advance);
+    await clock.hold(START);
+    let failed: unknown = null;
+    const slept = clock.sleep(100).catch((e: unknown) => {
+      failed = e;
+    });
+    await vi.advanceTimersByTimeAsync(
+      2 * (GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS),
+    );
+    await slept;
+    expect(failed).toBeNull();
+    expect(clock.failed()).toBeNull();
+    // Premise: the first was taken again, and the retake was asked.
+    expect(page.calls()).toBeGreaterThanOrEqual(2);
+    // No picture from either hung call: only the sleep's last frame.
+    expect(frames.map((f) => f.bytes[0])).toEqual([3]);
+    expect(clock.retaken().map((r) => r.what)).toEqual([
+      expect.stringMatching(
+        /; then the retake's screenshot went unanswered too \(.*\), and the first read \(its screenshot\) failed \d+ ms after it was asked \(Target closed\), with no picture to stand in, so the video has no frame of the page during the opening, 67 ms into its load and the one before it holds on$/,
+      ),
+    ]);
+  });
+
+  // Red if a refusal's retake that hangs stops the run, or goes unsaid.
+  it("goes on without the frame when a refused screenshot's retake goes unanswered", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const { clock, frames } = setup({
+      shot: () => {
+        const k = ++n;
+        if (k === 1)
+          return Promise.reject(
+            new Error(
+              "Protocol error (Page.captureScreenshot): Unable to capture screenshot",
+            ),
+          );
+        if (k === 2) return new Promise<never>(() => undefined);
+        return Promise.resolve({
+          bytes: new Uint8Array([k]),
+          width: 2,
+          height: 1,
+        });
+      },
+    });
+    await clock.hold(START);
+    let failed: unknown = null;
+    const slept = clock.sleep(100).catch((e: unknown) => {
+      failed = e;
+    });
+    await vi.advanceTimersByTimeAsync(
+      2 * (GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS),
+    );
+    await slept;
+    expect(failed).toBeNull();
+    // Premise: the retake was asked, and hung.
+    expect(n).toBeGreaterThanOrEqual(2);
+    expect(frames.map((f) => f.bytes[0])).not.toContain(2);
+    expect(clock.retaken()[0]?.what ?? "").toMatch(
+      /the first read \(its screenshot\) was refused \(Protocol error \(Page\.captureScreenshot\): Unable to capture screenshot\), with no picture to stand in/,
+    );
+  });
+
+  // Red if going on without a frame is not once a run, or if the stop
+  // after it does not say how the first read ended.
+  it("goes on without a frame once a run, and the stop after says how the first read ended", async () => {
+    vi.useFakeTimers();
+    const page = shots({ late: [], failed: [1, 4], hung: [2, 5] });
+    const { clock, advance } = setup(page);
+    page.tick(advance);
+    await clock.hold(START);
+    let failed: unknown = null;
+    const slept = clock.sleep(400).catch((e: unknown) => {
+      failed = e;
+    });
+    await vi.advanceTimersByTimeAsync(
+      4 * (GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS),
+    );
+    await slept;
+    // Premise: the second hang was reached.
+    expect(page.calls()).toBeGreaterThanOrEqual(5);
+    expect(clock.retaken()).toHaveLength(2);
+    expect(String(failed)).toMatch(
+      /its screenshot went unanswered when the frame was taken again a frame of page time later, after the first read \(its screenshot\) failed \d+ ms after it was asked \(Target closed\), though the page answered/,
     );
   });
 
