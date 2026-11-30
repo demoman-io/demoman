@@ -4,6 +4,7 @@ import type { Page } from "playwright";
 import { bundleEntry } from "../src/bundle-js.js";
 import type {
   CropReading,
+  CropRequest,
   DecodeProbeEntry,
   FrameReading,
   FrameTimes,
@@ -87,10 +88,26 @@ export async function readMp4Crops(
   size: { width: number; height: number },
   withGrey = false,
 ): Promise<CropReading[]> {
+  const [readings] = await readMp4CropSets(bytes, atSecs, [
+    { rect, size, withGrey },
+  ]);
+  return readings as CropReading[];
+}
+
+/**
+ * Several crops of each frame at `atSecs`, one decode for them all: one
+ * reading list per crop, in `crops` order. Each decode of a long film is a
+ * pass of its own, and on CI's software decoder that is most of a read.
+ */
+export async function readMp4CropSets(
+  bytes: Uint8Array,
+  atSecs: number[],
+  crops: CropRequest[],
+): Promise<CropReading[][]> {
   const base64 = Buffer.from(bytes).toString("base64");
   return inProbePage((page) =>
     page.evaluate(
-      ([globalName, data, times, r, s, grey]) => {
+      ([globalName, data, times, wanted]) => {
         const entry = (
           globalThis as unknown as Record<string, DecodeProbeEntry | undefined>
         )[globalName as string];
@@ -103,12 +120,10 @@ export async function readMp4Crops(
         return entry.readCrops(
           data as string,
           times as number[],
-          r as Rect,
-          s as { width: number; height: number },
-          grey as boolean,
+          wanted as CropRequest[],
         );
       },
-      [DECODE_PROBE_GLOBAL, base64, atSecs, rect, size, withGrey] as const,
+      [DECODE_PROBE_GLOBAL, base64, atSecs, crops] as const,
     ),
   );
 }
