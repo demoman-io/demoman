@@ -76,26 +76,39 @@ export function bump(version, texts) {
 /** Published paths outside what the package may ship. */
 export const strays = (paths) => paths.filter((p) => !SHIPPED.test(p));
 
+export const isRc = (v) => v.includes("-rc.");
+
 /** The author's one line: the publish, which signs with their security key
- *  (never an OTP), and the dist-tag beside it. A subshell, so it ends at the
+ *  (never an OTP), and for a release the dist-tag beside it. An rc stays dark:
+ *  on `next` only, so `latest`, Cursor and the plugin stay on the last release
+ *  and only what names the rc's version gets it. A subshell, so it ends at the
  *  repo root. */
 export function publishLine(version) {
-  return version.includes("-rc.")
-    ? `(cd apps/cli/pkg && npm publish --tag next) && npm dist-tag add demoman@${version} latest`
-    : `(cd apps/cli/pkg && npm publish) && npm dist-tag add demoman@${version} next`;
+  return isRc(version)
+    ? "(cd apps/cli/pkg && npm publish --tag next --auth-type=web)"
+    : `(cd apps/cli/pkg && npm publish --auth-type=web) && npm dist-tag add demoman@${version} next`;
 }
+
+/** Where the author runs it: the key's browser prompt needs a real terminal,
+ *  and a `!` line in an agent's prompt has none (npm then asks for an OTP). */
+const AUTHOR = "The author, with their security key, in their own Terminal (not a `!` line: npm needs a real terminal for the key), from the repo root, as one line:";
 
 /** The steps after the gate, in the order internal/RELEASING.md requires.
  *  Only the publish is the author's; the agent runs and checks the
  *  rest, the plugin and the pushes in `pnpm release:finish`, which refuses to
  *  start before npm serves the version. */
 export function releaseSteps(version) {
+  if (isRc(version))
+    return [
+      `${AUTHOR}\n    ${publishLine(version)}`,
+      `The agent: prove what the rc is for against demoman@${version}, which only a command naming it installs. Never deploy the site, push the plugin or main, or run release:finish for an rc. When it holds, put this release commit back (it is never pushed), relabel both changelog entries, and run pnpm release X.Y.Z.`,
+    ];
   return [
     // The docs show the Studio as the lane draws it; a CI refresh cannot open the Studio (its entry is single-use).
     "The agent, on macOS: redraw the docs' Studio stills (the lane must pass for the copy to run):\n    pnpm --filter @demoman/studio exec vitest run test/browser/studio-shots.test.ts &&\n    node scripts/docs-studio-stills.mjs\n    Look at the stills in apps/docs/media/studio (open them for the author), then commit any that changed:\n    git add apps/docs/media/studio\n    git diff --cached --quiet -- apps/docs/media/studio || git commit -m \"docs: Studio stills for this release\" -- apps/docs/media/studio",
 
     `The agent: deploy the site (release:finish checks /changelog lists ${version}):\n    (cd internal/site && npx wrangler deploy)`,
-    `The author, with their security key, as one line:\n    ! ${publishLine(version)}`,
+    `${AUTHOR}\n    ${publishLine(version)}`,
     `The agent, once the author's line has run: push the plugin, main and the site's commit, and check npm, the plugin, the site and npx:\n    pnpm release:finish ${version}`,
   ];
 }
@@ -168,8 +181,9 @@ function main(version) {
     unchecked.push("claude is not on PATH, so the plugin was NOT validated: run internal/RELEASING.md step 4 by hand");
   }
 
-  console.log("\n── dry run: npm publish --dry-run --json");
-  const dry = spawnSync("npm", ["publish", "--dry-run", "--json"], { cwd: new URL("apps/cli/pkg/", ROOT), encoding: "utf8" });
+  console.log(`\n── dry run: npm publish --dry-run --json${isRc(version) ? " --tag next" : ""}`);
+  // npm refuses to publish a prerelease, even dry, without a tag.
+  const dry = spawnSync("npm", ["publish", "--dry-run", "--json", ...(isRc(version) ? ["--tag", "next"] : [])], { cwd: new URL("apps/cli/pkg/", ROOT), encoding: "utf8" });
   let pack;
   try {
     pack = JSON.parse(dry.stdout);

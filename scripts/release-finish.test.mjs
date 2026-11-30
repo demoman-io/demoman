@@ -81,6 +81,15 @@ test("an npm that fails another way is said for what it is, not taken for an unp
   assert.match(r.why, /ETIMEDOUT/);
 });
 
+test("refuses an rc before anything runs: an rc stays dark", async () => {
+  const rc = "0.9.10-rc.1";
+  const m = machine();
+  const r = await finish(rc, m.deps);
+  assert.equal(r.at, "the version");
+  assert.match(r.why, /stays on npm's next tag only/);
+  assert.deepEqual(lines(m).filter((l) => /^(npm|git|npx|rsync)/.test(l)), [], "it ran a command");
+});
+
 test("refuses until both dist-tags name the version", async () => {
   const m = machine({ answers: { "npm dist-tag ls demoman": ok(`latest: ${V}\nnext: 0.9.9`) } });
   const r = await finish(V, m.deps);

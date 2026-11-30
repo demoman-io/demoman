@@ -96,14 +96,23 @@ test("strays are paths outside what the package ships", () => {
 });
 
 test("the author's one step is the publish, as one line, with the right dist-tags", () => {
-  // Only the publish needs the author (their security key).
+  // Only the publish needs the author (their security key), in a real terminal: a `!` line gets EOTP.
   for (const v of ["0.8.0", "0.8.0-rc.1"]) {
     const theirs = releaseSteps(v).filter((s) => s.startsWith("The author"));
     assert.equal(theirs.length, 1, releaseSteps(v).join("\n---\n"));
-    assert.match(theirs[0], new RegExp(`\\n\\s+! ${publishLine(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    assert.match(theirs[0], /in their own Terminal \(not a `!` line/);
+    assert.match(theirs[0], new RegExp(`\\n\\s+${publishLine(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
   }
-  assert.equal(publishLine("0.8.0-rc.1"), "(cd apps/cli/pkg && npm publish --tag next) && npm dist-tag add demoman@0.8.0-rc.1 latest");
-  assert.equal(publishLine("0.8.0"), "(cd apps/cli/pkg && npm publish) && npm dist-tag add demoman@0.8.0 next");
+  // An rc is dark: next only, never latest.
+  assert.equal(publishLine("0.8.0-rc.1"), "(cd apps/cli/pkg && npm publish --tag next --auth-type=web)");
+  assert.equal(publishLine("0.8.0"), "(cd apps/cli/pkg && npm publish --auth-type=web) && npm dist-tag add demoman@0.8.0 next");
+});
+
+test("an rc's steps deploy, push and finish nothing", () => {
+  const steps = releaseSteps("0.8.0-rc.1").join("\n");
+  assert.doesNotMatch(steps, /wrangler deploy|pnpm release:finish|dist-tag add/);
+  assert.match(steps, /Never deploy the site, push the plugin or main, or run release:finish for an rc/);
+  assert.match(releaseSteps("0.8.0").join("\n"), /wrangler deploy[\s\S]*pnpm release:finish 0\.8\.0/, "premise: a release still has both");
   // Every step runs from the repo root: none leaves the shell somewhere else.
   for (const s of releaseSteps("0.8.0")) assert.doesNotMatch(s, /^\s+cd /m, s);
 });
