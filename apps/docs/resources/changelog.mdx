@@ -3,6 +3,14 @@ title: "Changelog"
 description: "What changed in each release."
 ---
 
+<Update label="0.9.10" description="CI pushes in a job of its own">
+  - CI pushes videos in a job of its own, apart from your app's commands. Run `npx demoman setup --ci` again to move to it; a required check on `refresh` now needs `deliver` too. A Vercel preview behind Deployment Protection gets `VERCEL_AUTOMATION_BYPASS_SECRET` when set.
+  - `demoman signin` remembers what your app shows only when signed in; a run that starts on its sign-in wall stops as signed out. Run `signin` again for older sessions.
+  - Every MP4 is BT.709 on any machine; Linux exports were BT.601.
+  - The run report names its browser and says when a planned camera return is drawn as a pan (`returnsPanned`). A retried `run` with the same `requestKey` answers its first report.
+  - New flows keep their first machine's time zone and locale.
+</Update>
+
 <Update label="0.9.9" description="Videos that play, and dialogs that show">
   - A video playing on the page plays in a headless run, and one that runs ahead and stops is said in the run report.
   - `confirm()`, `alert()` and `prompt()` are answered and shown in the video, not cancelled in silence.
