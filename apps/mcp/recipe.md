@@ -33,7 +33,7 @@ its site in `status`. Then, in order:
 
 1. **Reuse first.** Pick the account whose `about` fits. Name it in the script's `account`, or omit for the `default`.
 2. **The app's repo is open and runs against a local development database:** create a demo account and demo data with a seed script in the app, safe to run twice (`db/seeds/demo.rb`); a reset script goes in `.demoman/app.json` as `reset`. Make a random 20+ character password. Write `DEMOMAN_SECRET_<NAME>=…` and `DEMOMAN_SECRET_<NAME>_ORIGIN=<the site's origin>` to `.demoman/secrets.env`, and `.gitignore` it if missing. Add the account to `accounts.json`, formatted as the repo's formatter writes it (its CI lints it), `snapshot` again. Tell the user; commit none of it until a flow is added (section 8).
-3. **Two-factor or a magic link in the way:** add a dev-only "sign in as" route, reachable only in development, and make the account's `signIn` one `goto` to it. Phoenix: `if Mix.env() == :dev, do: get "/dev/sign-in-as/:email", DevController, :sign_in`; Rails: the same under `Rails.env.development?`. It starts a session only.
+3. **Two-factor or a magic link in the way:** add a dev-only "sign in as" route, reachable only in development, and make the account's `signIn` one `goto` to it. Phoenix: under `Mix.env() == :dev`; Rails: under `Rails.env.development?`. It starts a session only.
 4. **The database is not clearly local** (a remote `DATABASE_URL`, staging, production): create nothing. Ask the user, or give them `npx demoman signin <url>` to sign in by hand in a window (a real account, single sign-on, two-factor).
 
 The file, with one account:
@@ -41,23 +41,19 @@ The file, with one account:
 ```jsonc
 {
   "accountsVersion": 1,
-  "sites": {
-    "http://localhost:4000": {
-      "default": "seller",
-      "accounts": {
-        "seller": {
-          "about": "Sonny BBQ: 6 custom requests, no orders to act on",
-          "checkUrl": "/admin/dashboard",
-          "signIn": [
-            { "do": "goto", "url": "/users/log-in" },
-            { "do": "type", "into": { "role": "textbox", "name": "Email" }, "text": "seller@demo.test" },
-            { "do": "type", "into": { "stableId": "user_password" }, "text": "{secret:SELLER_PASSWORD}" },
-            { "do": "click", "on": { "role": "button", "name": "Log in" } }
-          ]
-        }
-      }
-    }
-  }
+  "sites": { "http://localhost:4000": {
+    "default": "seller",
+    "accounts": { "seller": {
+      "about": "Sonny BBQ: 6 custom requests, no orders",
+      "checkUrl": "/admin/dashboard",
+      "signIn": [
+        { "do": "goto", "url": "/users/log-in" },
+        { "do": "type", "into": { "role": "textbox", "name": "Email" }, "text": "seller@demo.test" },
+        { "do": "type", "into": { "stableId": "user_password" }, "text": "{secret:SELLER_PASSWORD}" },
+        { "do": "click", "on": { "role": "button", "name": "Log in" } }
+      ]
+    } }
+  } }
 }
 ```
 
@@ -66,8 +62,8 @@ The file, with one account:
   (`type` names its field with `into`; copy targets from a login-page
   `snapshot`) plus `goto`, which must come first. `checkUrl` is
   required: a path on the origin behind the login, which a signed-out
-  browser cannot open (it redirects, or shows a password
-  form) and which shows no password field once signed in. Demoman
+  browser cannot open (it redirects or shows a password
+  form) and shows none once signed in. Demoman
   opens it signed out first; where it lands is the sign-in page. `about`: who it is and what data it has. `files`: repo paths you wrote for it (seed, sign-in route); setup carries them.
 - `{secret:NAME}` goes in a `signIn` step's `text`, `NAME` being
   `[A-Z0-9_]+`, not ending in `_ORIGIN`. Demoman reads
@@ -83,19 +79,11 @@ The file, with one account:
   an absolute path, for another checkout's `.demoman/`.
 
 ```json
-{
-  "name": "Seller dashboard",
-  "target": "http://localhost:4000/admin/dashboard",
-  "account": "seller",
-  "steps": [
-    { "do": "waitForLoad" },
-    { "do": "hover", "on": { "text": "Custom requests" } }
-  ]
-}
+{ "name": "Seller dashboard", "target": "http://localhost:4000/admin/dashboard", "account": "seller", "steps": [{ "do": "hover", "on": { "text": "Custom requests" } }] }
 ```
 
 - Demoman signs in by itself: when the account has no saved session, and
-  once more when a call lands on a sign-in page; `signedIn`
+  again when a call lands on a sign-in page; `signedIn`
   (`{account, steps, ms}`) says it did. A second failure answers
   `signInFailed`. A session that lapses mid-run keeps no video; Demoman has
   signed in again: run again.
@@ -187,10 +175,9 @@ verb was changed by hand: `derive`, check it, `run` the draft.
 0. Name the flow first: every run adds a video to one. If the repo has an exported file of it, `flows({ file: <absolute path> })`. Else `flows({ query: "<what the flow shows>" })`; `flows()` lists the repo's. Then `run({ script, flow: { id } })` adds a video; `flow: { new: "<name>" }` starts one. The report's `flow` says what was made; `flow.otherRepo`: joined another repo's flow; say so.
 1. `run(script, flow)` answers its report, or `{ "outcome": "stillRunning", "id": … }` after about 50 s; then call `report(id)` until the outcome is not `running` or `stillRunning`. A retry of a run still going, or within 10 min of one that matched and kept its video (same `requestKey`, or none and the same script, `flow` and `project`), records nothing: it answers that run's `id` or report, `repeated` first; no new video, not a run: say so. To record again (the app changed), pass a new `requestKey`.
 2. The report's `outcome`, an error result unless `complete` with no `stopped`:
-   - `refusedBeforeRun` - refused before opening anything: do as `next` says; `field` names where (section 7).
-   - `refused` - the replay policy refused; `refused.routes` names the user's move. Tell them.
+   - `refusedBeforeRun` - nothing opened: do as `next` says; `field` names where (section 7).
    - `stopped` - `stopped.at` names the step, `stopped.sentence` why. A `steps[i].pageUrl` on a sign-in page: the app sent this browser to sign in mid-run; tell the user, keep the targets. (Stopped on the site's recorded sign-in page: relabelled `signedOut`; its detail ends "The run itself stopped at script step N: ...".)
-   - `complete` - read `verdict`: `verdict.kind` is `"matches"` or `"diverged"`, and `verdict.diverged[]` lists each step the video does not show as the script asked. `still`, the image after the text, is the last frame: the verdict says the actions happened; look at `still` against the brief before you export or run again. `endPage`: the end page's `url`, `text` and `fields`.
+   - `complete` - read `verdict`: `verdict.kind` is `"matches"` or `"diverged"`, and `verdict.diverged[]` lists each step the video does not show as asked. `still`, the image after the text, is the last frame: the verdict says the actions happened; look at `still` against the brief before you export or run again. `endPage`: the end page's `url`, `text` and `fields`.
    - In any outcome, a step whose `textHidden` is set typed into a credential field (`"credentialField"`, or `"credentialUnchecked"` if the page could not say): its text is kept nowhere. Re-filming or deriving that video asks for a demo value. `landing`: `startedElsewhere` (where it landed), `unchecked`, `unmarked` or `markerMissed` (a sign-in check not made: tell the user), `protected` (Vercel protection: no sign-in helps). `notStored`: `what: "session"`, the saved session could not be refreshed: tell the user; `what: "video"`, nothing saved (`provenance.videoId` is null): quote its `error`.
    - `threw` - a fault in the run; report `error`.
    - Then read `frames.degradations` and `frames.storageRefused`, about the video (`surfaceMismatch`: wrong-size frames; `dragPictureMissing`: a drag's item jumps) or refresh screens (`step*`, `requestNotWaited`), not the script. `notDragged`: a drag did nothing; `verdict.diverged` lists it. Name them to the user; spend no run. `clickUnconfirmed`: a click may not have reached its target; `frames.unconfirmedClicks` names each step and why; check the video before saying so.
@@ -198,8 +185,8 @@ verb was changed by hand: `derive`, check it, `run` the draft.
 3. **Read the video.** Read `video.summary` first (counts: `inside`, `atEdge`, `cutOff`, `outOfFrame`, `strayArrival`, `detour`, `longStill`), then `video.steps[i].framing.label`, and `video.journeys[j].arrival` / `.detour` for the cursor.
    - **Which script step a video step is:** `video.steps` lists the video's actions, and a `pause` makes no action. Match `steps[k].actionId` to `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
    - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`, `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise `video.steps[i].unknown`, `video.noCursor: true`.
-   - `returnsPanned` lists each zoom whose planned return was drawn as a pan because the video had no room for it, with its `step`. Add a `pause` before that step to make room.
-   - `cameraUnchecked` says the zooms could not be checked when the video was saved; the video is unchanged. Not the script's to fix: spend no run on it.
+   - `returnsPanned` lists each zoom whose planned return was drawn as a pan for want of room, with its `step`. Add a `pause` before that step to make room.
+   - `cameraUnchecked`: the zooms could not be checked when the video was saved; the video is unchanged and not the script's to fix: spend no run on it.
    - `video.pacing: "planned"`: `plannedMs` is its length before trim, `recordedMs` how long it ran. `video.unplacedBeats`: pauses played as recorded, named in `frames.unplacedBeats[].step`.
    - `dialogs` lists each dialog answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
    - `recording` is `{ "unavailable": … }` or `{ recordingVideoId, steps[], notInRecording[] }`: the run against the video a derived script came from.
