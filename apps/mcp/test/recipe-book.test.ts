@@ -101,6 +101,14 @@ describe("the real recipe", () => {
     expect(bytes(book.core)).toBeLessThanOrEqual(20_000);
   });
 
+  // The trial's bar: an agent behind a sign-in reads the core and then
+  // accounts, the most a common run reads before its first script.
+  it("the core plus accounts is at most 25,000 bytes", () => {
+    expect(
+      bytes(book.core) + bytes(book.sections.accounts),
+    ).toBeLessThanOrEqual(25_000);
+  });
+
   // Red if a paragraph every agent needs is cut into a section, as the
   // hand-back once was by the pullRequests marker.
   it("keeps the core's own paragraphs in the core", () => {
