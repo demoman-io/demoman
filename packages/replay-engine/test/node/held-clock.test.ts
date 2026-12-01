@@ -3204,6 +3204,103 @@ describe("PIN_ANIMATIONS", () => {
     });
   });
 
+  // A grant that ends inside a held frame (a sleep's last) asks for a media
+  // time inside the frame already shown. A seek written there, superseded by
+  // the next frame's, left that frame's capture a picture behind while its
+  // frame callback said the new one (apps/runner/compare/
+  // held-probe-video-subframe.mjs). Red if that seek is written, or if one
+  // is skipped before the frame's length is known or on the frame grid.
+  it("writes no seek into the frame its confirmed picture already shows", () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    expect(v.seek(F)).toBe(1);
+    v.present(1.0333, 4);
+    expect(v.landed(F).landed).toEqual(["v1@0"]);
+    // One frame presented: its length is not known yet, so it is sought.
+    expect(v.seek(F + 12)).toBe(1);
+    v.present(1.0333, 5);
+    expect(v.landed(F + 12).landed).toEqual(["v1@0"]);
+    expect(v.seek(2 * F)).toBe(1);
+    v.present(1.0667, 6);
+    expect(v.landed(2 * F).landed).toEqual(["v1@0"]);
+    // Two frames 33.4 ms apart: 12 ms into the frame is the one shown.
+    const writes = v.writes.length;
+    expect(v.seek(2 * F + 12)).toBe(0);
+    expect(v.writes).toHaveLength(writes);
+    // Its picture is the frame for that time: landed, confirmed.
+    expect(v.landed(2 * F + 12)).toMatchObject({
+      waiting: [],
+      landed: ["v1@0"],
+      unconfirmed: [],
+    });
+    // The next frame of the grid is sought, and lands as any seek.
+    expect(v.seek(3 * F)).toBe(1);
+    expect(v.writes.at(-1)).toBeCloseTo(1 + (3 * F) / 1000 + 0.001, 9);
+    expect(v.waiting(3 * F)).toEqual(["v1@0"]);
+    v.present(1.1, 7);
+    expect(v.landed(3 * F)).toMatchObject({
+      landed: ["v1@0"],
+      unconfirmed: [],
+    });
+  });
+
+  // A video the page just inserted has no source chosen yet (Chrome picks
+  // one after the task that set it): said "not a file (none)" and recorded
+  // by its position, it was then held under that name, and its stand's
+  // span read "GET a video at 0,0". Red if anything is said or recorded
+  // before it has a source, or if the record keeps the position's name.
+  it("decides nothing about a video before it has a source", () => {
+    const v = heldVideo();
+    const clip = v.video as unknown as { currentSrc: string; src: string };
+    Object.assign(clip, { currentSrc: "", src: "" });
+    expect(v.pin(0)).toMatchObject({ said: [], holding: false, videos: [] });
+    Object.assign(clip, {
+      currentSrc: "http://x.test/clip.webm",
+      src: "http://x.test/clip.webm",
+    });
+    expect(v.pin(F)).toMatchObject({
+      said: [],
+      holding: true,
+      videos: [{ name: "clip.webm", held: true }],
+    });
+  });
+
+  // Still without a source a second of page time on, it is said once, as
+  // one the hold cannot take. Red if a sourceless video goes unsaid, or is
+  // said before then.
+  it("says a video that stays without a source", () => {
+    const v = heldVideo();
+    Object.assign(v.video, { currentSrc: "", src: "" });
+    const said = Array.from(
+      { length: 40 },
+      (_, k) => (v.pin(k * F) as unknown as { said: string[] }).said,
+    );
+    const at = said.findIndex((s) => s.length > 0);
+    expect(at).toBe(Math.round(1000 / F) - 1);
+    // Once, and the playing one's own-clock line as for any it cannot hold.
+    expect(said.flat().filter((s) => s.includes("source"))).toEqual([
+      "a video's source is not a file (none): it was not held",
+    ]);
+    expect(v.pin(40 * F)).toMatchObject({
+      videos: [{ name: "a video at 0,0", held: false }],
+    });
+  });
+
+  // A held video the page gives a new file starts afresh, and its record
+  // takes the new file's name. Red if the record keeps the first one's.
+  it("names a video by its new file when its source changes", () => {
+    const v = heldVideo();
+    expect(v.pin(0)).toMatchObject({
+      videos: [{ name: "clip.webm", held: true }],
+    });
+    Object.assign(v.video, {
+      currentSrc: "http://x.test/other.webm",
+      src: "http://x.test/other.webm",
+    });
+    expect(v.pin(F)).toMatchObject({ videos: [{ name: "other.webm" }] });
+  });
+
   /** Its file downloaded to `to` s, still downloading. */
   const downloadedTo = (
     v: ReturnType<typeof heldVideo>["video"],
