@@ -2297,6 +2297,7 @@ describe("PIN_ANIMATIONS", () => {
    *  it and the pin: the test fires Chrome's frame callbacks and animation
    *  frames itself, so a callback can come in any order around a seek. */
   const heldVideo = () => {
+    let onFrame: ((now: number, meta: object) => void) | null = null;
     const proto: Record<string, unknown> = {
       pause(this: { paused: boolean }) {
         this.paused = true;
@@ -2306,6 +2307,10 @@ describe("PIN_ANIMATIONS", () => {
         return Promise.resolve();
       },
       load() {},
+      requestVideoFrameCallback: (cb: (now: number, meta: object) => void) => {
+        onFrame = cb;
+      },
+      dispatchEvent: () => true,
     };
     const writes: number[] = [];
     Object.defineProperty(proto, "currentTime", {
@@ -2325,7 +2330,6 @@ describe("PIN_ANIMATIONS", () => {
       configurable: true,
       enumerable: true,
     });
-    let onFrame: ((now: number, meta: object) => void) | null = null;
     const video = Object.assign(Object.create(proto), {
       t: 1,
       paused: false,
@@ -2349,9 +2353,6 @@ describe("PIN_ANIMATIONS", () => {
         width: 100,
         height: 50,
       }),
-      requestVideoFrameCallback: (cb: (now: number, meta: object) => void) => {
-        onFrame = cb;
-      },
     });
     const raf: (() => void)[] = [];
     const window: Record<string, unknown> = {
@@ -2361,7 +2362,9 @@ describe("PIN_ANIMATIONS", () => {
       innerWidth: 800,
       innerHeight: 600,
       HTMLMediaElement: function HTMLMediaElement() {},
+      HTMLVideoElement: { prototype: proto },
       URL: { createObjectURL: () => "blob:x" },
+      addEventListener: () => undefined,
     };
     (window.HTMLMediaElement as { prototype: object }).prototype = proto;
     window.parent = window;

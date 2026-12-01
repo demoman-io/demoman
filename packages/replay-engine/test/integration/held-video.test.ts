@@ -183,11 +183,14 @@ interface Pinned {
  *  granted, the landing polled on real time with page time paused, the pin,
  *  the capture.
  *  As `held-probe-video-grant.mjs` drives it. */
-async function heldPage(name: string, html: string) {
+async function heldPage(name: string, html: string, before?: string) {
   pages.set(name, html);
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Page.enable");
+  // A script that runs before the held frames script does.
+  if (before)
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: before });
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     source: HELD_FRAMES_SCRIPT,
   });
@@ -473,7 +476,8 @@ describe("a held video", () => {
         if (k === 30) await call("document.getElementById('v').pause()");
         if (k === 40)
           await call("document.getElementById('v').currentTime = 4");
-        if (k === 50) await call("document.getElementById('v').play()");
+        // Not awaited: like Chrome's, its promise settles as page time moves.
+        if (k === 50) await call("void document.getElementById('v').play()");
         const p = await h.frame();
         expect(p.holding, `frame ${k}`).toBe(true);
         nums.push(await readNumber(h.page));
@@ -742,6 +746,219 @@ at("s").play();
           "document.getElementById('v').currentSrc.endsWith('gop5s.webm')",
         ),
       ).toBe(true);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // Spec §3: Demoman's own pause and seeks are invisible to the page. Red
+  // if Chrome's events from them reach the page (the capture-phase listener
+  // gone: a pause, and a seeking and seeked every frame), if paused reads
+  // Chrome's (true), or if currentTime or timeupdate do not follow held
+  // time.
+  it("the page sees a playing video", async () => {
+    const h = await heldPage(
+      "looks-played",
+      loopPage(
+        "barcode-6s-gop2s.webm",
+        `const v = document.getElementById('v');
+window.events = [];
+window.reads = [];
+for (const type of ["abort", "canplay", "canplaythrough", "durationchange", "emptied", "ended", "error", "loadeddata", "loadedmetadata", "loadstart", "pause", "play", "playing", "progress", "ratechange", "seeked", "seeking", "stalled", "suspend", "timeupdate", "volumechange", "waiting"])
+  v.addEventListener(type, () => events.push(type));
+const each = () => { reads.push({ paused: v.paused, t: v.currentTime }); requestAnimationFrame(each); };
+requestAnimationFrame(each);`,
+      ),
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      // One frame more: what Chrome queued before the hold is the page's.
+      await h.frame();
+      const t0 = await h.ev<number>(
+        "(() => { events.length = 0; reads.length = 0; return document.getElementById('v').currentTime; })()",
+      );
+      for (let k = 1; k <= 120; k++)
+        expect((await h.frame()).holding, `frame ${k}`).toBe(true);
+      const { events, reads } = await h.ev<{
+        events: string[];
+        reads: { paused: boolean; t: number }[];
+      }>("({ events, reads })");
+      const said = JSON.stringify({ t0, events, reads });
+      // Premise: one read a frame, and 4 s of a 6 s clip from t0 do not
+      // reach its loop.
+      expect(reads, said).toHaveLength(120);
+      expect(t0 + 4, said).toBeLessThan(6);
+      expect(
+        events.filter((e) => e === "pause"),
+        said,
+      ).toEqual([]);
+      expect(
+        events.filter((e) => e === "seeking" || e === "seeked"),
+        said,
+      ).toEqual([]);
+      const updates = events.filter((e) => e === "timeupdate").length;
+      expect(Math.abs(updates - 15), said).toBeLessThanOrEqual(1);
+      expect(
+        reads.every((r) => !r.paused),
+        said,
+      ).toBe(true);
+      for (const [i, r] of reads.entries())
+        expect(Math.abs(r.t - (t0 + (i + 1) / 30)), said).toBeLessThan(1 / 30);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // The anti-goal's player: a button that shows "playing" on play and
+  // playing, and drops it on pause. Red if Demoman's own pause of a video
+  // the page played reaches its listener.
+  it("a custom player keeps its playing look", async () => {
+    const h = await heldPage(
+      "player",
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop width="384" height="48"></video><button id="b">play</button>
+<script>
+const v = document.getElementById('v');
+const b = document.getElementById('b');
+b.onclick = () => v.play();
+v.addEventListener("play", () => { b.className = "playing"; });
+v.addEventListener("playing", () => { b.className = "playing"; });
+v.addEventListener("pause", () => { b.className = ""; });
+</script>`,
+    );
+    try {
+      const ready = () =>
+        h.ev<number>("document.getElementById('v')?.readyState ?? 0");
+      for (let k = 0; k < 600 && (await ready()) < 2; k++) {
+        await h.frame();
+        await new Promise((r) => setTimeout(r, F));
+      }
+      await h.ev("document.getElementById('b').click()");
+      await h.until((p) => p.holding, "the clip held");
+      const look: string[] = [];
+      for (let k = 1; k <= 60; k++) {
+        expect((await h.frame()).holding, `frame ${k}`).toBe(true);
+        look.push(await h.ev<string>("document.getElementById('b').className"));
+      }
+      expect(look, JSON.stringify(look)).toEqual(Array(60).fill("playing"));
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // Spec §3: the page's own frame callbacks run once per held frame that
+  // presented a new picture, with its mediaTime. A 25 fps clip on 30 held
+  // frames shows a picture twice now and then; Chrome presents it again for
+  // the second seek. Red if the page's callbacks go to Chrome while held
+  // (each repeat runs them again), run off the held frames, or a callback
+  // asked for inside Chrome's own run of the page's callback for a frame
+  // runs on that same frame (the first frame shows twice).
+  it("the page's frame callbacks run on held frames", async () => {
+    const h = await heldPage(
+      "frame-callbacks",
+      loopPage(
+        "barcode-6s-25fps.webm",
+        `const v = document.getElementById('v');
+window.times = [];
+const each = (now, meta) => { times.push(meta.mediaTime); v.requestVideoFrameCallback(each); };
+v.requestVideoFrameCallback(each);`,
+      ),
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      await h.ev("times.length = 0");
+      const nums: number[] = [];
+      for (let k = 1; k <= 60; k++) {
+        expect((await h.frame()).holding, `frame ${k}`).toBe(true);
+        nums.push(await readNumber(h.page));
+      }
+      const times = await h.ev<number[]>("times");
+      const said = JSON.stringify({ nums, times });
+      // Premise: some held frame repeats the picture before it.
+      expect(
+        nums.some((n, i) => i > 0 && n === nums[i - 1]),
+        said,
+      ).toBe(true);
+      // Each new picture once, at its frame's start (frame n at n/25 s).
+      const pictures = nums.filter((n, i) => i === 0 || n !== nums[i - 1]);
+      expect(
+        times.map((t) => Math.round(t * 1000)),
+        said,
+      ).toEqual(pictures.map((n) => n * 40));
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // Spec §6: a page that froze the media element's prototype before the
+  // held frames script ran leaves nothing to hide the hold with. Red if
+  // the video is held anyway (unholdable's hide clause gone), or unsaid.
+  it("says when it cannot hide the hold", async () => {
+    const h = await heldPage(
+      "frozen",
+      loopPage("barcode-6s-gop2s.webm"),
+      "Object.freeze(HTMLMediaElement.prototype);",
+    );
+    try {
+      const said: string[] = [];
+      const seen = await h.until((p) => {
+        said.push(...p.said);
+        return p.videos.length > 0;
+      }, "the video said");
+      for (let k = 0; k < 10; k++) {
+        const p = await h.frame();
+        said.push(...p.said);
+        seen.push(p);
+      }
+      // Premise: the freeze held.
+      expect(await h.ev("Object.isFrozen(HTMLMediaElement.prototype)")).toBe(
+        true,
+      );
+      const hide =
+        /^the held clock could not hide the hold from the page \(.+\): a video was not held$/;
+      expect(
+        said.filter((w) => hide.test(w)),
+        JSON.stringify(said),
+      ).toHaveLength(1);
+      expect(seen.every((p) => !p.holding)).toBe(true);
+      expect(seen.at(-1)?.videos).toEqual([
+        {
+          key: expect.any(String),
+          name: "barcode-6s-gop2s.webm",
+          held: false,
+          why: expect.stringMatching(hide),
+        },
+      ]);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A page that sets a held video's src to the same address reloads it:
+  // Chrome starts it from its start, and the page's play() that follows
+  // plays it. Red if the hold keeps the element (its play() swallowed, the
+  // clock running on from before the reload).
+  it("starts a reloaded source afresh", async () => {
+    const h = await heldPage("reload", loopPage("barcode-6s-gop2s.webm"));
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      for (let k = 0; k < 60; k++) await h.frame();
+      const before = await readNumber(h.page);
+      await h.ev(
+        "(() => { const v = document.getElementById('v'); v.src = v.src; void v.play(); })()",
+      );
+      await h.until((p) => !p.holding, "the reload let go");
+      const seen = await h.until((p) => p.holding, "the reloaded clip held");
+      expect(seen.at(-1)?.videos).toHaveLength(1);
+      const nums = [await readNumber(h.page)];
+      for (let k = 0; k < 10; k++) {
+        await h.frame();
+        nums.push(await readNumber(h.page));
+      }
+      const said = JSON.stringify({ before, nums });
+      // Premise: 60 frames in, the picture was well past the start.
+      expect(before, said).toBeGreaterThan(30);
+      expect(nums[0], said).toBeLessThan(before);
+      expect([...offsets(nums)], said).toHaveLength(1);
     } finally {
       await h.page.close();
     }

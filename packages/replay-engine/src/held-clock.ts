@@ -433,14 +433,34 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // through Chrome's calls, saved before the page runs. The page's play(),
   // pause(), currentTime and playbackRate move the clock from \`now\`, the
   // latest held time told: the frame whose seek may already be written.
+  // The page cannot tell (spec §3): a held video's paused, currentTime,
+  // ended and seeking read the page's clock, its play()/pause()/seeks fire
+  // their events on held time, Chrome's events from Demoman's pause, seeks
+  // and plays are stopped before any page listener, and its frame callbacks
+  // run once per held frame with a new picture.
   const media = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+  const videoProto = window.HTMLVideoElement && window.HTMLVideoElement.prototype;
+  const desc = (on, name) => (on && Object.getOwnPropertyDescriptor(on, name)) || {};
   const own = media && {
     pause: media.pause,
     play: media.play,
     load: media.load,
-    time: Object.getOwnPropertyDescriptor(media, "currentTime"),
-    rate: Object.getOwnPropertyDescriptor(media, "playbackRate"),
+    time: desc(media, "currentTime"),
+    rate: desc(media, "playbackRate"),
+    paused: desc(media, "paused").get,
+    ended: desc(media, "ended").get,
+    seeking: desc(media, "seeking").get,
+    src: desc(media, "src"),
+    frame: videoProto && videoProto.requestVideoFrameCallback,
+    unframe: videoProto && videoProto.cancelVideoFrameCallback,
   };
+  // Saved before the page runs, as the calls above.
+  const later = setTimeout;
+  const Ev = Event;
+  const fire = (m, ...types) => { for (const type of types) m.dispatchEvent(new Ev(type)); };
+  // Above Chrome's per-element ids (from 1), so a page's cancel of one of
+  // these never cancels one of Chrome's.
+  let frameIds = 1 << 30;
   const clocks = new WeakMap();
   const byKey = new Map();
   const records = [];
@@ -450,17 +470,31 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   const stopped = new WeakSet();
   let now = 0;
   let keys = 0;
-  const mediaAt = (e, v) => {
-    const t = Math.max(0, e.t0 + (e.run ? ((v - e.v0) * e.rate) / 1000 : 0));
+  // The clock before a loop wraps: the clock's start plus held time.
+  const runAt = (e, v) => e.t0 + (e.run ? ((v - e.v0) * e.rate) / 1000 : 0);
+  // Where the page's clock stands: what its currentTime reads.
+  const clockAt = (e, v) => {
+    const t = Math.max(0, runAt(e, v));
     const d = e.el.duration;
     // A loop wraps where its seek's target (t + 0.001) passes the end: 180
     // frames of held time sum to 5.9999999 s, which is frame 0 of a 6 s
-    // loop. At the end, the target stays a millisecond inside the clip, on
-    // its last frame: a seek to the end itself is the clip ended.
-    const w = e.el.loop ? ((t + 0.001) % d) - 0.001 : t;
-    return Math.max(0, Math.min(w, d - 0.002));
+    // loop.
+    return Math.max(0, e.el.loop ? ((t + 0.001) % d) - 0.001 : Math.min(t, d));
   };
-  const anchor = (e, to) => Object.assign(e, { t0: mediaAt(e, now), v0: now }, to);
+  // At the end, the seek stays a millisecond inside the clip, on its last
+  // frame: a seek to the end itself is the clip ended.
+  const mediaAt = (e, v) => Math.max(0, Math.min(clockAt(e, v), e.el.duration - 0.002));
+  const anchor = (e, to) => Object.assign(e, { t0: clockAt(e, now), v0: now, wraps: 0 }, to);
+  const atEnd = (e) => !e.el.loop && clockAt(e, now) >= e.el.duration;
+  // The page's seek on a held video: seeking now, its seeked on the next
+  // held frame (tick), as a seek's frame lands there.
+  const pageSeek = (e) => {
+    e.seekStage = 1;
+    later(() => {
+      if (e.seekStage === 1) e.seekStage = 2;
+      fire(e.el, "seeking");
+    });
+  };
   // Held, and still on the source it was held on: src and srcObject move
   // at once when the page sets them, currentSrc only once Chrome selects
   // the resource, and a page's play() after a new src is the new clip's.
@@ -468,17 +502,53 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const e = clocks.get(el);
     return e && e.state === 1 && el.src === e.attr && !el.srcObject ? e : null;
   };
+  // Out of the hold: the page's frame callbacks asked for while held go to
+  // Chrome.
+  const leave = (e, state) => {
+    if (e.state === 1) for (const cb of e.cbs.values()) own.frame.call(e.el, cb);
+    if (e.cbs) e.cbs.clear();
+    e.state = state;
+  };
+  // Chrome's events that Demoman's own pause, seeks and play cause. While
+  // held, the page's calls never reach Chrome, so every such event Chrome
+  // fires is Demoman's, from the hold's own pause on (events queued before
+  // it, by the page's play, are the page's). Those this script fires are
+  // not trusted, and pass. Demoman's seeks finish (seeked) during later
+  // grants, so this stops them whenever they come.
+  const hush = (ev) => {
+    const m = ev.target;
+    const e = ev.isTrusted ? clocks.get(m) : undefined;
+    if (!e) return;
+    const t = ev.type;
+    if (heldOf(m)) {
+      if (!e.hush && t !== "pause") return;
+      e.hush = true;
+    } else if (e.state !== 3) return;
+    // Let go: its release seek, and the seeks still in flight, end on a
+    // seeked with no seek left; its release play on playing.
+    else if (e.seekOut && t !== "play" && t !== "playing" && t !== "pause") {
+      if (t === "seeked" && !m.seeking) e.seekOut = false;
+    } else if (e.playOut && (t === "play" || t === "playing")) {
+      if (t === "playing") e.playOut = false;
+    } else return;
+    ev.stopImmediatePropagation();
+  };
   let unhooked = media ? null : "the page has no HTMLMediaElement";
   try {
-    const swap = (name, part, fn) =>
-      Object.defineProperty(media, name, { ...Object.getOwnPropertyDescriptor(media, name), [part]: fn });
+    const swap = (name, part, fn, on = media) =>
+      Object.defineProperty(on, name, { ...Object.getOwnPropertyDescriptor(on, name), [part]: fn });
+    // shortcut: a play() promise the page's pause() would reject with an
+    // AbortError resolves, and \`played\` reads Chrome's (a TimeRanges cannot
+    // be made). Upgrade if a player shows it.
     swap("pause", "value", function pause() {
       const e = heldOf(this);
       if (!e) {
         stopped.add(this);
         return own.pause.apply(this, arguments);
       }
-      if (e.run) anchor(e, { run: false });
+      if (!e.run) return;
+      anchor(e, { run: false });
+      later(() => fire(this, "timeupdate", "pause"));
     });
     swap("play", "value", function play() {
       const e = heldOf(this);
@@ -486,20 +556,65 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         stopped.delete(this);
         return own.play.apply(this, arguments);
       }
-      if (!e.run) anchor(e, { run: true });
-      return Promise.resolve();
+      if (e.run) return new Promise((ok) => later(ok));
+      // From its end a clip plays from its start: a seek.
+      if (atEnd(e)) {
+        anchor(e, { t0: 0 });
+        pageSeek(e);
+      }
+      anchor(e, { run: true, tu: now });
+      return new Promise((ok) => later(() => {
+        fire(this, "play", "playing");
+        ok();
+      }));
     });
     swap("currentTime", "set", function (x) {
       const e = heldOf(this);
       if (!e || !Number.isFinite(Number(x))) return own.time.set.call(this, x);
       anchor(e, { t0: Number(x) });
+      pageSeek(e);
     });
-    // A load() (a new <source>, a playlist) starts the source afresh.
+    swap("currentTime", "get", function () {
+      const e = heldOf(this);
+      return e ? clockAt(e, now) : own.time.get.call(this);
+    });
+    swap("paused", "get", function () {
+      const e = heldOf(this);
+      return e ? !e.run : own.paused.call(this);
+    });
+    swap("ended", "get", function () {
+      const e = heldOf(this);
+      return e ? atEnd(e) : own.ended.call(this);
+    });
+    swap("seeking", "get", function () {
+      const e = heldOf(this);
+      return e ? e.seekStage > 0 : own.seeking.call(this);
+    });
+    // A load() (a new <source>, a playlist) or any src set, the same one
+    // too (a reload), starts the source afresh, as Chrome does.
     swap("load", "value", function load() {
       const e = heldOf(this);
-      if (e) e.state = 0;
+      if (e) leave(e, 0);
       return own.load.apply(this, arguments);
     });
+    swap("src", "set", function (x) {
+      const e = heldOf(this);
+      if (e) leave(e, 0);
+      return own.src.set.call(this, x);
+    });
+    swap("requestVideoFrameCallback", "value", function requestVideoFrameCallback(cb) {
+      const e = heldOf(this);
+      if (!e || typeof cb !== "function") return own.frame.apply(this, arguments);
+      e.cbs.set(++frameIds, cb);
+      return frameIds;
+    }, videoProto);
+    swap("cancelVideoFrameCallback", "value", function cancelVideoFrameCallback(id) {
+      const e = heldOf(this);
+      if (e && e.cbs.delete(id)) return;
+      return own.unframe.apply(this, arguments);
+    }, videoProto);
+    for (const type of ["pause", "play", "playing", "seeking", "seeked", "waiting", "timeupdate"])
+      window.addEventListener(type, hush, true);
     swap("playbackRate", "set", function (x) {
       own.rate.set.call(this, x);
       const e = heldOf(this);
@@ -543,14 +658,50 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     else if (e.rec.held) Object.assign(e.rec, { held: false, fromMs: v, why });
   };
   const letGo = (e, v, why) => {
-    e.state = 3;
+    leave(e, 3);
     decide(e, why, v);
     const m = e.el;
-    const cannot = (err) => late.push("a video let go from the hold could not play on (" + (err && err.message ? err.message : String(err)) + "): it stands where it was let go");
+    // A page's seek not yet answered is answered: Chrome plays on from here.
+    if (e.seekStage) later(() => fire(m, "timeupdate", "seeked"));
+    const cannot = (err) => {
+      e.playOut = false;
+      late.push("a video let go from the hold could not play on (" + (err && err.message ? err.message : String(err)) + "): it stands where it was let go");
+    };
     try {
       own.time.set.call(m, mediaAt(e, v));
+      e.seekOut = true;
+      e.playOut = e.run;
       if (e.run) own.play.call(m).catch(cannot);
     } catch (err) { cannot(err); }
+  };
+  // A held frame's events of a playing video, on held time: a page's seek
+  // answered, timeupdate every 250 ms (Chrome's cadence), a loop's restart,
+  // a clip's end.
+  const tick = (e, v) => {
+    const m = e.el;
+    if (e.seekStage === 2) {
+      e.seekStage = 0;
+      fire(m, "timeupdate", "seeked");
+    }
+    if (!e.run) return;
+    const d = m.duration;
+    const t = runAt(e, v);
+    if (m.loop) {
+      const wraps = Math.floor((t + 0.001) / d);
+      if (wraps > e.wraps) {
+        e.wraps = wraps;
+        e.tu = v;
+        fire(m, "seeking", "timeupdate", "seeked");
+      }
+    } else if (t >= d) {
+      anchor(e, { run: false });
+      fire(m, "timeupdate", "pause", "ended");
+      return;
+    }
+    if (v - e.tu >= 250) {
+      e.tu = v;
+      fire(m, "timeupdate");
+    }
   };
   // The pin's look at one video: "held", "wait" (it waits to be held: pace
   // it), "skip" (nothing to do), or undefined (today's path).
@@ -558,8 +709,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     now = Math.max(now, v);
     let e = clocks.get(m);
     if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
-    else if (e.state !== 3 && (e.src !== m.currentSrc || e.attr !== m.src || (e.state === 1 && !heldOf(m))))
-      Object.assign(e, { state: 0, src: m.currentSrc, attr: m.src, said: new Set() }); // a new source starts afresh
+    else if (e.state !== 3 && (e.src !== m.currentSrc || e.attr !== m.src || (e.state === 1 && !heldOf(m)))) {
+      leave(e, 0);
+      Object.assign(e, { src: m.currentSrc, attr: m.src, said: new Set() }); // a new source starts afresh
+    }
     // No error, only NO_SOURCE, when every <source> child failed.
     if ((m.error || (m.networkState === 3 && m.readyState === 0)) && m.currentSrc) {
       const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
@@ -569,7 +722,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       return "skip";
     }
     if (e.state === 1) {
-      if (!m.controls) return "held";
+      if (!m.controls) {
+        tick(e, v);
+        return "held";
+      }
       const what = "a video's controls were turned on: it was let go from " + Math.round(v) + " ms of held time";
       letGo(e, v, what);
       say(e, what, out);
@@ -588,6 +744,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (m.readyState < 2) return m.paused ? undefined : "wait";
     // Held from here, from where it stands (spec §2); this frame was not
     // sought, so it is not waited on.
+    // Chrome had not begun it (muted autoplay): the page hears it begin.
+    if (m.paused) later(() => fire(m, "play", "playing"));
+    // Played with too little data to be playing: it plays from here.
+    else if (m.readyState < 3) later(() => fire(m, "playing"));
+    // A paused one's pause fires nothing, so from here every event is ours.
+    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0 });
     Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
@@ -600,13 +762,29 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     byKey.set(e.key, e);
     decide(e, null, v);
     const loop = (e.loop = {});
-    const seen = (_, meta) => {
+    const seen = (at, meta) => {
       if (e.loop !== loop) return; // a later hold's loop counts now
-      if (e.target !== null && meta.presentedFrames > e.pfAt && meta.mediaTime <= e.target) e.landed = e.target;
+      if (e.target !== null && meta.presentedFrames > e.pfAt && meta.mediaTime <= e.target) {
+        e.landed = e.target;
+        // The page's frame callbacks: once per held frame with a new
+        // picture (a 25 fps clip on 30 held frames shows one twice), those
+        // asked for before its seek was written. One asked for since may be
+        // from a callback of the page's that Chrome runs for this very frame.
+        if (meta.mediaTime !== e.shown) {
+          e.shown = meta.mediaTime;
+          for (const id of [...e.cbs.keys()]) {
+            if (id > e.due) break;
+            const cb = e.cbs.get(id);
+            if (cb === undefined) continue;
+            e.cbs.delete(id);
+            try { cb(at, meta); } catch (err) { reportError(err); }
+          }
+        }
+      }
       e.pf = Math.max(e.pf, meta.presentedFrames);
-      if (e.state === 1) m.requestVideoFrameCallback(seen);
+      if (e.state === 1) own.frame.call(m, seen);
     };
-    m.requestVideoFrameCallback(seen);
+    own.frame.call(m, seen);
     return "held";
   };
   const drawn = (m) => {
@@ -628,7 +806,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       // callback), and the picture is already the one wanted. A microsecond
       // is under what Chrome's media time resolves.
       if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
-      Object.assign(e, { target, landed: null, pfAt: e.pf });
+      Object.assign(e, { target, landed: null, pfAt: e.pf, due: frameIds });
       own.time.set.call(m, target);
       n++;
     }
