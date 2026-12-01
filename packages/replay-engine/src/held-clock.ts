@@ -861,10 +861,13 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     return "held";
   };
   // Short of data (spec §4): a held video stands on its last frame, as a
-  // playing video stalls, its clock stopped at the target of the seek that
-  // last landed (stoodAt), the picture it shows; the seek it waits on is
-  // kept, a stale target (it may show at any time), and when it lands the
-  // clock goes on from its time. The page hears waiting, then canplay (and
+  // playing video stalls. Its clock stops at the time the seek it waits on
+  // wants, which the page has read already (a page's own seek's time too),
+  // as Chrome reads a seek waiting on data: currentTime never steps back.
+  // The picture stays the last one landed, whose target (stoodAt) the
+  // frame's judgment reads (standVideos). The seek it waits on is kept, a
+  // stale target (it may show at any time), and when it lands the clock
+  // goes on from its time. The page hears waiting, then canplay (and
   // playing) when it goes on, on held time.
   const stand = (e, on) => {
     if (e.stood === on) return;
@@ -872,7 +875,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (on) {
       e.stoodAt = e.shownAt ?? e.target;
       e.stale.push(e.target);
-      anchor(e, { stood: true, t0: e.stoodAt - 0.001 });
+      anchor(e, { stood: true, t0: e.target - 0.001 });
       if (e.run) later(() => fire(m, "waiting"));
     } else {
       anchor(e, { stood: false, t0: e.target - 0.001 });
@@ -900,8 +903,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       // callback), and the picture is already the one wanted. A microsecond
       // is under what Chrome's media time resolves.
       if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
-      // Standing: the time it shows, with the seek it waits on kept.
-      if (e.stood && Math.abs(target - e.stoodAt) < 1e-6) continue;
+      // Standing: the seek it waits on is kept.
+      if (e.stood) continue;
       // Written over a seek not confirmed (never landed: a frame taken
       // again, a video drawn at its seek and not at its check, one short of
       // data; or landed where a stale frame could stand): that seek's frame
@@ -999,9 +1002,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // Stands each held video of keys (the clock's budget ran out on its seek
   // while its file still downloads: short of data where Chrome's buffered
   // estimate read it there), and answers those whose picture is the frame
-  // for the time it stands at, by the landing rule (videosLanded) against
-  // that time: the latest frame shown m at or before it, and no stale target
-  // S with m <= S < it. Asked again after the frame's capture: the seek it
+  // it stood on, by the landing rule (videosLanded) against that picture's
+  // time (stoodAt, the target of the seek that last landed; not the clock's,
+  // which reads the time the kept seek wants): the latest frame shown m at
+  // or before it, and no stale target S with m <= S < it. Asked again after the frame's capture: the seek it
   // waits on can show between the check and the capture (data arrived in
   // that grant), and then m is past the time it stands at. A stand before
   // any seek landed since the hold proves nothing.

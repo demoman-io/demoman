@@ -2642,9 +2642,38 @@ describe("the held clock's videos", () => {
     expect(log.filter((l) => l.startsWith("stand"))).toEqual(
       Array(5).fill('stand ["k1"]'),
     );
-    expect(log.indexOf('stand ["k1"]')).toBeGreaterThan(log.indexOf("capture"));
+    // Each judgment follows its own frame's capture: one comes after that
+    // frame's look. Red if the judgment moves before the capture.
+    for (const [i, l] of log.entries())
+      if (l.startsWith("stand"))
+        expect(log.slice(log.lastIndexOf("landed", i), i), `${i}`).toContain(
+          "capture",
+        );
     expect(clock.videos()).toEqual([
       expect.objectContaining({ held: true, frames: 9, unconfirmed: 0 }),
+    ]);
+  });
+
+  // A stand that begins while a server's stretch is open at that held time
+  // joins it, as owedPaid merges: one span naming both. Red if a stand
+  // always opens a span of its own (two spans over the same time).
+  it("joins a stand to a server's stretch open at its frame", async () => {
+    const { clock } = setup({
+      waiting: () => true,
+      labels: ["POST /api/chat"],
+      pin: () =>
+        ({
+          said: [],
+          video: false,
+          holding: true,
+          videos: [{ key: "k1", name: "clip.webm", held: true }],
+        }) as never,
+      landed: () => answer({ waiting: ["k1"], short: ["k1"], loading: ["k1"] }),
+    });
+    await clock.hold(START);
+    await clock.sleep(4 * F);
+    expect(clock.networkSpans()).toEqual([
+      expect.objectContaining({ label: "POST /api/chat, GET clip.webm" }),
     ]);
   });
 
@@ -3190,10 +3219,11 @@ describe("PIN_ANIMATIONS", () => {
   };
 
   // Spec §4: a seek past what the file has downloaded is short of data:
-  // the video stands, its clock stopped at the time of the seek that last
-  // landed (the picture it shows), the seek it waits on kept (not written
-  // again each frame), and the page hears waiting; each stand frame's
-  // picture is proven by the landing rule against the stood time; once the
+  // the video stands on the picture of the seek that last landed, its clock
+  // stopped at the time the seek it waits on wants (what the page read, as
+  // Chrome reads a seek waiting on data), that seek kept (not written again
+  // each frame), and the page hears waiting; each stand frame's picture is
+  // proven by the landing rule against the picture's time; once the
   // kept seek shows, it goes on from that seek's time, and the page hears
   // canplay and playing. Red if short reads readyState (every seek holds it
   // at 1), the clock runs on while short (a new seek each frame), the
@@ -3224,7 +3254,7 @@ describe("PIN_ANIMATIONS", () => {
     for (let k = 3; k <= 6; k++) {
       expect(v.seek(k * F), `frame ${k}`).toBe(0);
       expect(v.landed(k * F).short, `frame ${k}`).toEqual(["v1@0"]);
-      expect(v.video.currentTime).toBeCloseTo(shown - 0.001, 9);
+      expect(v.video.currentTime).toBeCloseTo(target - 0.001, 9);
       expect(v.stand(["v1@0"], k * F), `frame ${k}`).toEqual(["v1@0"]);
     }
     expect(v.writes).toHaveLength(2);
@@ -3238,6 +3268,30 @@ describe("PIN_ANIMATIONS", () => {
     expect(v.video.currentTime).toBeCloseTo(target - 0.001, 9);
     expect(v.seek(7 * F)).toBe(1);
     expect(v.writes.at(-1)).toBeCloseTo(target + F / 1000, 9);
+  });
+
+  // A page's own seek into data not yet downloaded (a scrub): the video
+  // stands on the picture before it, and its currentTime reads the time the
+  // page sought (on by the held time since), never the picture's: a
+  // progress bar does not jump back while it waits. Red if a stand puts the
+  // clock at the picture's time (1.03 s here).
+  it("keeps a page's seek's time while it stands short of data", () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F);
+    v.present(1.033, 4);
+    expect(v.landed(F).landed).toEqual(["v1@0"]);
+    downloadedTo(v.video, 1.05);
+    v.video.currentTime = 3;
+    v.seek(2 * F);
+    const sought = 3 + F / 1000; // a frame of held time on from the seek
+    expect(v.writes.at(-1)).toBeCloseTo(sought + 0.001, 9);
+    expect(v.landed(2 * F).short).toEqual(["v1@0"]); // premise: it stands
+    for (let k = 3; k <= 5; k++) {
+      expect(v.seek(k * F), `frame ${k}`).toBe(0);
+      expect(v.video.currentTime, `frame ${k}`).toBeCloseTo(sought, 9);
+    }
   });
 
   // The kept seek's frame can show mid-stand, after the frame's check (its
