@@ -266,6 +266,8 @@ const FORGIVEN = new Set<string>([
   // recorded again, see PAGE_ONLY) or holding was slow, and the report says.
   "videoReleased",
   "videoHoldSlow",
+  // Held, but some frames drawn unconfirmed: this machine's, so recorded again.
+  "videoUnconfirmed",
 ]);
 
 /**

@@ -61,12 +61,14 @@ describe("FrameBundle.clock", () => {
       degradations: [
         { kind: "videoReleased", startMs: 0, endMs: 0, note: "x" },
         { kind: "videoHoldSlow", startMs: 0, endMs: 1, note: "y" },
+        { kind: "videoUnconfirmed", startMs: 0, endMs: 1, note: "z" },
       ],
     });
     expect(b.heldVideos).toEqual([entry]);
     expect(b.degradations.map((d) => d.kind)).toEqual([
       "videoReleased",
       "videoHoldSlow",
+      "videoUnconfirmed",
     ]);
     expect(() =>
       validateBundle({ ...base, heldVideos: [{ ...entry, frames: -1 }] }),

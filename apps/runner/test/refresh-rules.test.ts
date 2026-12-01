@@ -370,6 +370,9 @@ describe("recordWithRetry", () => {
     const released = runs(withKind("videoReleased"), clean);
     await recordWithRetry(released.run, "Flow", log);
     expect(released.count()).toBe(2);
+    const unconfirmed = runs(withKind("videoUnconfirmed"), clean);
+    await recordWithRetry(unconfirmed.run, "Flow", log);
+    expect(unconfirmed.count()).toBe(2);
     const slow = runs(withKind("videoHoldSlow"), clean);
     await recordWithRetry(slow.run, "Flow", log);
     expect(slow.count()).toBe(1);
@@ -456,6 +459,7 @@ describe("degradedNote", () => {
       "the page itself",
     );
     expect(degradedNote(problems("videoReleased"))).toContain(MACHINE);
+    expect(degradedNote(problems("videoUnconfirmed"))).toContain(MACHINE);
     expect(degradedNote(problems("videoReleased", "videoHoldSlow"))).toContain(
       MACHINE,
     );

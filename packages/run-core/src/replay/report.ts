@@ -1386,6 +1386,8 @@ export const DEGRADATION_WORDS: Record<Degradation["kind"], string> = {
     "a screenshot went unanswered or was refused on this machine and was taken again a frame of page time later, or the first one, answered late, stood in for it, so one frame of the page may be missing from the video (or from the opening before it), and the page's time after it may stand a frame apart from another video of the same script",
   videoReleased:
     "a video on the page could not be held on this machine (its frame did not show in time after a seek), so it ran on its own clock from there and may not match the video's pacing; a second run may hold it",
+  videoUnconfirmed:
+    "a video on the page was held, but some of its frames were taken before its picture was confirmed for their time, so they may show a neighbouring frame; a second run may confirm them",
   videoHoldSlow:
     "holding the page's videos on the video's clock made this video slow to record on this machine; the video is right",
   animationUnpinned:
@@ -1527,6 +1529,7 @@ const OWN_CLOCK = new Set<Degradation["kind"]>([
   "answerUnpaced",
   "videoReleased",
   "videoHoldSlow",
+  "videoUnconfirmed",
 ]);
 
 function ownClockClause(report: RunReport): string {

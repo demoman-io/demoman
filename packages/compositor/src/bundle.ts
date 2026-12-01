@@ -351,6 +351,11 @@ const DegradationSchema = z.object({
     // recording's real time. Information; the video is right, so refresh
     // forgives it.
     "videoHoldSlow",
+    // A held take only: a held video had frames drawn before its picture was
+    // confirmed for their time (a seek that never landed, or data still
+    // short when the wait ended). Mostly this machine's, so refresh records
+    // again. One per video; the note names it and counts them.
+    "videoUnconfirmed",
   ]),
   note: z.string(),
 });

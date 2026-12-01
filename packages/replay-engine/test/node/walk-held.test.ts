@@ -1132,11 +1132,11 @@ describe("the walk on a held clock", () => {
       });
       expect(
         r.result.bundle?.degradations
-          .filter((d) => d.kind === "animationUnpinned")
+          .filter((d) => d.kind === "videoUnconfirmed")
           .map((d) => d.note),
-      ).toContain(
+      ).toEqual([
         "clip.webm was held, but 2 of its 12 frames were drawn without its picture confirmed for their time",
-      );
+      ]);
     });
   });
 

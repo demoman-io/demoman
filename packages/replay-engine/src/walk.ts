@@ -4618,7 +4618,7 @@ export async function runWalk(
       if (v.held && v.unconfirmed > 0) {
         degradations.push(
           degradation(
-            "animationUnpinned",
+            "videoUnconfirmed",
             0,
             at(),
             `${v.name} was held, but ${v.unconfirmed} of its ${v.frames + v.unconfirmed} frames were drawn without its picture confirmed for their time`,
