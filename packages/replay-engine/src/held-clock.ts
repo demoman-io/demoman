@@ -211,7 +211,14 @@ export const pinAnimationsScript = (frameMs: number): string => {
   const stalls = (window.__demomanVideoStalls ??= new WeakMap());
   const query = window.__demomanQuery ?? ((s) => document.querySelectorAll(s));
   let video = false;
+  let holding = false;
+  // heldFramesScript's: holds what it can, says why not.
+  const hold = window.__demomanHoldVideo;
   for (const m of query("video")) {
+    const h = hold ? hold(m, v, unpinned) : undefined;
+    if (h === "held") holding = true;
+    if (h === "wait") video = true;
+    if (h !== undefined) continue;
     if (m.ended) continue;
     if (m.paused) {
       // The page's pause: a stall is counted from where it plays again.
@@ -280,7 +287,7 @@ export const pinAnimationsScript = (frameMs: number): string => {
       unpinned.push("a video stopped on one frame while playing (at " + m.currentTime.toFixed(2) + " s of " + m.duration.toFixed(2) + ", readyState " + m.readyState + ", buffered to " + b.toFixed(2) + " s, networkState " + m.networkState + ")");
     }
   }
-  return { said: unpinned, video };
+  return { said: unpinned, video, holding, videos: hold ? window.__demomanHeldVideos() : [] };
 }`;
 };
 
@@ -419,6 +426,209 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   ])
     for (const name of on ? names : [])
       if (typeof on[name] === "function") on[name] = watched(on[name]);
+  // Held videos: a plain-file video of this document that plays, or is set
+  // to, is paused and has a media clock here, decided once; the clock seeks
+  // it to that clock's time each frame (__demomanSeekVideos) and waits for
+  // the frame (__demomanVideosLanded). Demoman's own pause and seeks go
+  // through Chrome's calls, saved before the page runs. The page's play(),
+  // pause(), currentTime and playbackRate move the clock from \`now\`, the
+  // latest held time told: the frame whose seek may already be written.
+  const media = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+  const own = media && {
+    pause: media.pause,
+    play: media.play,
+    time: Object.getOwnPropertyDescriptor(media, "currentTime"),
+    rate: Object.getOwnPropertyDescriptor(media, "playbackRate"),
+  };
+  const clocks = new WeakMap();
+  const byKey = new Map();
+  const records = [];
+  const late = [];
+  const streamed = new Set();
+  // Paused by the page before it played: Chrome will not autoplay it.
+  const stopped = new WeakSet();
+  let now = 0;
+  let keys = 0;
+  const mediaAt = (e, v) => {
+    const t = Math.max(0, e.t0 + (e.run ? ((v - e.v0) * e.rate) / 1000 : 0));
+    const d = e.el.duration;
+    // A loop wraps where its seek's target (t + 0.001) passes the end: 180
+    // frames of held time sum to 5.9999999 s, which is frame 0 of a 6 s
+    // loop. At the end, half a frame inside the last one: a seek past it
+    // shows the last frame, which its check cannot tell from one that missed.
+    const w = e.el.loop ? ((t + 0.001) % d) - 0.001 : t;
+    return Math.max(0, Math.min(w, d - frameLen(e) / 2 - 0.001));
+  };
+  const frameLen = (e) => (e.gap === Infinity ? 1 / 30 : e.gap);
+  const anchor = (e, to) => Object.assign(e, { t0: mediaAt(e, now), v0: now }, to);
+  const heldOf = (el) => { const e = clocks.get(el); return e && e.state === 1 ? e : null; };
+  let unhooked = media ? null : "the page has no HTMLMediaElement";
+  try {
+    const swap = (name, part, fn) =>
+      Object.defineProperty(media, name, { ...Object.getOwnPropertyDescriptor(media, name), [part]: fn });
+    swap("pause", "value", function pause() {
+      const e = heldOf(this);
+      if (!e) {
+        stopped.add(this);
+        return own.pause.apply(this, arguments);
+      }
+      if (e.run) anchor(e, { run: false });
+    });
+    swap("play", "value", function play() {
+      const e = heldOf(this);
+      if (!e) {
+        stopped.delete(this);
+        return own.play.apply(this, arguments);
+      }
+      if (!e.run) anchor(e, { run: true });
+      return Promise.resolve();
+    });
+    swap("currentTime", "set", function (x) {
+      const e = heldOf(this);
+      if (!e || !Number.isFinite(Number(x))) return own.time.set.call(this, x);
+      anchor(e, { t0: Number(x) });
+    });
+    swap("playbackRate", "set", function (x) {
+      own.rate.set.call(this, x);
+      const e = heldOf(this);
+      if (e) anchor(e, { rate: own.rate.get.call(this) });
+    });
+    // A blob: address made of a MediaSource is a stream, not a file.
+    const objectUrl = window.URL.createObjectURL;
+    window.URL.createObjectURL = function createObjectURL(o) {
+      const u = objectUrl.apply(this, arguments);
+      if (window.MediaSource && o instanceof window.MediaSource) streamed.add(u);
+      return u;
+    };
+  } catch (e) {
+    unhooked ??= e && e.message ? e.message : String(e);
+  }
+  // Why a video cannot be held (spec §1), or null.
+  const unholdable = (m) =>
+    m.controls ? "a video has the browser's own controls, which would show it paused: it was not held"
+    : m.srcObject || streamed.has(m.currentSrc) ? "a video streams its data: it was not held"
+    : m.mediaKeys ? "a video is protected (DRM): it was not held"
+    : !/^(https?|data|blob):/.test(m.currentSrc) ? "a video's source is not a file (" + (String(m.currentSrc).split(":")[0] || "none") + "): it was not held"
+    : unhooked !== null ? "the held clock could not hide the hold from the page (" + unhooked + "): a video was not held"
+    : m.readyState >= 1 && !Number.isFinite(m.duration) ? "a video has no known length: it was not held"
+    : null;
+  const nameOf = (m) => {
+    const file = /^https?:/.test(m.currentSrc) ? m.currentSrc.split(/[?#]/)[0].split("/").pop() : "";
+    if (file) return file;
+    const r = m.getBoundingClientRect();
+    return "a video at " + Math.round(r.left) + "," + Math.round(r.top);
+  };
+  const say = (e, what, out) => { if (!e.said.has(what)) { e.said.add(what); out.push(what); } };
+  // The record says it from the first decision on; a later one that is not
+  // held says from when.
+  const decide = (e, why, v) => {
+    if (e.rec === null) records.push((e.rec = why === null ? { key: e.key, name: nameOf(e.el), held: true } : { key: e.key, name: nameOf(e.el), held: false, why }));
+    else if (why === null) e.rec.held = true;
+    else if (e.rec.held) Object.assign(e.rec, { held: false, fromMs: v, why });
+  };
+  const letGo = (e, v, why) => {
+    e.state = 3;
+    decide(e, why, v);
+    const m = e.el;
+    const cannot = (err) => late.push("a video let go from the hold could not play on (" + (err && err.message ? err.message : String(err)) + "): it stands where it was let go");
+    try {
+      own.time.set.call(m, mediaAt(e, v));
+      if (e.run) own.play.call(m).catch(cannot);
+    } catch (err) { cannot(err); }
+  };
+  // The pin's look at one video: "held", "wait" (it waits to be held: pace
+  // it), "skip" (nothing to do), or undefined (today's path).
+  const holdVideo = (m, v, out) => {
+    now = Math.max(now, v);
+    let e = clocks.get(m);
+    if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys, state: 0, src: m.currentSrc, said: new Set(), rec: null }));
+    else if (e.src !== m.currentSrc && e.state !== 3)
+      Object.assign(e, { state: 0, src: m.currentSrc, said: new Set() }); // a new source starts afresh
+    if (m.error && m.currentSrc) {
+      const what = "a video could not be played on this machine (" + (m.error.message || "error " + m.error.code) + "), so the video shows none of it";
+      if (e.state < 2) e.state = 2;
+      decide(e, what, v);
+      say(e, what, out);
+      return "skip";
+    }
+    if (e.state === 1) {
+      if (!m.controls) return "held";
+      const what = "a video's controls were turned on: it was let go from " + Math.round(v) + " ms of held time";
+      letGo(e, v, what);
+      say(e, what, out);
+      return undefined;
+    }
+    if (e.state !== 0) return undefined;
+    // Playing, or muted autoplay (Chrome plays that unasked) not yet begun.
+    if (m.ended || (m.paused && !(m.autoplay && m.muted && m.played.length === 0 && !stopped.has(m)))) return undefined;
+    const why = unholdable(m);
+    if (why !== null) {
+      e.state = 2;
+      decide(e, why, v);
+      say(e, why, out);
+      return undefined;
+    }
+    if (m.readyState < 2) return m.paused ? undefined : "wait";
+    // Held from here, from where it stands (spec §2); this frame was not
+    // sought, so it is not waited on.
+    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, want: 0, shown: -1, prev: -1, gap: Infinity });
+    own.pause.call(m);
+    byKey.set(e.key, e);
+    decide(e, null, v);
+    const seen = (_, meta) => {
+      const d = Math.abs(meta.mediaTime - e.prev);
+      if (e.prev >= 0 && d > 1e-4 && d < e.gap) e.gap = d;
+      e.prev = e.shown = meta.mediaTime;
+      if (e.state === 1) m.requestVideoFrameCallback(seen);
+    };
+    m.requestVideoFrameCallback(seen);
+    return "held";
+  };
+  // The frame the seek lands on shows: its span, a frame length read from
+  // the frames shown (1/30 s until two were), holds the seek's target.
+  // Measured from the target, not the media time: WebM keeps whole
+  // milliseconds, so frame 2 starts at 0.067 s, after 2/30, and a window
+  // from the media time took frame 2 for frame 3.
+  const shows = (e) => e.shown <= e.want + 0.001 && e.shown > e.want + 0.001 - frameLen(e);
+  const drawn = (m) => {
+    if (!m.checkVisibility()) return false;
+    const r = m.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
+  };
+  const seekVideos = (v) => {
+    now = Math.max(now, v);
+    let n = 0;
+    for (const m of query("video")) {
+      const e = heldOf(m);
+      if (!e || !drawn(m)) continue;
+      e.at = v;
+      e.want = mediaAt(e, v);
+      if (shows(e)) continue;
+      e.shown = -1;
+      // Inside the frame: a hair before its start lands on the one before.
+      own.time.set.call(m, e.want + 0.001);
+      n++;
+    }
+    return n;
+  };
+  const videosLanded = (v) => {
+    now = Math.max(now, v);
+    const waiting = [];
+    const short = [];
+    for (const m of query("video")) {
+      const e = heldOf(m);
+      if (!e || e.at !== v || shows(e) || !drawn(m)) continue;
+      waiting.push(e.key);
+      if (m.readyState < 2) short.push(e.key);
+    }
+    return { waiting, short };
+  };
+  const releaseVideos = (keys, v, why) => {
+    for (const k of keys) {
+      const e = byKey.get(k);
+      if (e && e.state === 1) letGo(e, v, why);
+    }
+  };
   const flush = (v, server) => {
     if (origin === null) origin = FRAME * Math.round((v - performance.now()) / FRAME);
     window.__demomanServerFrame = !!server;
@@ -454,11 +664,17 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       }
       if (run) for (const what of run(v, server)) if (!said.has(what)) { said.add(what); out.push(what); }
     }
+    out.push(...late.splice(0));
     return out;
   };
   Object.defineProperty(window, "__demomanRaf", { value: request });
   Object.defineProperty(window, "__demomanFlushFrames", { value: flush });
   Object.defineProperty(window, "__demomanQuery", { value: query });
+  Object.defineProperty(window, "__demomanHoldVideo", { value: holdVideo });
+  Object.defineProperty(window, "__demomanHeldVideos", { value: () => records });
+  Object.defineProperty(window, "__demomanSeekVideos", { value: seekVideos });
+  Object.defineProperty(window, "__demomanVideosLanded", { value: videosLanded });
+  Object.defineProperty(window, "__demomanReleaseVideos", { value: releaseVideos });
   if (typeof ownPause === "function") Object.defineProperty(window, "__demomanPause", { value: ownPause });
 })()`;
 

@@ -2188,7 +2188,12 @@ describe("PIN_ANIMATIONS", () => {
       { ...waiting, error: { code: 4 } },
       { ...waiting, networkState: 1 },
     ])
-      expect(videoPin(paused)(0)).toEqual({ said: [], video: false });
+      expect(videoPin(paused)(0)).toEqual({
+        said: [],
+        video: false,
+        holding: false,
+        videos: [],
+      });
   });
 
   // The waits are times, so at 60 fps they count twice the pins.
@@ -2264,10 +2269,13 @@ describe("PIN_ANIMATIONS", () => {
       currentTime: 0,
     };
     const pin = videoPin(clip);
-    // Premise: it was seen playing first.
+    // Premise: it was seen playing first. No held frames script here (no
+    // window.__demomanHoldVideo), so nothing is held: today's path.
     expect(pin(0)).toEqual({
       said: ["a playing video runs on its own clock: it was not held"],
       video: true,
+      holding: false,
+      videos: [],
     });
     // The page sets a new src: nothing played of it, and it loads.
     Object.assign(clip, {
@@ -2287,7 +2295,15 @@ describe("PIN_ANIMATIONS", () => {
   // A page that replaced querySelectorAll stopped every held run
   // ("could not pin the page's animations ... hostile page").
   it("finds the page's videos with the querySelectorAll the page started with", () => {
-    const video = { paused: false, ended: false, currentTime: 0 };
+    // A stream (srcObject), so the held frames script leaves it on the
+    // unheld path this case is about.
+    const video = {
+      paused: false,
+      ended: false,
+      currentTime: 0,
+      srcObject: {},
+      getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    };
     const document = {
       getAnimations: () => [],
       querySelectorAll: (s: string) => (s === "video" ? [video] : []),
@@ -2309,8 +2325,20 @@ describe("PIN_ANIMATIONS", () => {
       `return (${PIN_ANIMATIONS})`,
     )(document, DocumentTimeline, window) as (heldMs: number) => unknown;
     expect(pin(40)).toEqual({
-      said: ["a playing video runs on its own clock: it was not held"],
+      said: [
+        "a video streams its data: it was not held",
+        "a playing video runs on its own clock: it was not held",
+      ],
       video: true,
+      holding: false,
+      videos: [
+        {
+          key: "v1",
+          name: "a video at 0,0",
+          held: false,
+          why: "a video streams its data: it was not held",
+        },
+      ],
     });
   });
 

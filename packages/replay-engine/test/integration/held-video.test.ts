@@ -3,10 +3,22 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HELD_FRAMES_SCRIPT, PIN_ANIMATIONS } from "../../src/index.js";
 
 const CLIPS = ["barcode-6s-gop2s.webm", "barcode-6s-gop5s.webm"];
 const clipUrl = (name: string) =>
   new URL(`../fixtures/${name}`, import.meta.url);
+
+/** The held recording's switches (`HELD_FLAGS`, apps/runner's
+ *  executor/held.ts), which this package cannot import. */
+const HELD_FLAGS = [
+  "--disable-threaded-animation",
+  "--disable-threaded-scrolling",
+  "--run-all-compositor-stages-before-draw",
+  "--disable-smooth-scrolling",
+];
+/** Test pages by name, served at /p/<name> from the clips' origin. */
+const pages = new Map<string, string>();
 
 let server: Server;
 let origin: string;
@@ -21,6 +33,17 @@ beforeAll(async () => {
       res.end(
         `<video id="v" src="/${name.slice(5)}" muted preload="auto" width="384" height="48"></video>`,
       );
+      return;
+    }
+    if (name.startsWith("p/")) {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(pages.get(name.slice(2)) ?? "no such page");
+      return;
+    }
+    // Text served as a clip: Chrome cannot decode it.
+    if (name === "bad.webm") {
+      res.writeHead(200, { "content-type": "video/webm" });
+      res.end("this is not a video ".repeat(50));
       return;
     }
     if (!CLIPS.includes(name)) {
@@ -46,7 +69,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: HELD_FLAGS });
 });
 
 afterAll(async () => {
@@ -68,7 +91,7 @@ async function readNumber(page: Page): Promise<number> {
     ctx.drawImage(v, 0, 0, 8, 1);
     const px = ctx.getImageData(0, 0, 8, 1).data;
     let n = 0;
-    for (let b = 0; b < 8; b++) if (px[b * 4] > 128) n |= 1 << b;
+    for (let b = 0; b < 8; b++) if ((px[b * 4] ?? 0) > 128) n |= 1 << b;
     return n;
   });
 }
@@ -113,4 +136,403 @@ describe("held video fixtures", () => {
       }
     });
   }
+});
+
+const F = 1000 / 30;
+const PIN = Date.parse("2026-01-01T00:00:00Z");
+
+interface PageVideo {
+  key: string;
+  name: string;
+  held: boolean;
+  why?: string;
+  fromMs?: number;
+}
+interface Pinned {
+  said: string[];
+  video: boolean;
+  holding: boolean;
+  videos: PageVideo[];
+}
+
+/** A page under virtual time, held as a recording holds it: the held frames
+ *  script on every new document, and per frame what the held clock does
+ *  (spec §5): the seek for the frame's held time, one frame of page time
+ *  granted, the landing polled on real time with page time paused, the pin.
+ *  As `held-probe-video-grant.mjs` drives it. */
+async function heldPage(name: string, html: string) {
+  pages.set(name, html);
+  const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Page.enable");
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: HELD_FRAMES_SCRIPT,
+  });
+  let held = 0;
+  const pause = () =>
+    cdp.send("Emulation.setVirtualTimePolicy", {
+      policy: "pause",
+      initialVirtualTime: (PIN + held) / 1000,
+    });
+  await pause();
+  const grant = (to: number) =>
+    new Promise<void>((ok, fail) => {
+      cdp.once("Emulation.virtualTimeBudgetExpired", () => {
+        held = to;
+        pause().then(() => ok(), fail);
+      });
+      cdp
+        .send("Emulation.setVirtualTimePolicy", {
+          policy: "advance",
+          budget: to - held,
+        })
+        .catch(fail);
+    });
+  // Over CDP, as the clock asks: the page's current document, also while a
+  // navigation replaces it (Playwright's evaluate is bound to one).
+  const ev = async <T>(expression: string): Promise<T> => {
+    const r = await cdp.send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (r.exceptionDetails)
+      throw new Error(
+        `${expression} threw: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`,
+      );
+    return r.result.value as T;
+  };
+  /** One frame; the page before its document loads has no hold to call. */
+  const frame = async (): Promise<Pinned & { to: number }> => {
+    const to = held + F;
+    await ev(`window.__demomanSeekVideos?.(${to})`);
+    await grant(to);
+    // The clock's budget for a landing (VIDEO_SEEK_WAIT_MS).
+    const by = Date.now() + 2000;
+    for (;;) {
+      const landed = await ev<{ waiting: string[] } | undefined>(
+        `window.__demomanVideosLanded?.(${to})`,
+      );
+      if (!landed || landed.waiting.length === 0) break;
+      if (Date.now() > by)
+        throw new Error(
+          `the frame at ${to} ms did not land within 2 s: ${JSON.stringify(landed)}`,
+        );
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    return { ...(await ev<Pinned>(`(${PIN_ANIMATIONS})(${to})`)), to };
+  };
+  /** Frames until `done`, a frame of real time apart so the clip's data
+   *  arrives (it loads only as page time moves); every answer, in order. */
+  const until = async (
+    done: (p: Pinned) => boolean,
+    what: string,
+    max = 600,
+  ) => {
+    const seen: (Pinned & { to: number })[] = [];
+    for (let i = 0; i < max; i++) {
+      const p = await frame();
+      seen.push(p);
+      if (done(p)) return seen;
+      await new Promise((r) => setTimeout(r, F));
+    }
+    throw new Error(
+      `${what}: not within ${max} frames; the last pin answered ${JSON.stringify(seen.at(-1))}`,
+    );
+  };
+  await cdp.send("Page.navigate", { url: `${origin}/p/${name}` });
+  return { page, ev, frame, until };
+}
+
+const loopPage = (clip: string, script = "") =>
+  `<!doctype html><body style="margin:0"><video id="v" src="/${clip}" muted autoplay loop width="384" height="48"></video><script>${script}</script>`;
+
+/** Holds a looping clip for `n` frames from the first held one: the burned
+ *  number of each, and every pin's answer. */
+async function heldNumbers(clip: string, n: number, script = "") {
+  const h = await heldPage(`loop-${clip}-${n}`, loopPage(clip, script));
+  try {
+    await h.until((p) => p.holding, "the clip held");
+    const nums = [await readNumber(h.page)];
+    const pins: Pinned[] = [];
+    for (let k = 1; k < n; k++) {
+      pins.push(await h.frame());
+      nums.push(await readNumber(h.page));
+    }
+    return { nums, pins };
+  } finally {
+    await h.page.close();
+  }
+}
+
+/** n(k) - k mod 180 for each frame after the first held one: one value when
+ *  the picture follows held time at rate `rate`. */
+const offsets = (nums: number[], rate = 1) =>
+  new Set(nums.slice(1).map((n, i) => (n - rate * (i + 1) + 1800) % 180));
+
+describe("a held video", () => {
+  // Red if the seek lands one frame early (no + 0.001, spec "What was
+  // measured") or the media clock does not wrap at the loop's end.
+  for (const [title, clip] of [
+    ["holds a looping clip on held time", "barcode-6s-gop2s.webm"],
+    ["holds it on a clip with a keyframe every 5 s", "barcode-6s-gop5s.webm"],
+  ] as const) {
+    it(title, async () => {
+      const { nums, pins } = await heldNumbers(clip, 200);
+      const said = JSON.stringify(nums);
+      // Premise: the picture moves frame to frame (a stuck picture passes a
+      // constant offset), and the 200 frames cross the 180-frame loop.
+      const moved = nums.filter((n, i) => i > 0 && n !== nums[i - 1]).length;
+      expect(moved, said).toBeGreaterThanOrEqual(190);
+      expect(
+        nums.some((n, i) => i > 0 && n < (nums[i - 1] ?? 0)),
+        said,
+      ).toBe(true);
+      expect([...offsets(nums)], said).toHaveLength(1);
+      // Held: never paced to real time, nothing said, one record held.
+      expect(pins.every((p) => p.holding && !p.video)).toBe(true);
+      expect(pins.flatMap((p) => p.said)).toEqual([]);
+      expect(pins.at(-1)?.videos).toEqual([
+        { key: expect.any(String), name: clip, held: true },
+      ]);
+    });
+  }
+
+  // Red if the media clock runs at rate 1 whatever the page's rate.
+  it("holds at the page's playback rate", async () => {
+    const { nums } = await heldNumbers(
+      "barcode-6s-gop2s.webm",
+      60,
+      "const v = document.getElementById('v'); v.defaultPlaybackRate = 2; v.playbackRate = 2;",
+    );
+    // Premise: it moves (a 2 apart offset holds for no stuck picture).
+    expect(new Set(nums).size, JSON.stringify(nums)).toBeGreaterThan(50);
+    expect([...offsets(nums, 2)], JSON.stringify(nums)).toHaveLength(1);
+  });
+
+  // Red if the page's pause(), currentTime write or play() leaves the media
+  // clock where it was (the picture would run on, or never reach 4 s).
+  it("follows the page's pause, seek and play", async () => {
+    const h = await heldPage("calls", loopPage("barcode-6s-gop2s.webm"));
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      const nums = [await readNumber(h.page)];
+      const call = (js: string) => h.page.evaluate(js);
+      for (let k = 1; k < 70; k++) {
+        if (k === 30) await call("document.getElementById('v').pause()");
+        if (k === 40)
+          await call("document.getElementById('v').currentTime = 4");
+        if (k === 50) await call("document.getElementById('v').play()");
+        const p = await h.frame();
+        expect(p.holding, `frame ${k}`).toBe(true);
+        nums.push(await readNumber(h.page));
+      }
+      const said = JSON.stringify(nums);
+      // Premise: it played before the pause.
+      expect(new Set(nums.slice(0, 30)).size, said).toBe(30);
+      expect(nums.slice(30, 40), said).toEqual(Array(10).fill(nums[29]));
+      expect(nums.slice(40, 50), said).toEqual(Array(10).fill(120));
+      expect(nums.slice(50), said).toEqual(
+        Array.from({ length: 20 }, (_, j) => 121 + j),
+      );
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // Review focus: a page that swaps the element (same src, a new one) mid
+  // take. Red if the new element reuses the old one's clock or record.
+  it("starts a new clock for a new element with the same source", async () => {
+    const h = await heldPage("swap", loopPage("barcode-6s-gop2s.webm"));
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      for (let k = 0; k < 10; k++) await h.frame();
+      const before = await readNumber(h.page);
+      await h.page.evaluate(() => {
+        const v = document.getElementById("v") as HTMLVideoElement;
+        v.replaceWith(v.cloneNode());
+      });
+      const seen = await h.until(
+        (p) => p.videos.length === 2 && p.videos[1]?.held === true,
+        "the new element held",
+      );
+      const videos = seen.at(-1)?.videos ?? [];
+      expect(videos[0]?.key).not.toBe(videos[1]?.key);
+      expect(videos).toEqual([
+        { key: videos[0]?.key, name: "barcode-6s-gop2s.webm", held: true },
+        { key: videos[1]?.key, name: "barcode-6s-gop2s.webm", held: true },
+      ]);
+      // Its own clock, from its own start: not the old one's frame on.
+      const nums = [await readNumber(h.page)];
+      for (let k = 0; k < 10; k++) {
+        await h.frame();
+        nums.push(await readNumber(h.page));
+      }
+      const said = JSON.stringify({ before, nums });
+      expect(nums[0], said).toBeLessThan(before);
+      expect([...offsets(nums)], said).toHaveLength(1);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A muted autoplay video the page paused before it began never plays in
+  // Chrome: its first frame is the page's picture. Red if the hold starts
+  // it anyway (the start rule reads only autoplay, muted and played).
+  it("leaves an autoplay video the page paused before it began", async () => {
+    const h = await heldPage(
+      "paused-first",
+      loopPage(
+        "barcode-6s-gop2s.webm",
+        "document.getElementById('v').pause();",
+      ),
+    );
+    try {
+      // Frames until it has the data it would start at, and ten more.
+      const ready = () =>
+        h.ev<number>("document.getElementById('v')?.readyState ?? 0");
+      const pins: Pinned[] = [];
+      for (let k = 0; k < 600 && (await ready()) < 2; k++) {
+        pins.push(await h.frame());
+        await new Promise((r) => setTimeout(r, F));
+      }
+      expect(
+        await ready(),
+        "premise: it could have started",
+      ).toBeGreaterThanOrEqual(2);
+      for (let k = 0; k < 10; k++) pins.push(await h.frame());
+      expect(pins.every((p) => !p.holding && p.videos.length === 0)).toBe(true);
+      expect(
+        await h.page.evaluate(
+          () => (document.getElementById("v") as HTMLVideoElement).paused,
+        ),
+      ).toBe(true);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  const CONTROLS =
+    "a video has the browser's own controls, which would show it paused: it was not held";
+  const STREAM = "a video streams its data: it was not held";
+  const LENGTH = "a video has no known length: it was not held";
+
+  // Spec §1 and review focus: what the hold cannot take stays on today's
+  // path, each said once. Red if any is held, unsaid, or not paced.
+  it("leaves a controls video, two streams and an endless one to their own clock, each said", async () => {
+    const h = await heldPage(
+      "unheld",
+      `<!doctype html><body>
+<video id="c" controls src="/barcode-6s-gop2s.webm" muted autoplay loop width="96" height="12"></video>
+<video id="m" muted autoplay loop width="96" height="12"></video>
+<video id="s" muted width="96" height="12"></video>
+<video id="i" src="/barcode-6s-gop2s.webm" muted autoplay loop width="96" height="12"></video>
+<video id="n" src="/barcode-6s-gop2s.webm" muted autoplay loop width="96" height="12"></video>
+<script>
+const at = (id) => document.getElementById(id);
+Object.defineProperty(at("i"), "duration", { get: () => Infinity });
+Object.defineProperty(at("n"), "duration", { get: () => NaN });
+window.mse = MediaSource.isTypeSupported('video/webm; codecs="vp9"');
+const ms = new MediaSource();
+at("m").src = URL.createObjectURL(ms);
+ms.addEventListener("sourceopen", async () => {
+  const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
+  sb.addEventListener("updateend", () => ms.endOfStream(), { once: true });
+  sb.appendBuffer(await (await fetch("/barcode-6s-gop2s.webm")).arrayBuffer());
+}, { once: true });
+const c = document.createElement("canvas");
+c.width = 8;
+c.height = 8;
+c.getContext("2d").fillRect(0, 0, 8, 8);
+at("s").srcObject = c.captureStream();
+at("s").play();
+</script>`,
+    );
+    try {
+      const said: string[] = [];
+      const seen = await h.until((p) => {
+        said.push(...p.said);
+        return (
+          said.filter((w) => w !== STREAM).length >= 4 &&
+          said.filter((w) => w === STREAM).length === 2
+        );
+      }, "all five said");
+      // Premise: Chrome can feed the clip through a MediaSource here.
+      expect(await h.page.evaluate("window.mse")).toBe(true);
+      // Ten more frames: each said once, none held.
+      for (let k = 0; k < 10; k++) {
+        const p = await h.frame();
+        said.push(...p.said);
+        seen.push(p);
+      }
+      expect(seen.every((p) => !p.holding)).toBe(true);
+      expect(seen.at(-1)?.video).toBe(true);
+      expect(
+        said
+          .filter(
+            (w) =>
+              w !== "a playing video runs on its own clock: it was not held",
+          )
+          .sort(),
+      ).toEqual([CONTROLS, LENGTH, LENGTH, STREAM, STREAM].sort());
+      const videos = seen.at(-1)?.videos ?? [];
+      expect(videos.map((v) => [v.held, v.why]).sort()).toEqual(
+        [CONTROLS, LENGTH, LENGTH, STREAM, STREAM]
+          .sort()
+          .map((w) => [false, w]),
+      );
+    } finally {
+      await h.page.close();
+    }
+    // A held video the page gives controls is let go from that held time.
+    const g = await heldPage(
+      "given-controls",
+      loopPage("barcode-6s-gop2s.webm"),
+    );
+    try {
+      await g.until((p) => p.holding, "the clip held");
+      for (let k = 1; k < 30; k++) expect((await g.frame()).holding).toBe(true);
+      await g.page.evaluate("document.getElementById('v').controls = true");
+      const p = await g.frame();
+      const what = `a video's controls were turned on: it was let go from ${Math.round(p.to)} ms of held time`;
+      expect(p.said).toContain(what);
+      expect(p.holding).toBe(false);
+      expect(p.video).toBe(true);
+      expect(p.videos).toEqual([
+        {
+          key: expect.any(String),
+          name: "barcode-6s-gop2s.webm",
+          held: false,
+          fromMs: p.to,
+          why: what,
+        },
+      ]);
+    } finally {
+      await g.page.close();
+    }
+  });
+
+  // Today a video Chrome cannot decode is skipped in silence (spec §1).
+  // Red if it goes unsaid, or is said on every frame.
+  it("says a video that cannot be played", async () => {
+    const h = await heldPage(
+      "bad",
+      `<!doctype html><body><video id="v" src="/bad.webm" muted autoplay width="96" height="12"></video>`,
+    );
+    try {
+      const said: string[] = [];
+      await h.until((p) => {
+        said.push(...p.said);
+        return said.length > 0;
+      }, "the bad clip said");
+      for (let k = 0; k < 30; k++) said.push(...(await h.frame()).said);
+      expect(said).toEqual([
+        expect.stringMatching(
+          /^a video could not be played on this machine \(.+\), so the video shows none of it$/,
+        ),
+      ]);
+    } finally {
+      await h.page.close();
+    }
+  });
 });
