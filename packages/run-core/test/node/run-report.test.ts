@@ -710,10 +710,17 @@ describe("RunReport", () => {
       build(["videoReleased", "videoHoldSlow", "videoUnconfirmed"]),
     );
     expect(videos).not.toContain("not everything was kept");
+    // Beside a video let go, the held clause speaks of the videos held:
+    // red if it says the page's videos were held right after one was not.
     const [, offClock = "", heldVideos = ""] =
-      /not all of the page was on the video's clock: (.*?)\. Every frame was kept, and the page's videos were held on the video's clock: (.*?)\./.exec(
+      /not all of the page was on the video's clock: (.*?)\. The videos it held stayed on the video's clock: (.*?)\./.exec(
         videos,
       ) ?? [];
+    expect(videos).not.toContain("the page's videos were held");
+    // Alone, it says the page's videos were held.
+    expect(verdictLine(build(["videoUnconfirmed"]))).toContain(
+      " Every frame was kept, and the page's videos were held on the video's clock: a video on the page was held,",
+    );
     expect(offClock, videos).toContain("(videoReleased)");
     expect(offClock, videos).not.toContain("(videoHoldSlow)");
     expect(offClock, videos).not.toContain("(videoUnconfirmed)");

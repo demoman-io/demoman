@@ -262,8 +262,10 @@ const FORGIVEN = new Set<string>([
   "answerUnpaced",
   // The video is right; one frame was taken a frame later, and said.
   "frameRetaken",
-  // The video is right; a held video was let go (this machine's, so it is
-  // recorded again, see PAGE_ONLY), and the report says.
+  // A held video was let go: from there it ran on its own clock, which the
+  // report says. Forgiven as a page's playing video is, said; but it is
+  // this machine's (not PAGE_ONLY), so refresh records it once more, and a
+  // second run may hold it.
   "videoReleased",
   // Held, but some frames drawn unconfirmed: this machine's, so recorded again.
   "videoUnconfirmed",

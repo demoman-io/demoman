@@ -338,11 +338,13 @@ describe("a held loop", () => {
         lagged: said(lagged, two),
         normal: said(normal, one),
       });
-      // Premise: the lag slowed the machine (more real time for each ms of
-      // take), the lagged take shows the clip on most of its frames, over
-      // more than two seconds, and the normal take has a frame at each of
-      // its times.
-      expect(perTake(lagged, two), s).toBeGreaterThan(perTake(normal, one));
+      // Premise: the lag slowed the machine: the lagged take, the shorter
+      // script, took more real time than the whole normal one (a ratio per
+      // ms of take passes with no lag, the shorter script's fixed overhead
+      // weighing more). The lagged take shows the clip on most of its
+      // frames, over more than two seconds, and the normal take has a frame
+      // at each of its times.
+      expect(lagged.realMs, s).toBeGreaterThan(normal.realMs);
       expect(takeMs(two), s).toBeGreaterThan(2000);
       expect(two.length, s).toBeGreaterThan(60);
       expect(two.filter((f) => !normalAt.has(index(f))).map(index), s).toEqual(

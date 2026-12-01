@@ -1546,7 +1546,9 @@ function ownClockClause(report: RunReport): string {
       .map((kind) => `${DEGRADATION_WORDS[kind]} (${kind})`);
   const own = said(OWN_CLOCK);
   const held = said(HELD_VIDEO);
-  return `${own.length === 0 ? "" : ` Every frame was kept, but not all of the page was on the video's clock: ${own.join("; ")}.`}${held.length === 0 ? "" : ` Every frame was kept, and the page's videos were held on the video's clock: ${held.join("; ")}.`}`;
+  // After the own-clock clause, which may say a video was let go, the held
+  // one speaks only of the videos held.
+  return `${own.length === 0 ? "" : ` Every frame was kept, but not all of the page was on the video's clock: ${own.join("; ")}.`}${held.length === 0 ? "" : own.length === 0 ? ` Every frame was kept, and the page's videos were held on the video's clock: ${held.join("; ")}.` : ` The videos it held stayed on the video's clock: ${held.join("; ")}.`}`;
 }
 
 /** The page screens' sentence: what refresh will not compare, or compared

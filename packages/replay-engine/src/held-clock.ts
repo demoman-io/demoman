@@ -23,6 +23,17 @@ export const SECOND_READ_MS = 1000;
  *  about 5x slower. */
 export const VIDEO_SEEK_WAIT_MS = 2000;
 
+/** Real time, from the end of the frame's grant, a held video that landed
+ *  where a superseded seek's frame could stand is looked at again for its
+ *  own seek's frame, which comes after the stale one: 21 ms after the grant
+ *  at most, and 17 to 18 ms after the stale frame, on the Mac (measured
+ *  2026-12-01, apps/runner/compare/held-probe-video-superseded.mjs with
+ *  TIMES=1, 180 seeks), and a seek's frame at most 110 ms after its grant
+ *  (`VIDEO_SEEK_WAIT_MS`). A few frames of real time: past it the frame is
+ *  taken unconfirmed, so a seek whose own frame never comes costs this
+ *  much, not the whole budget. */
+const STALE_WAIT_MS = 250;
+
 /** Real time between two looks at whether a held video landed. */
 const VIDEO_POLL_MS = 2;
 
@@ -148,7 +159,8 @@ const VIDEO_WAIT_MS = 3000;
  *  One whose `currentTime` stands still while playing (its data stalled)
  *  is said too, once per video (`VIDEO_STALL_MS`).
  *  One waiting to start (autoplay, nothing played yet, still fetching short
- *  of the data to play through) is said once it has waited
+ *  of the data to play through), and one the hold waits on for its data
+ *  ("wait": a play() of the page's), is said once it has waited
  *  `VIDEO_WAIT_MS` of frames.
  *  Answers `{ said, video }`: what it could not pin, and whether a video
  *  plays or waits to, which the clock paces to real time; with the held
@@ -243,10 +255,23 @@ export const pinAnimationsScript = (frameMs: number): string => {
   let holding = false;
   // heldFramesScript's: holds what it can, says why not.
   const hold = window.__demomanHoldVideo;
+  // A video waiting for its data: said once it has waited VIDEO_WAIT_MS of
+  // frames, held one to come (its play() pending, or held for its data) or
+  // not (autoplay).
+  const waited = (m) => {
+    const w = stalls.get(m) ?? { t: m.currentTime, n: 0, said: false };
+    stalls.set(m, w);
+    w.waited = (w.waited ?? 0) + 1;
+    if (w.waited === ${waitPins})
+      unpinned.push("a video waited ${Math.round((waitPins * frameMs) / 1000)} s for its data and had not started playing");
+  };
   for (const m of query("video")) {
     const h = hold ? hold(m, v, unpinned) : undefined;
     if (h === "held") holding = true;
-    if (h === "wait") video = true;
+    if (h === "wait") {
+      video = true;
+      waited(m);
+    }
     if (h !== undefined) continue;
     if (m.ended) continue;
     if (m.paused) {
@@ -265,11 +290,7 @@ export const pinAnimationsScript = (frameMs: number): string => {
       video = true;
       // A video that played and loads a new source waits again: its entry
       // may be the playing one's, with no count yet.
-      const w = stalls.get(m) ?? { t: m.currentTime, n: 0, said: false };
-      stalls.set(m, w);
-      w.waited = (w.waited ?? 0) + 1;
-      if (w.waited === ${waitPins})
-        unpinned.push("a video waited ${Math.round((waitPins * frameMs) / 1000)} s for its data and had not started playing");
+      waited(m);
       continue;
     }
     video = true;
@@ -619,6 +640,13 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(this);
       if (!e) {
         stopped.add(this);
+        // A play() held for its data (unask): Chrome never played it, so its
+        // own pause fires nothing.
+        const c = clocks.get(this);
+        if (c && c.asked) {
+          unask(c, "AbortError", "The play() request was interrupted by a call to pause().");
+          later(() => fire(this, "timeupdate", "pause"));
+        }
         return own.pause.apply(this, arguments);
       }
       if (!e.run) return;
@@ -629,15 +657,18 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(this);
       if (!e) {
         stopped.delete(this);
+        // Already asked for, its data still coming: one more promise.
+        const was = clocks.get(this);
+        if (was && was.asked) return new Promise((ok, no) => void was.asked.push({ ok, no }));
         // Held here, so Chrome never plays it: one Chrome played first is
         // held from Chrome's real-time picture, not its clock's start
         // (measured 2026-12-01, apps/runner/compare/held-probe-video-start.mjs:
         // a play() at load showed frame 0 where its clock read frame 1,
-        // 10 of 10). One without the data for a picture yet goes to Chrome,
-        // which loads it; the pin holds it once it plays. Only a video the
-        // pin looks at (this document's, not a frame's or a shadow root's,
-        // which no pin seeks).
-        const c = !framed && this.paused && !this.ended && !this.error && this.currentSrc && this.readyState >= 2 && [...query("video")].includes(this) ? entryOf(this) : null;
+        // 10 of 10). Only a video the pin looks at (this document's, not a
+        // frame's or a shadow root's, which no pin seeks), not mid-seek (its
+        // picture is not yet the time its clock would start at).
+        const looked = !framed && this.paused && !this.ended && !this.error && [...query("video")].includes(this);
+        const c = looked && this.currentSrc && this.readyState >= 2 && !this.seeking ? entryOf(this) : null;
         if (c !== null && c.state === 0 && unholdable(this) === null) {
           take(c, this, now, this.played.length === 0);
           c.fresh = true;
@@ -646,6 +677,27 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
             fire(this, "play", "playing");
             ok();
           }));
+        }
+        // No data for a picture yet (a play() at load, on mount, or on a
+        // click at preload none): handed to Chrome it played on its own
+        // clock until the pin held it, and that frame was unconfirmed on
+        // every take (measured 2026-12-01,
+        // apps/runner/compare/held-probe-video-play-early.mjs: 1 frame in
+        // each run of each). Held here instead: it reads as playing, hears
+        // play and waiting now, as Chrome fires them, and playing, its
+        // promise resolved, once its data comes and the hold begins (take).
+        // Chrome is made to load it: one at preload none would not.
+        // shortcut: preload reads "auto" until then, and \`played\` reads
+        // none; upgrade if a page reads either.
+        const d = looked && own.ready.call(this) < 2 ? entryOf(this) : null;
+        if (d !== null && d.state === 0 && soon(this)) {
+          d.asked = [];
+          if (this.preload !== "auto") {
+            d.preloadWas = this.getAttribute("preload");
+            this.preload = "auto";
+          }
+          later(() => fire(this, "play", "waiting"));
+          return new Promise((ok, no) => void d.asked.push({ ok, no }));
         }
         return own.play.apply(this, arguments);
       }
@@ -666,11 +718,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       if (!e || !Number.isFinite(Number(x))) return own.time.set.call(this, x);
       // A page's seek moves a clock that stood short of data too, and ends
       // its stand as data arriving would (stand): a player that showed a
-      // spinner on waiting hears canplay.
-      const stood = e.stood;
+      // spinner on waiting hears canplay, after the seek's seeked (tick),
+      // as Chrome orders them.
+      if (e.stood) e.unstood = true;
       anchor(e, { t0: Number(x), stood: false });
       pageSeek(e);
-      if (stood) later(() => (e.run ? fire(this, "canplay", "playing") : fire(this, "canplay")));
     });
     swap("currentTime", "get", function () {
       const e = heldOf(this);
@@ -678,7 +730,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     });
     swap("paused", "get", function () {
       const e = heldOf(this);
-      return e ? !e.run : own.paused.call(this);
+      return e ? !e.run : askedOf(this) ? false : own.paused.call(this);
     });
     swap("ended", "get", function () {
       const e = heldOf(this);
@@ -698,14 +750,19 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     });
     // A load() (a new <source>, a playlist) or any src set, the same one
     // too (a reload), starts the source afresh, as Chrome does.
-    swap("load", "value", function load() {
-      const e = heldOf(this);
+    // A play() held for its data is rejected by a new load, as Chrome's.
+    const reload = (m) => {
+      const e = heldOf(m);
       if (e) leave(e, 0);
+      const c = clocks.get(m);
+      if (c && c.asked) unask(c, "AbortError", "The play() request was interrupted by a new load request.");
+    };
+    swap("load", "value", function load() {
+      reload(this);
       return own.load.apply(this, arguments);
     });
     swap("src", "set", function (x) {
-      const e = heldOf(this);
-      if (e) leave(e, 0);
+      reload(this);
       return own.src.set.call(this, x);
     });
     swap("requestVideoFrameCallback", "value", function requestVideoFrameCallback(cb) {
@@ -729,17 +786,29 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     // pin's next look, and it was then held from Chrome's real-time picture
     // (frame 0 for a clock at frame 1, 4 of 4). Its first frame is the pin's,
     // as one held in the page's play().
+    // A play() held for its data (the page's play()) is held here too.
     window.addEventListener("loadeddata", (ev) => {
       const m = ev.target;
       if (!ev.isTrusted || framed || !m || m.tagName !== "VIDEO" || heldOf(m)) return;
-      if (!m.autoplay || !m.muted || !m.paused || m.ended || m.played.length > 0 || stopped.has(m) || m.error || !m.currentSrc) return;
-      if (![...query("video")].includes(m) || unholdable(m) !== null) return;
+      const was = askedOf(m);
+      if (!was && (!m.autoplay || !m.muted || !m.paused || m.played.length > 0 || stopped.has(m))) return;
+      if (m.ended || m.error || !m.currentSrc) return;
+      if (![...query("video")].includes(m) || unholdable(m) !== null) {
+        // Its source turned out one the hold cannot take: Chrome plays it.
+        // shortcut: the page hears play a second time, from Chrome; upgrade
+        // if a player counts it.
+        if (was) handOver(clocks.get(m));
+        return;
+      }
       const c = entryOf(m);
-      if (c.state !== 0) return;
+      if (c.state !== 0) {
+        if (was) handOver(c);
+        return;
+      }
       take(c, m, now, true);
       c.fresh = true;
       fresh.add(c);
-      later(() => fire(m, "play", "playing"));
+      if (!was) later(() => fire(m, "play", "playing"));
     }, true);
     swap("playbackRate", "set", function (x) {
       own.rate.set.call(this, x);
@@ -766,6 +835,36 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     : unhooked !== null ? "the held clock could not hide the hold from the page (" + unhooked + "): a video was not held"
     : m.readyState >= 1 && !Number.isFinite(m.duration) ? "a video has no known length: it was not held"
     : null;
+  // Holdable by what a video without data shows: its address, before
+  // Chrome picks it (currentSrc reads "" until then).
+  const soon = (m) => {
+    const s = m.currentSrc || m.src || (m.querySelector && m.querySelector("source[src]") ? m.querySelector("source[src]").src : "");
+    return !m.controls && !m.srcObject && !m.mediaKeys && unhooked === null && /^(https?|data|blob):/.test(s) && !streamed.has(s);
+  };
+  // A play() of the page's held for its data: its promises, or null.
+  const askedOf = (m) => {
+    const c = clocks.get(m);
+    return c && c.asked ? c.asked : null;
+  };
+  const unasked = (c) => {
+    const a = c.asked;
+    c.asked = null;
+    if (c.preloadWas !== undefined) {
+      if (c.preloadWas === null) c.el.removeAttribute("preload");
+      else c.el.setAttribute("preload", c.preloadWas);
+      delete c.preloadWas;
+    }
+    return a;
+  };
+  // Rejected, as Chrome rejects a play() a pause, a load or an error ends.
+  const unask = (c, name, message) => {
+    for (const p of unasked(c)) p.no(new DOMException(message, name));
+  };
+  // To Chrome's play, which settles the page's promises.
+  const handOver = (c) => {
+    const a = unasked(c);
+    own.play.call(c.el).then(() => { for (const p of a) p.ok(); }, (err) => { for (const p of a) p.no(err); });
+  };
   const nameOf = (m) => {
     const file = /^https?:/.test(m.currentSrc) ? m.currentSrc.split(/[?#]/)[0].split("/").pop() : "";
     if (file) return file;
@@ -810,6 +909,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (e.seekStage === 2) {
       e.seekStage = 0;
       fire(m, "timeupdate", "seeked");
+      if (e.unstood) {
+        e.unstood = false;
+        fire(m, ...(e.run ? ["canplay", "playing"] : ["canplay"]));
+      }
     }
     // Standing short of data, its position does not move: no timeupdate.
     if (!e.run || e.stood) return;
@@ -850,8 +953,16 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // \`clean\`: Chrome never played it, so its picture is its clock's start
   // (unjudged).
   const take = (e, m, v, clean) => {
+    // A play() held for its data: the page hears it play now.
+    if (e.asked) {
+      const a = unasked(e);
+      later(() => {
+        fire(m, "playing");
+        for (const p of a) p.ok();
+      });
+    }
     // A paused one's pause fires nothing, so from here every event is ours.
-    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState, clean, startAt: null });
+    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, unstood: false, shown: -1, cbs: new Map(), due: 0, ready: m.readyState, clean, startAt: null });
     Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [], stood: false, shownAt: null });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
@@ -918,7 +1029,14 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         e.saidSourceless = true;
       }
       const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
-      if (e.state < 2) e.state = 2;
+      // Held: its frame callbacks go to Chrome, and the page hears the
+      // pause it reads from here (Chrome's, the hold's own).
+      if (e.state === 1) {
+        if (e.run) later(() => fire(m, "pause"));
+        leave(e, 2);
+      } else if (e.state < 2) e.state = 2;
+      // A play() held for its data is rejected, as Chrome rejects one.
+      if (e.asked) unask(e, "NotSupportedError", "The element has no supported sources.");
       decide(e, what, v);
       say(e, what, out);
       return "skip";
@@ -952,6 +1070,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     }
     const why = unholdable(m);
     if (why !== null) {
+      // A play() held for its data goes to Chrome after all.
+      if (e.asked) handOver(e);
       e.state = 2;
       e.streams = why === STREAMS;
       if (!m.currentSrc) e.saidSourceless = true;
@@ -962,10 +1082,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     // One the page played waits for Chrome to play it (readyState 3): below
     // that its play() may still be pending, and the hold's pause would
     // reject it with an AbortError.
-    if (m.readyState < (m.paused ? 2 : 3)) return m.paused ? undefined : "wait";
+    // A play() held for its data (in play()) needs only the data for a
+    // picture: Chrome has none to reject.
+    if (m.readyState < (m.paused || e.asked ? 2 : 3)) return m.paused ? undefined : "wait";
     // Chrome had not begun it (muted autoplay): the page hears it begin.
     if (m.paused) later(() => fire(m, "play", "playing"));
-    take(e, m, v, m.paused);
+    take(e, m, v, m.paused || !!e.asked);
     adopt(e, v, out);
     return "held";
   };
@@ -1028,7 +1150,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       // data; or landed where a stale frame could stand): that seek's frame
       // may still come (\`videosLanded\`).
       if (e.target !== null && !e.sure) e.stale.push(e.target);
-      Object.assign(e, { shownAt: e.landed ?? e.shownAt, target, landed: null, pfAt: e.pf, due: frameIds, sure: false });
+      Object.assign(e, { shownAt: e.landed ?? e.shownAt, target, landed: null, pfAt: e.pf, due: frameIds, sure: false, wrote: v });
       own.time.set.call(m, target);
       n++;
     }
@@ -1057,8 +1179,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // not sought for this frame (its hold's first seek still waits on an
   // animation frame, or it was drawn only after the seek), or landed where
   // a stale seek's frame could stand, so its picture is not confirmed (spec
-  // §7). \`seen\`: for each waiting one, the media time it shows (null: none
-  // since the hold) and the held media time wanted.
+  // §7); \`stale\` of those, the ones whose own seek, written for this
+  // frame, may show yet. \`seen\`: for each waiting one, the media time it
+  // shows (null: none since the hold) and the held media time wanted.
   const videosLanded = (v) => {
     tell(v);
     const waiting = [];
@@ -1066,6 +1189,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const loads = [];
     const landed = [];
     const unconfirmed = [];
+    const stale = [];
     const seen = {};
     for (const m of query("video")) {
       const e = heldOf(m);
@@ -1089,6 +1213,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         e.sure = m <= e.target && !e.stale.some((s) => m <= s && s < e.target);
         if (e.sure) e.stale = [];
         (e.sure ? landed : unconfirmed).push(e.key);
+        // Its own seek, written for this frame, may show yet: the stale
+        // frame comes before it. With no seek written (a stopped clock: the
+        // page's pause, a clip's end) nothing more will.
+        if (!e.sure && e.wrote === v) stale.push(e.key);
         stand(e, false);
       }
       else {
@@ -1117,7 +1245,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         }
       }
     }
-    return { waiting, short, loading: loads, landed, unconfirmed, seen };
+    return { waiting, short, loading: loads, landed, unconfirmed, stale, seen };
   };
   // Stands each held video of keys (the clock's budget ran out on its seek
   // while its file still downloads: short of data where Chrome's buffered
@@ -1309,6 +1437,10 @@ export interface HeldClock extends Clock {
    *  `VIDEO_SEEK_WAIT_MS`, this machine's reason (spec §6), at the held time
    *  of the frame. */
   released(): { atMs: number; what: string }[];
+  /** Real time the frames waited, page time held, for their held videos'
+   *  pictures (spec §7): each frame's wait once, however many videos it
+   *  waited on together (each video's `waitedMs` overlaps the others'). */
+  videoWaitMs(): number;
   /** Real time since `hold`. */
   realMs(): number;
 }
@@ -1465,6 +1597,8 @@ export function createHeldClock(deps: {
     Omit<HeldVideo, "seekMs" | "waitedMs"> & { seeks: number[] }
   >();
   const released: { atMs: number; what: string }[] = [];
+  /** `HeldClock.videoWaitMs`. */
+  let videoWaited = 0;
   /** The stretch a held video short of data stands in (spec §4), from the
    *  first frame it was short on; null while none is. */
   let stand: (typeof spans)[number] | null = null;
@@ -1607,6 +1741,13 @@ export function createHeldClock(deps: {
       }
       for (const k of unsure) videoOf(k).unconfirmed++;
     };
+    /** The last look's real time: the frame waited until it, once,
+     *  however many videos it waited on (`videoWaitMs`). */
+    let lastAt = grantEnd;
+    const done = () => {
+      videoWaited += lastAt - grantEnd;
+      return commit;
+    };
     for (;;) {
       const a = (await pageCall(
         VIDEOS_LANDED,
@@ -1620,21 +1761,23 @@ export function createHeldClock(deps: {
         loading?: unknown;
         landed?: unknown;
         unconfirmed?: unknown;
+        stale?: unknown;
         seen?: unknown;
       } | null;
       // A document with no hold: the page navigated since its pin, and
       // the videos it held went with it.
       if (a === null) {
         standFor([]);
-        return commit;
+        return done();
       }
-      const { waiting, short, loading, landed, unconfirmed, seen } = a;
+      const { waiting, short, loading, landed, unconfirmed, stale, seen } = a;
       if (
         !Array.isArray(waiting) ||
         !Array.isArray(short) ||
         !Array.isArray(loading) ||
         !Array.isArray(landed) ||
         !Array.isArray(unconfirmed) ||
+        !Array.isArray(stale) ||
         typeof seen !== "object" ||
         seen === null
       )
@@ -1650,20 +1793,31 @@ export function createHeldClock(deps: {
           );
       }
       const at = realNow();
-      for (const k of unconfirmed) unsure.add(String(k));
-      for (const k of landed.map(String))
+      lastAt = at;
+      // Each video judged once, by its latest look: one unsure on a look
+      // and confirmed on a later one is confirmed, and counted once.
+      for (const k of unconfirmed.map(String)) {
+        unsure.add(k);
+        landedAt.delete(k);
+      }
+      for (const k of landed.map(String)) {
+        unsure.delete(k);
         if (!landedAt.has(k)) landedAt.set(k, at - grantEnd);
-      if (waiting.length === 0) {
-        standFor([]);
-        return commit;
       }
       const keys = waiting.map(String);
-      // Every one still waiting is short of data: it stands on its last
-      // frame, and its data is waited for on real time, as the server's is.
-      if (keys.every((k) => short.includes(k))) {
+      // A stale frame landed on: its own seek's frame comes after it, so
+      // the check looks again, within STALE_WAIT_MS of the grant.
+      const staleWait = stale.length > 0 && at - grantEnd < STALE_WAIT_MS;
+      if (waiting.length === 0 || keys.every((k) => short.includes(k))) {
+        if (staleWait) {
+          await wait(VIDEO_POLL_MS);
+          continue;
+        }
+        // Every one still waiting is short of data: it stands on its last
+        // frame, and its data is waited for on real time, as the server's is.
         still = keys;
         standFor(keys);
-        return commit;
+        return done();
       }
       if (at - grantEnd < VIDEO_SEEK_WAIT_MS) {
         await wait(VIDEO_POLL_MS);
@@ -1709,7 +1863,7 @@ export function createHeldClock(deps: {
         );
       still = stood;
       standFor(stood);
-      return commit;
+      return done();
     }
   };
   const advance = (to: number) =>
@@ -2378,6 +2532,7 @@ export function createHeldClock(deps: {
         };
       }),
     released: () => [...released],
+    videoWaitMs: () => videoWaited,
     realMs: () => realNow() - heldAtReal,
   };
 }

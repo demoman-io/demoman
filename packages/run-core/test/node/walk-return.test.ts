@@ -113,6 +113,7 @@ function fakeHeld(): HeldClock {
     failed: () => null,
     videos: () => [],
     released: () => [],
+    videoWaitMs: () => 0,
     realMs: () => 0,
     sleep: async (ms) => {
       const end = now + ms;

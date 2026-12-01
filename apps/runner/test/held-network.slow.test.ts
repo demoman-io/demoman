@@ -682,7 +682,10 @@ describe("a held recording that waits on its server", () => {
   // recorder froze it) showed as a still picture, unsaid. Red if it is
   // unsaid, or said without why (its data, on CI's machines). Red if it is
   // unsaid or the note leaves out the video's state.
-  // Its video has controls (STALLED): held, it would stand as a server wait.
+  // Its video has controls (STALLED), so the hold leaves it to Chrome.
+  // Without them it would not say this: its play() before any data would
+  // be held for its data (never played), paced, and said only once it had
+  // waited 3 s ("waited 3 s for its data"), past this take's 2 s pause.
   it("says a video that stopped on one frame", async () => {
     const r = await record(home, `${url}/stalled`, [
       { do: "click", on: { stableId: "ask" }, zoom: false },
@@ -705,7 +708,9 @@ describe("a held recording that waits on its server", () => {
   // the data to start, and stood on its first frame, unsaid. Red if the
   // clock does not pace it (held-clock.ts `grant`): the video region then
   // never moves.
-  // Its video has controls (AUTOPLAY): held, it would follow held time.
+  // Its video has controls (AUTOPLAY), so the hold leaves it to Chrome.
+  // Without them it would not say this: a muted autoplay video is held,
+  // follows held time, and is never said to run on its own clock.
   it("plays a video whose download runs at its own pace", async () => {
     const r = await record(home, `${url}/autoplay`, [
       { do: "click", on: { stableId: "ask" }, zoom: false },

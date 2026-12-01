@@ -439,6 +439,7 @@ describe("the step-settle probe in a real page", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
       await page.evaluate(() =>
         (document.getElementById("clip") as HTMLVideoElement).play(),
@@ -448,12 +449,14 @@ describe("the step-settle probe in a real page", () => {
         video: true,
         holding: false,
         videos: [],
+        unjudged: [],
       });
       expect(await pin(66)).toEqual({
         said: [],
         video: true,
         holding: false,
         videos: [],
+        unjudged: [],
       });
     });
   });
@@ -493,6 +496,7 @@ describe("the step-settle probe in a real page", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
       await saidAt(page, 1033);
       const spin = () =>
@@ -513,6 +517,7 @@ describe("the step-settle probe in a real page", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
       // The page's own pause, by its script.
       const paused = await page.evaluate(() => {
@@ -528,6 +533,7 @@ describe("the step-settle probe in a real page", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
       // It played on, as said.
       expect(await spin()).toEqual({ at: 100, state: "paused" });
@@ -596,6 +602,7 @@ describe("the step-settle probe in a real page", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
       expect((await saidAt(page, 1033)).said).toEqual([]);
     });
@@ -637,6 +644,7 @@ describe("the step-settle probe in a real page", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
     });
   });

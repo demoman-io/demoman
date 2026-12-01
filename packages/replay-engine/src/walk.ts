@@ -4613,9 +4613,10 @@ export async function runWalk(
       const atMs = Math.max(0, r.atMs - started);
       degradations.push(degradation("videoReleased", atMs, atMs, r.what));
     }
-    // A held video drawn without its picture confirmed is not said held.
+    // A held video drawn without its picture confirmed is not said held:
+    // one let go since too, whose frames before the let-go were held.
     for (const v of heldVideos) {
-      if (v.held && v.unconfirmed > 0) {
+      if (v.unconfirmed > 0) {
         degradations.push(
           degradation(
             "videoUnconfirmed",
@@ -4626,7 +4627,9 @@ export async function runWalk(
         );
       }
     }
-    const waited = heldVideos.reduce((n, v) => n + v.waitedMs, 0);
+    // The clock's own count: two videos waited on in one frame overlap,
+    // and their waitedMs summed could pass the real time it took.
+    const waited = held.videoWaitMs();
     const realMs = held.realMs();
     const slowest = heldVideos.reduce<(typeof heldVideos)[number] | undefined>(
       (m, v) => (m === undefined || v.waitedMs > m.waitedMs ? v : m),
