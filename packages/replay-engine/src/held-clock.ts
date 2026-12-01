@@ -437,6 +437,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   const own = media && {
     pause: media.pause,
     play: media.play,
+    load: media.load,
     time: Object.getOwnPropertyDescriptor(media, "currentTime"),
     rate: Object.getOwnPropertyDescriptor(media, "playbackRate"),
   };
@@ -461,7 +462,13 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   };
   const frameLen = (e) => (e.gap === Infinity ? 1 / 30 : e.gap);
   const anchor = (e, to) => Object.assign(e, { t0: mediaAt(e, now), v0: now }, to);
-  const heldOf = (el) => { const e = clocks.get(el); return e && e.state === 1 ? e : null; };
+  // Held, and still on the source it was held on: src and srcObject move
+  // at once when the page sets them, currentSrc only once Chrome selects
+  // the resource, and a page's play() after a new src is the new clip's.
+  const heldOf = (el) => {
+    const e = clocks.get(el);
+    return e && e.state === 1 && el.src === e.attr && !el.srcObject ? e : null;
+  };
   let unhooked = media ? null : "the page has no HTMLMediaElement";
   try {
     const swap = (name, part, fn) =>
@@ -487,6 +494,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(this);
       if (!e || !Number.isFinite(Number(x))) return own.time.set.call(this, x);
       anchor(e, { t0: Number(x) });
+    });
+    // A load() (a new <source>, a playlist) starts the source afresh.
+    swap("load", "value", function load() {
+      const e = heldOf(this);
+      if (e) e.state = 0;
+      return own.load.apply(this, arguments);
     });
     swap("playbackRate", "set", function (x) {
       own.rate.set.call(this, x);
@@ -523,7 +536,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // held says from when.
   const decide = (e, why, v) => {
     if (e.rec === null) records.push((e.rec = why === null ? { key: e.key, name: nameOf(e.el), held: true } : { key: e.key, name: nameOf(e.el), held: false, why }));
-    else if (why === null) e.rec.held = true;
+    else if (why === null) {
+      e.rec.held = true;
+      delete e.rec.why;
+      delete e.rec.fromMs;
+    }
     else if (e.rec.held) Object.assign(e.rec, { held: false, fromMs: v, why });
   };
   const letGo = (e, v, why) => {
@@ -541,11 +558,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   const holdVideo = (m, v, out) => {
     now = Math.max(now, v);
     let e = clocks.get(m);
-    if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys, state: 0, src: m.currentSrc, said: new Set(), rec: null }));
-    else if (e.src !== m.currentSrc && e.state !== 3)
-      Object.assign(e, { state: 0, src: m.currentSrc, said: new Set() }); // a new source starts afresh
-    if (m.error && m.currentSrc) {
-      const what = "a video could not be played on this machine (" + (m.error.message || "error " + m.error.code) + "), so the video shows none of it";
+    if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
+    else if (e.state !== 3 && (e.src !== m.currentSrc || e.attr !== m.src || (e.state === 1 && !heldOf(m))))
+      Object.assign(e, { state: 0, src: m.currentSrc, attr: m.src, said: new Set() }); // a new source starts afresh
+    // No error, only NO_SOURCE, when every <source> child failed.
+    if ((m.error || (m.networkState === 3 && m.readyState === 0)) && m.currentSrc) {
+      const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
       if (e.state < 2) e.state = 2;
       decide(e, what, v);
       say(e, what, out);
@@ -575,7 +593,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     own.pause.call(m);
     byKey.set(e.key, e);
     decide(e, null, v);
+    const loop = (e.loop = {});
     const seen = (_, meta) => {
+      if (e.loop !== loop) return; // a later hold's loop counts now
       const d = Math.abs(meta.mediaTime - e.prev);
       if (e.prev >= 0 && d > 1e-4 && d < e.gap) e.gap = d;
       e.prev = e.shown = meta.mediaTime;

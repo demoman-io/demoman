@@ -565,24 +565,84 @@ at("s").play();
   });
 
   // Today a video Chrome cannot decode is skipped in silence (spec §1).
-  // Red if it goes unsaid, or is said on every frame.
-  it("says a video that cannot be played", async () => {
+  // Red if it goes unsaid, or is said on every frame. With <source>
+  // children Chrome sets no error, only networkState NO_SOURCE (the usual
+  // markup of an H.264 clip on Linux): red if that one goes unsaid.
+  for (const [how, markup] of [
+    [
+      "its src",
+      `<video id="v" src="/bad.webm" muted autoplay width="96" height="12"></video>`,
+    ],
+    [
+      "its <source>",
+      `<video id="v" muted autoplay width="96" height="12"><source src="/bad.webm" type="video/webm"></video>`,
+    ],
+  ] as const) {
+    it(`says a video that cannot be played (${how})`, async () => {
+      const h = await heldPage(
+        how === "its src" ? "bad-src" : "bad-source",
+        `<!doctype html><body>${markup}`,
+      );
+      try {
+        const said: string[] = [];
+        await h.until((p) => {
+          said.push(...p.said);
+          return said.length > 0;
+        }, "the bad clip said");
+        for (let k = 0; k < 30; k++) said.push(...(await h.frame()).said);
+        // Premise, for <source>: Chrome gave up on it with no error set.
+        const state = await h.ev<{ error: boolean; networkState: number }>(
+          "(() => { const v = document.getElementById('v'); return { error: v.error !== null, networkState: v.networkState }; })()",
+        );
+        expect(state.networkState, JSON.stringify(state)).toBe(3);
+        if (how === "its <source>") expect(state.error).toBe(false);
+        expect(said).toEqual([
+          expect.stringMatching(
+            /^a video could not be played on this machine \(.+\), so the video shows none of it$/,
+          ),
+        ]);
+      } finally {
+        await h.page.close();
+      }
+    });
+  }
+
+  // A playlist page: a new src on a held video, then play(), in one task.
+  // currentSrc moves only once Chrome selects the resource, so the hold
+  // still answered for the element and swallowed the page's play(). Red if
+  // the play() does not reach Chrome, or the new clip is never held.
+  it("lets the page play a new source on a held video", async () => {
     const h = await heldPage(
-      "bad",
-      `<!doctype html><body><video id="v" src="/bad.webm" muted autoplay width="96" height="12"></video>`,
+      "playlist",
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop width="384" height="48"></video>`,
     );
     try {
-      const said: string[] = [];
-      await h.until((p) => {
-        said.push(...p.said);
-        return said.length > 0;
-      }, "the bad clip said");
-      for (let k = 0; k < 30; k++) said.push(...(await h.frame()).said);
-      expect(said).toEqual([
-        expect.stringMatching(
-          /^a video could not be played on this machine \(.+\), so the video shows none of it$/,
+      // Not autoplay: the page plays it once it has its first frame, and
+      // the pin holds it from there.
+      const ready = () =>
+        h.ev<number>("document.getElementById('v')?.readyState ?? 0");
+      for (let k = 0; k < 600 && (await ready()) < 2; k++) {
+        await h.frame();
+        await new Promise((r) => setTimeout(r, F));
+      }
+      // Not awaited: its promise settles only as page time moves.
+      await h.ev("void document.getElementById('v').play()");
+      await h.until((p) => p.holding, "the clip held");
+      const swapped = await h.ev<{ paused: boolean }>(
+        "(() => { const v = document.getElementById('v'); v.src = '/barcode-6s-gop5s.webm'; v.play(); return { paused: v.paused }; })()",
+      );
+      // Chrome took the page's play(): the new clip plays, as it would.
+      expect(swapped.paused).toBe(false);
+      // The hold lets the old clip go, then holds the new one once it can,
+      // under the element's one record.
+      await h.until((p) => !p.holding, "the old clip let go");
+      const seen = await h.until((p) => p.holding, "the new clip held");
+      expect(seen.at(-1)?.videos).toHaveLength(1);
+      expect(
+        await h.ev(
+          "document.getElementById('v').currentSrc.endsWith('gop5s.webm')",
         ),
-      ]);
+      ).toBe(true);
     } finally {
       await h.page.close();
     }
