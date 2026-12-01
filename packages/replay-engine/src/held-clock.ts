@@ -791,8 +791,15 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     }
     // No error, only NO_SOURCE, when every <source> child failed: with a
     // currentSrc when Chrome tried one, without when it refused each one's
-    // type.
+    // type. Without one it is also how a video just inserted with <source>
+    // children reads, before Chrome picks one (it sets NO_SOURCE, then waits
+    // for the task to end): given the sourceless video's grace.
     if ((m.error || (m.networkState === 3 && m.readyState === 0)) && (m.currentSrc || (m.querySelector && m.querySelector("source")))) {
+      if (!m.error && !m.currentSrc) {
+        e.sourcelessFrom ??= v;
+        if (v - e.sourcelessFrom < SOURCELESS_MS - ${EPS}) return "skip";
+        e.saidSourceless = true;
+      }
       const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
       if (e.state < 2) e.state = 2;
       decide(e, what, v);

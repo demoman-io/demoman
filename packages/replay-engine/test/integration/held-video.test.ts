@@ -775,6 +775,65 @@ at("s").play();
     });
   }
 
+  // A video the page inserts with a <source> child reads NO_SOURCE, no
+  // error and no currentSrc until Chrome picks the source (it waits for a
+  // stable state after the task): the reading of one whose every source was
+  // refused. Said it could not be played there, it was then held against
+  // that line. Red if anything says it could not be played, or it is not
+  // held.
+  it("holds a video inserted with a <source> child, unsaid", async () => {
+    const h = await heldPage(
+      "inserted-source",
+      `<!doctype html><body style="margin:0"><script>
+setTimeout(() => {
+  const v = document.createElement("video");
+  v.id = "v";
+  v.muted = true;
+  v.autoplay = true;
+  v.loop = true;
+  v.width = 384;
+  v.height = 48;
+  const s = document.createElement("source");
+  s.src = "/barcode-6s-gop2s.webm";
+  s.type = "video/webm";
+  v.append(s);
+  document.body.append(v);
+  window.atInsert = { networkState: v.networkState, currentSrc: v.currentSrc, error: v.error !== null };
+}, 100);
+</script>`,
+    );
+    try {
+      const said: string[] = [];
+      const seen = await h.until((p) => {
+        said.push(...p.said);
+        return p.holding;
+      }, "the inserted video held");
+      for (let k = 0; k < 30; k++) said.push(...(await h.frame()).said);
+      // What the page read in the task that inserted it: NO_SOURCE, no
+      // currentSrc, no error (the premise of the race).
+      const atInsert = await h.ev<{
+        networkState: number;
+        currentSrc: string;
+        error: boolean;
+      }>("window.atInsert");
+      const evidence = JSON.stringify({ atInsert, said, last: seen.at(-1) });
+      expect(atInsert, evidence).toEqual({
+        networkState: 3,
+        currentSrc: "",
+        error: false,
+      });
+      expect(
+        said.filter((x) => x.includes("could not be played")),
+        evidence,
+      ).toEqual([]);
+      expect(seen.at(-1)?.videos, evidence).toEqual([
+        expect.objectContaining({ name: "barcode-6s-gop2s.webm", held: true }),
+      ]);
+    } finally {
+      await h.page.close();
+    }
+  });
+
   // A playlist page: a new src on a held video, then play(), in one task.
   // currentSrc moves only once Chrome selects the resource, so the hold
   // still answered for the element and swallowed the page's play(). Red if

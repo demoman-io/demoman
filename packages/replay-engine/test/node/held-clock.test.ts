@@ -3315,11 +3315,11 @@ describe("PIN_ANIMATIONS", () => {
     ]);
   });
 
-  // A <source> whose type Chrome refuses sets no currentSrc: NO_SOURCE, no
-  // error. Red if it is said as a source that is not a file, or not at
-  // once, rather than as one it cannot play.
-  it("says a video whose every <source> was refused as one it cannot play", () => {
-    const v = heldVideo();
+  const NO_SOURCE_PLAYS =
+    "a video could not be played on this machine (no source it can play), so the video shows none of it";
+  /** NO_SOURCE, no error, no currentSrc, and <source> children: every one
+   *  refused, or one just inserted before Chrome picked one. */
+  const sourcesUnpicked = (v: ReturnType<typeof heldVideo>) => {
     Object.assign(v.video, {
       currentSrc: "",
       src: "",
@@ -3327,8 +3327,58 @@ describe("PIN_ANIMATIONS", () => {
       querySelector: (q: string) => (q === "source" ? {} : null),
     });
     v.chromeReady(0);
-    expect(saidOf(v.pin(0))).toEqual([
-      "a video could not be played on this machine (no source it can play), so the video shows none of it",
+  };
+
+  // A <source> whose type Chrome refuses sets no currentSrc: NO_SOURCE, no
+  // error. Said as one it cannot play, after the sourceless grace. Red if
+  // it is said as a source that is not a file, said at once, or not said.
+  it("says a video whose every <source> was refused as one it cannot play", () => {
+    const v = heldVideo();
+    sourcesUnpicked(v);
+    const said = Array.from({ length: 40 }, (_, k) => saidOf(v.pin(k * F)));
+    expect(said.findIndex((s) => s.length > 0)).toBe(30);
+    expect(said.flat()).toEqual([NO_SOURCE_PLAYS]);
+  });
+
+  // A video just inserted with <source> children reads the same until
+  // Chrome picks one (NO_SOURCE first, then a stable state): said it could
+  // not be played, it was then held against that line. Red if anything is
+  // said before its source comes, or it is not held.
+  it("holds a video whose <source> was picked a few frames after it came", () => {
+    const v = heldVideo();
+    sourcesUnpicked(v);
+    const said = Array.from({ length: 3 }, (_, k) => saidOf(v.pin(k * F)));
+    Object.assign(v.video, {
+      currentSrc: "http://x.test/clip.webm",
+      networkState: 1,
+    });
+    v.chromeReady(4);
+    const held = v.pin(3 * F);
+    expect([...said.flat(), ...saidOf(held)]).toEqual([]);
+    expect(held).toMatchObject({
+      holding: true,
+      videos: [{ name: "clip.webm", held: true }],
+    });
+  });
+
+  // One picked after the grace: the line said stands with one of its own.
+  it("says a video whose <source> was picked after the grace, and holds it", () => {
+    const v = heldVideo();
+    sourcesUnpicked(v);
+    const said = Array.from({ length: 40 }, (_, k) => saidOf(v.pin(k * F)));
+    expect(said.flat()).toEqual([NO_SOURCE_PLAYS]);
+    Object.assign(v.video, {
+      currentSrc: "http://x.test/clip.webm",
+      networkState: 1,
+    });
+    v.chromeReady(4);
+    const late = v.pin(40 * F);
+    expect(late).toMatchObject({
+      holding: true,
+      videos: [{ name: "clip.webm", held: true }],
+    });
+    expect(saidOf(late)).toEqual([
+      `a video said to have no source got one (clip.webm) and was held from ${Math.round(40 * F)} ms of held time`,
     ]);
   });
 
