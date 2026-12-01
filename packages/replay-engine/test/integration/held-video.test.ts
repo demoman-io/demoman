@@ -754,8 +754,9 @@ at("s").play();
   // Spec §3: Demoman's own pause and seeks are invisible to the page. Red
   // if Chrome's events from them reach the page (the capture-phase listener
   // gone: a pause, and a seeking and seeked every frame), if paused reads
-  // Chrome's (true), or if currentTime or timeupdate do not follow held
-  // time.
+  // Chrome's (true), if currentTime or timeupdate do not follow held time,
+  // or if canplay comes back after every seek (a playing video's comes
+  // once, as its data arrives).
   it("the page sees a playing video", async () => {
     const h = await heldPage(
       "looks-played",
@@ -764,8 +765,9 @@ at("s").play();
         `const v = document.getElementById('v');
 window.events = [];
 window.reads = [];
+window.whole = [];
 for (const type of ["abort", "canplay", "canplaythrough", "durationchange", "emptied", "ended", "error", "loadeddata", "loadedmetadata", "loadstart", "pause", "play", "playing", "progress", "ratechange", "seeked", "seeking", "stalled", "suspend", "timeupdate", "volumechange", "waiting"])
-  v.addEventListener(type, () => events.push(type));
+  v.addEventListener(type, () => { events.push(type); whole.push(type); });
 const each = () => { reads.push({ paused: v.paused, t: v.currentTime }); requestAnimationFrame(each); };
 requestAnimationFrame(each);`,
       ),
@@ -779,15 +781,22 @@ requestAnimationFrame(each);`,
       );
       for (let k = 1; k <= 120; k++)
         expect((await h.frame()).holding, `frame ${k}`).toBe(true);
-      const { events, reads } = await h.ev<{
+      const { events, reads, whole } = await h.ev<{
         events: string[];
         reads: { paused: boolean; t: number }[];
-      }>("({ events, reads })");
-      const said = JSON.stringify({ t0, events, reads });
+        whole: string[];
+      }>("({ events, reads, whole })");
+      const said = JSON.stringify({ t0, events, reads, whole });
       // Premise: one read a frame, and 4 s of a 6 s clip from t0 do not
       // reach its loop.
       expect(reads, said).toHaveLength(120);
       expect(t0 + 4, said).toBeLessThan(6);
+      // From the page's load on: its data arrived once.
+      expect(whole.filter((e) => e === "canplay").length, said).toBe(1);
+      expect(
+        whole.filter((e) => e === "canplaythrough").length,
+        said,
+      ).toBeLessThanOrEqual(1);
       expect(
         events.filter((e) => e === "pause"),
         said,

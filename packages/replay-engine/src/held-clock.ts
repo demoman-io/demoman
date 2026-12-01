@@ -515,11 +515,26 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // it, by the page's play, are the page's). Those this script fires are
   // not trusted, and pass. Demoman's seeks finish (seeked) during later
   // grants, so this stops them whenever they come.
+  // canplay and canplaythrough a page hears once a source, as data arrives
+  // (a playing video fires them again only after a waiting); Demoman's
+  // seeks drop readyState and bring them back every held frame.
+  const can = new WeakMap();
   const hush = (ev) => {
+    if (!ev.isTrusted) return;
     const m = ev.target;
-    const e = ev.isTrusted ? clocks.get(m) : undefined;
-    if (!e) return;
     const t = ev.type;
+    // Every load (src, load(), a src attribute) starts with loadstart.
+    if (t === "loadstart") return void can.delete(m);
+    if (t === "canplay" || t === "canplaythrough") {
+      const heard = can.get(m) ?? new Set();
+      can.set(m, heard);
+      // When a held video says waiting (short of data), the canplay after
+      // it is the page's: clear t from heard there.
+      if (!heard.has(t) || !heldOf(m)) return void heard.add(t);
+      return ev.stopImmediatePropagation();
+    }
+    const e = clocks.get(m);
+    if (!e) return;
     if (heldOf(m)) {
       if (!e.hush && t !== "pause") return;
       e.hush = true;
@@ -613,7 +628,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       if (e && e.cbs.delete(id)) return;
       return own.unframe.apply(this, arguments);
     }, videoProto);
-    for (const type of ["pause", "play", "playing", "seeking", "seeked", "waiting", "timeupdate"])
+    for (const type of ["pause", "play", "playing", "seeking", "seeked", "waiting", "timeupdate", "canplay", "canplaythrough", "loadstart"])
       window.addEventListener(type, hush, true);
     swap("playbackRate", "set", function (x) {
       own.rate.set.call(this, x);
