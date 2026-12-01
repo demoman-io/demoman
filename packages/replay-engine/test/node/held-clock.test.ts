@@ -71,6 +71,9 @@ function setup(
     landed?: (heldMs: number, real: number) => unknown;
     /** Hears `__demomanReleaseVideos(keys, heldMs, why)`. */
     release?: (keys: string[], heldMs: number, why: string) => unknown;
+    /** Answers `__demomanStandVideos(keys, heldMs)`, logged `stand <keys>`
+     *  (default: every key, its picture proven). */
+    stand?: (keys: string[], heldMs: number) => unknown;
   } = {},
 ) {
   const handlers = new Map<string, Set<(p: Record<string, unknown>) => void>>();
@@ -159,6 +162,12 @@ function setup(
       if (source.includes("__demomanVideosLanded")) {
         log.push("landed");
         return o.landed?.(arg, real) ?? null;
+      }
+      const stood = /__demomanStandVideos\?\.\((\[[^\]]*\]), v\)/.exec(source);
+      if (stood) {
+        log.push(`stand ${stood[1]}`);
+        const keys = JSON.parse(stood[1] as string) as string[];
+        return o.stand ? o.stand(keys, arg) : keys;
       }
       const released =
         /__demomanReleaseVideos\?\.\((\[[^\]]*\]), v, (".*")\)$/.exec(source);
@@ -2394,9 +2403,10 @@ describe("the held clock's videos", () => {
   // Spec §7: no path counts a video as held whose frames were not all
   // confirmed. A drawn held video the frame did not seek (its hold's first
   // seek waits on an animation frame) is counted unconfirmed, and so is one
-  // short of data, which stands on its last frame and is not let go (it
-  // waits for data). Red if either `unconfirmed` count goes, or a short
-  // video is let go.
+  // short of data whose captured picture the page does not prove for the
+  // time it stands at; it is not let go (it waits for data). Red if either
+  // `unconfirmed` count goes (the stand's answer ignored), or a short video
+  // is let go.
   it("counts a held video's frames it could not confirm", async () => {
     const looks = new Map<number, number>();
     const { clock, log } = setup({
@@ -2414,6 +2424,7 @@ describe("the held clock's videos", () => {
           });
         return answer({ landed: ["k1", "k2"] });
       },
+      stand: () => [],
     });
     await clock.hold(START);
     await clock.sleep(3 * F);
@@ -2627,9 +2638,13 @@ describe("the held clock's videos", () => {
     expect(clock.networkSpans()).toEqual([
       { startMs: 2 * F, endMs: 7 * F, label: "GET clip.webm" },
     ]);
-    // Its stand frames are not confirmed: its picture is the frame before.
+    // Each stand frame's picture judged once captured, and proven: held.
+    expect(log.filter((l) => l.startsWith("stand"))).toEqual(
+      Array(5).fill('stand ["k1"]'),
+    );
+    expect(log.indexOf('stand ["k1"]')).toBeGreaterThan(log.indexOf("capture"));
     expect(clock.videos()).toEqual([
-      expect.objectContaining({ held: true, frames: 4, unconfirmed: 5 }),
+      expect.objectContaining({ held: true, frames: 9, unconfirmed: 0 }),
     ]);
   });
 
@@ -3022,6 +3037,8 @@ describe("PIN_ANIMATIONS", () => {
         call<{ waiting: string[] }>("__demomanVideosLanded", heldMs).waiting,
       release: (keys: string[], heldMs: number) =>
         call<string[]>("__demomanReleaseVideos", keys, heldMs, "let go"),
+      stand: (keys: string[], heldMs: number) =>
+        call<string[]>("__demomanStandVideos", keys, heldMs),
       landed: (heldMs: number) =>
         call<{
           waiting: string[];
@@ -3173,13 +3190,15 @@ describe("PIN_ANIMATIONS", () => {
   };
 
   // Spec §4: a seek past what the file has downloaded is short of data:
-  // the video stands, its clock stopped at the time that seek wants, the
-  // seek kept (not written again each frame), and the page hears waiting;
-  // once that seek shows, it goes on from the time it stood at, and the
-  // page hears canplay and playing. Red if short reads readyState (every
-  // seek holds it at 1), the clock runs on while short (a new seek each
-  // frame), or the events go.
-  it("stands a held video short of data at its seek, and goes on from there", async () => {
+  // the video stands, its clock stopped at the time of the seek that last
+  // landed (the picture it shows), the seek it waits on kept (not written
+  // again each frame), and the page hears waiting; each stand frame's
+  // picture is proven by the landing rule against the stood time; once the
+  // kept seek shows, it goes on from that seek's time, and the page hears
+  // canplay and playing. Red if short reads readyState (every seek holds it
+  // at 1), the clock runs on while short (a new seek each frame), the
+  // stand's judgment fails a stood picture, or the events go.
+  it("stands a held video short of data at its last frame, and goes on from there", async () => {
     const v = heldVideo();
     v.pin(0);
     v.animationFrame();
@@ -3187,10 +3206,11 @@ describe("PIN_ANIMATIONS", () => {
     v.present(1.033, 4);
     expect(v.landed(F).landed).toEqual(["v1@0"]);
     await fired(v);
+    const shown = 1 + F / 1000 + 0.001; // frame 1's target, landed
+    const target = shown + F / 1000; // frame 2's
     // Downloaded to 1.05 s: frame 2's target, 1.0677 s, is past it.
     downloadedTo(v.video, 1.05);
     v.seek(2 * F);
-    const target = 1 + (2 * F) / 1000 + 0.001;
     expect(v.writes.at(-1)).toBeCloseTo(target, 9);
     expect(v.landed(2 * F)).toMatchObject({
       waiting: ["v1@0"],
@@ -3198,31 +3218,59 @@ describe("PIN_ANIMATIONS", () => {
       loading: ["v1@0"],
     });
     expect(await fired(v)).toEqual(["waiting"]);
-    // It stands: no seek written, its clock where that seek wants.
+    // It stands on frame 1's picture: no seek written, its clock there,
+    // and every stand frame's picture proven.
+    expect(v.stand(["v1@0"], 2 * F)).toEqual(["v1@0"]);
     for (let k = 3; k <= 6; k++) {
       expect(v.seek(k * F), `frame ${k}`).toBe(0);
       expect(v.landed(k * F).short, `frame ${k}`).toEqual(["v1@0"]);
-      expect(v.video.currentTime).toBeCloseTo(target - 0.001, 9);
+      expect(v.video.currentTime).toBeCloseTo(shown - 0.001, 9);
+      expect(v.stand(["v1@0"], k * F), `frame ${k}`).toEqual(["v1@0"]);
     }
     expect(v.writes).toHaveLength(2);
     expect(await fired(v)).toEqual([]); // no timeupdate while it stands
-    // The data comes: the seek shows on frame 6's check.
+    // The data comes: the kept seek shows on frame 6's check.
     downloadedTo(v.video, 6);
     v.present(1.067, 5);
     expect(v.landed(6 * F)).toMatchObject({ landed: ["v1@0"], short: [] });
     expect(await fired(v)).toEqual(["canplay", "playing"]);
-    // It goes on from where it stood: frame 7 wants a frame on from it.
+    // It goes on from the kept seek's time: frame 7 a frame on from it.
+    expect(v.video.currentTime).toBeCloseTo(target - 0.001, 9);
     expect(v.seek(7 * F)).toBe(1);
     expect(v.writes.at(-1)).toBeCloseTo(target + F / 1000, 9);
+  });
+
+  // The kept seek's frame can show mid-stand, after the frame's check (its
+  // data arrived in that grant): the picture is then past the time the
+  // clock stands at, and the stand frame is not confirmed; the next check
+  // lands the kept seek and goes on. Red if the judgment drops m <= T (the
+  // late frame reads as proven).
+  it("does not confirm a stand frame the kept seek showed in", () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F);
+    v.present(1.033, 4);
+    v.landed(F);
+    downloadedTo(v.video, 1.05);
+    v.seek(2 * F);
+    expect(v.landed(2 * F).short).toEqual(["v1@0"]);
+    expect(v.stand(["v1@0"], 2 * F)).toEqual(["v1@0"]); // premise: proven
+    v.seek(3 * F);
+    expect(v.landed(3 * F).short).toEqual(["v1@0"]);
+    // Frame 2's seek shows after frame 3's check, before its capture.
+    v.present(1.067, 5);
+    expect(v.stand(["v1@0"], 3 * F)).toEqual([]);
+    expect(v.seek(4 * F)).toBe(0);
+    expect(v.landed(4 * F).landed).toEqual(["v1@0"]);
   });
 
   // A clip still downloading, ahead of where it plays: its target is
   // buffered, so it is not short, and its seek is waited on as any other.
   // A seek Chrome's estimate reads as there that showed nothing by the
-  // clock's budget (the clock did not let it go: its file still
-  // downloads) stands from the next frame's seek. Red if a download ahead
-  // reads short, or the next seek is written over the one that never
-  // showed.
+  // clock's budget (its file still downloads) is stood by the clock, on
+  // the picture before it. Red if a download ahead reads short, or a stood
+  // video's next seek is written over the one it waits on.
   it("reads a download ahead as not short, and stands one its estimate misread", async () => {
     const v = heldVideo();
     v.pin(0);
@@ -3236,14 +3284,15 @@ describe("PIN_ANIMATIONS", () => {
     });
     v.present(1.033, 4);
     expect(v.landed(F).landed).toEqual(["v1@0"]);
-    // Frame 2 shows nothing by the budget.
+    // Frame 2 shows nothing by the budget: the clock stands it.
     v.seek(2 * F);
     expect(v.landed(2 * F).short).toEqual([]);
     await fired(v);
+    expect(v.stand(["v1@0"], 2 * F)).toEqual(["v1@0"]);
+    expect(await fired(v)).toEqual(["waiting"]);
     expect(v.seek(3 * F)).toBe(0);
     expect(v.writes).toHaveLength(2);
     expect(v.landed(3 * F).short).toEqual(["v1@0"]);
-    expect(await fired(v)).toEqual(["waiting"]);
   });
 
   // The clock records a release only for a video the page let go. Red if

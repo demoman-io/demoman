@@ -261,26 +261,35 @@ async function heldPage(name: string, html: string, before?: string) {
     return r.result.value as T;
   };
   /** One frame; the page before its document loads has no hold to call. */
-  const frame = async (): Promise<Pinned & { to: number; stood: boolean }> => {
+  const frame = async (): Promise<
+    Pinned & { to: number; stood: boolean; proven: boolean }
+  > => {
     const to = held + F;
     await ev(`window.__demomanSeekVideos?.(${to})`);
     await grant(to);
     // The clock's budget for a landing (VIDEO_SEEK_WAIT_MS).
     const by = Date.now() + 2000;
     // As the clock: every one waiting short of data stands, and one whose
-    // file still downloads is not let go when the budget runs out.
-    let stood = false;
+    // file still downloads is stood, not let go, when the budget runs out.
+    let stood: string[] = [];
     for (;;) {
       const landed = await ev<Landed | null>(
         `window.__demomanVideosLanded?.(${to}) ?? null`,
       );
       if (!landed || landed.waiting.length === 0) break;
       const { waiting, short, loading } = landed;
-      stood = waiting.every((k) => short.includes(k));
-      if (stood) break;
+      if (waiting.every((k) => short.includes(k))) {
+        stood = waiting;
+        break;
+      }
       if (Date.now() > by) {
-        stood = waiting.every((k) => loading.includes(k));
-        if (stood) break;
+        if (waiting.every((k) => loading.includes(k))) {
+          stood = waiting;
+          await ev(
+            `window.__demomanStandVideos(${JSON.stringify(stood)}, ${to})`,
+          );
+          break;
+        }
         throw new Error(
           `the frame at ${to} ms did not land within 2 s: ${JSON.stringify(landed)}`,
         );
@@ -291,7 +300,15 @@ async function heldPage(name: string, html: string, before?: string) {
     // The frame's capture, as the clock takes one: Chrome draws a frame for
     // it, and a hold that just began waits for one before its first seek.
     await cdp.send("Page.captureScreenshot", { format: "png" });
-    return { ...pinned, to, stood };
+    // As the clock: a standing video's picture judged once captured.
+    const proven =
+      stood.length > 0 &&
+      (
+        await ev<string[]>(
+          `window.__demomanStandVideos(${JSON.stringify(stood)}, ${to})`,
+        )
+      ).length === stood.length;
+    return { ...pinned, to, stood: stood.length > 0, proven };
   };
   /** Frames until `done`, a frame of real time apart so the clip's data
    *  arrives (it loads only as page time moves); every answer, in order. */
@@ -1247,12 +1264,14 @@ requestAnimationFrame(each);`,
       await h.ev("events.length = 0");
       const nums: number[] = [];
       const short: boolean[] = [];
+      const proven: boolean[] = [];
       const step = async () => {
         const p = await h.frame();
         expect(p.holding, `frame ${nums.length}`).toBe(true);
         expect(p.said, `frame ${nums.length}`).toEqual([]);
         nums.push(await readNumber(h.page));
         short.push(p.stood);
+        proven.push(p.proven);
         await new Promise((r) => setTimeout(r, F));
       };
       // Frames until it has stood short for 10 frames on end.
@@ -1260,7 +1279,7 @@ requestAnimationFrame(each);`,
       const stood = () =>
         short.length >= STAND && short.slice(-STAND).every(Boolean);
       for (let k = 0; k < 200 && !stood(); k++) await step();
-      const said = () => JSON.stringify({ nums, short });
+      const said = () => JSON.stringify({ nums, short, proven });
       // Premise: it played, then stood short, on one number.
       expect(stood(), said()).toBe(true);
       const from = short.indexOf(true);
@@ -1275,6 +1294,12 @@ requestAnimationFrame(each);`,
       expect(nums.slice(from), said()).toEqual(
         Array(nums.length - from).fill(n),
       );
+      // Each stand frame's picture proven for the time it stands at: held,
+      // not unconfirmed (the clock counts it in frames).
+      expect(
+        short.every((s, i) => s === proven[i]),
+        said(),
+      ).toBe(true);
       openGate();
       // Frames until the number moves, and 10 more.
       const at = nums.length;
