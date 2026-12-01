@@ -585,11 +585,15 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     return "held";
   };
   // The frame the seek lands on shows: its span, a frame length read from
-  // the frames shown (1/30 s until two were), holds the seek's target.
-  // Measured from the target, not the media time: WebM keeps whole
-  // milliseconds, so frame 2 starts at 0.067 s, after 2/30, and a window
-  // from the media time took frame 2 for frame 3.
-  const shows = (e) => e.shown <= e.want + 0.001 && e.shown > e.want + 0.001 - frameLen(e);
+  // the frames shown, holds the seek's target. Measured from the target,
+  // not the media time: WebM keeps whole milliseconds, so frame 2 starts at
+  // 0.067 s, after 2/30, and a window from the media time took frame 2 for
+  // frame 3. Until two frames gave a length, the first frame shown since the
+  // seek was written (shown is -1 until then) at or before the target and
+  // within 0.1 s of it (no clip under 10 fps is held): a 25 fps frame can
+  // start 40 ms before the time it holds, and an assumed 1/30 s never landed.
+  const shows = (e) =>
+    e.shown <= e.want + 0.001 && e.shown > e.want + 0.001 - (e.gap === Infinity ? 0.1 : e.gap);
   const drawn = (m) => {
     if (!m.checkVisibility()) return false;
     const r = m.getBoundingClientRect();
@@ -603,7 +607,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       if (!e || !drawn(m)) continue;
       e.at = v;
       e.want = mediaAt(e, v);
-      if (shows(e)) continue;
+      // Already there (a stopped clock): no seek, once the length is known.
+      if (e.gap !== Infinity && shows(e)) continue;
       e.shown = -1;
       // Inside the frame: a hair before its start lands on the one before.
       own.time.set.call(m, e.want + 0.001);

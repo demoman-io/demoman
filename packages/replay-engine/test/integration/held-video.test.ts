@@ -5,7 +5,27 @@ import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HELD_FRAMES_SCRIPT, PIN_ANIMATIONS } from "../../src/index.js";
 
-const CLIPS = ["barcode-6s-gop2s.webm", "barcode-6s-gop5s.webm"];
+const CLIPS = [
+  "barcode-6s-gop2s.webm",
+  "barcode-6s-gop5s.webm",
+  "barcode-6s-25fps.webm",
+];
+/** Each clip's frame rate and the frames read to check it (keyframes and
+ *  their neighbours, the last). */
+const RATE: Record<string, { fps: number; frames: number[] }> = {
+  "barcode-6s-gop2s.webm": {
+    fps: 30,
+    frames: [0, 1, 59, 60, 61, 149, 150, 179],
+  },
+  "barcode-6s-gop5s.webm": {
+    fps: 30,
+    frames: [0, 1, 59, 60, 61, 149, 150, 179],
+  },
+  "barcode-6s-25fps.webm": {
+    fps: 25,
+    frames: [0, 1, 49, 50, 51, 99, 100, 149],
+  },
+};
 const clipUrl = (name: string) =>
   new URL(`../fixtures/${name}`, import.meta.url);
 
@@ -96,7 +116,7 @@ async function readNumber(page: Page): Promise<number> {
   });
 }
 
-// The 180 frames and the 60/150-frame keyframe spacing are asserted by
+// The frame counts (180, and 150 at 25 fps) and the keyframe spacing are asserted by
 // make-video-fixtures.sh when it makes the clips (this test needs no ffprobe).
 // Red if a bar's width or the clip's expression changes (make-video-fixtures.sh):
 // every later held-video test reads frame numbers through these clips.
@@ -110,7 +130,7 @@ describe("held video fixtures", () => {
           () =>
             (document.querySelector("#v") as HTMLVideoElement).readyState >= 2,
         );
-        // The comment's premise, asserted: 180 frames at 30 fps, 384 wide.
+        // The comment's premise, asserted: 6 s, 384 wide.
         const meta = await page.evaluate(() => {
           const v = document.querySelector("#v") as HTMLVideoElement;
           return { w: v.videoWidth, h: v.videoHeight, d: v.duration };
@@ -119,7 +139,9 @@ describe("held video fixtures", () => {
         expect(meta.h, JSON.stringify(meta)).toBe(48);
         expect(meta.d, JSON.stringify(meta)).toBeCloseTo(6, 1);
 
-        for (const n of [0, 1, 59, 60, 61, 149, 150, 179]) {
+        const { fps, frames } = RATE[clip] ?? { fps: 0, frames: [] };
+        expect(frames.length, "premise: the clip is in RATE").toBe(8);
+        for (const n of frames) {
           await page.evaluate(
             (t) =>
               new Promise<void>((ok) => {
@@ -127,7 +149,7 @@ describe("held video fixtures", () => {
                 v.addEventListener("seeked", () => ok(), { once: true });
                 v.currentTime = t;
               }),
-            n / 30 + 0.001,
+            n / fps + 0.001,
           );
           expect(await readNumber(page), `frame ${n} of ${clip}`).toBe(n);
         }
@@ -297,6 +319,36 @@ describe("a held video", () => {
       ]);
     });
   }
+
+  // A 25 fps clip under the 30 fps clock: the frame length is not yet known
+  // when the hold starts, and a 25 fps frame holding a held time can start
+  // up to 40 ms before it. Red if the check assumes 1/30 s until it learns
+  // the clip's (the first sought frame never lands).
+  it("holds a 25 fps clip from its start", async () => {
+    const h = await heldPage("loop-25", loopPage("barcode-6s-25fps.webm"));
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      // Premise: its clock starts at 0, so frame k's held media time is k/30.
+      expect(await h.ev("document.getElementById('v').currentTime")).toBe(0);
+      const nums: number[] = [];
+      for (let k = 1; k < 200; k++) {
+        expect((await h.frame()).holding, `frame ${k}`).toBe(true);
+        nums.push(await readNumber(h.page));
+      }
+      const said = JSON.stringify(nums);
+      // Premise: 25 frames over 30 must repeat a number now and then.
+      expect(
+        nums.some((n, i) => i > 0 && n === nums[i - 1]),
+        said,
+      ).toBe(true);
+      // The 25 fps frame that holds k/30 s: floor(25k/30) = floor(5k/6).
+      expect(nums, said).toEqual(
+        nums.map((_, i) => Math.floor((5 * (i + 1)) / 6) % 150),
+      );
+    } finally {
+      await h.page.close();
+    }
+  });
 
   // Red if the media clock runs at rate 1 whatever the page's rate.
   it("holds at the page's playback rate", async () => {
