@@ -70,7 +70,7 @@ function setup(
      *  `landed` and `release <keys>`. */
     landed?: (heldMs: number, real: number) => unknown;
     /** Hears `__demomanReleaseVideos(keys, heldMs, why)`. */
-    release?: (keys: string[], heldMs: number, why: string) => void;
+    release?: (keys: string[], heldMs: number, why: string) => unknown;
   } = {},
 ) {
   const handlers = new Map<string, Set<(p: Record<string, unknown>) => void>>();
@@ -164,12 +164,11 @@ function setup(
         /__demomanReleaseVideos\?\.\((\[[^\]]*\]), v, (".*")\)$/.exec(source);
       if (released) {
         log.push(`release ${released[1]}`);
-        o.release?.(
+        return o.release?.(
           JSON.parse(released[1] as string),
           arg,
           JSON.parse(released[2] as string),
         );
-        return undefined;
       }
       log.push(`pin ${arg}`);
       pins.push({ source, arg, server });
@@ -2136,6 +2135,9 @@ describe("createHeldClock", () => {
 });
 
 describe("the held clock's videos", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const F = HELD_FRAME_MS;
   /** A pin that holds the videos `keys` (or none). */
   const holds = (keys: () => string[]) => (): never =>
@@ -2149,15 +2151,19 @@ describe("the held clock's videos", () => {
     waiting?: string[];
     short?: string[];
     landed?: string[];
-    unsought?: string[];
+    unconfirmed?: string[];
     seen?: Record<string, [number | null, number]>;
   }) => ({
     waiting: [],
     short: [],
     landed: [],
-    unsought: [],
-    seen: {},
+    unconfirmed: [],
     ...o,
+    // What each waiting one shows, as the page always answers it.
+    seen: {
+      ...Object.fromEntries((o.waiting ?? []).map((k) => [k, [null, 1]])),
+      ...o.seen,
+    },
   });
   /** Lands every sought key on the `polls`-th look of its frame. */
   const landsOn = (polls: number, keys = ["k1"]) => {
@@ -2188,6 +2194,7 @@ describe("the held clock's videos", () => {
         }) as never,
       release: (ks: string[], fromMs: number, why: string) => {
         for (const k of ks) gone.set(k, { why, fromMs });
+        return ks;
       },
     };
   };
@@ -2289,21 +2296,29 @@ describe("the held clock's videos", () => {
   // Red if it lets go every video still listed on an earlier look.
   it("lets go only the late one of two", async () => {
     const looks = new Map<number, number>();
+    /** What frame 2's looks answered waiting, in order. */
+    const waited: string[][] = [];
     const { clock, log } = setup({
       waits: false,
       ...page(["k1", "k2"]),
       landed: (heldMs) => {
         const n = (looks.get(heldMs) ?? 0) + 1;
         looks.set(heldMs, n);
-        return n === 1
-          ? answer({ waiting: ["k1", "k2"] })
-          : answer({ waiting: ["k2"], landed: ["k1"] });
+        const a =
+          n === 1
+            ? answer({ waiting: ["k1", "k2"] })
+            : answer({ waiting: ["k2"], landed: ["k1"] });
+        if (Math.round(heldMs) === 67) waited.push(a.waiting);
+        return a;
       },
     });
     await clock.hold(START);
     await clock.sleep(2 * F);
-    // Premise: k1 was still waiting on the first look.
-    expect(log.filter((l) => l === "landed").length).toBeGreaterThan(2);
+    // Premise: the clock read k1 waiting on frame 2's first look, then
+    // k2 alone until the budget ran out.
+    expect(waited[0]).toEqual(["k1", "k2"]);
+    expect(waited.length).toBe(1001);
+    expect(waited.slice(1).every((w) => w.join() === "k2")).toBe(true);
     expect(log.filter((l) => l.startsWith("release"))).toEqual([
       'release ["k2"]',
     ]);
@@ -2390,13 +2405,17 @@ describe("the held clock's videos", () => {
         looks.set(heldMs, n);
         // Frame 2: k1 not yet sought; k2 short of data for good.
         if (Math.round(heldMs) === 67)
-          return answer({ unsought: ["k1"], waiting: ["k2"], short: ["k2"] });
+          return answer({
+            unconfirmed: ["k1"],
+            waiting: ["k2"],
+            short: ["k2"],
+          });
         return answer({ landed: ["k1", "k2"] });
       },
     });
     await clock.hold(START);
     await clock.sleep(3 * F);
-    // Premise: frame 2 looked until the budget ran out (the unsought one
+    // Premise: frame 2 looked until the budget ran out (the unconfirmed one
     // is counted once).
     expect(looks.get(2 * F)).toBe(1001);
     expect(log.filter((l) => l.startsWith("release"))).toEqual([]);
@@ -2407,6 +2426,136 @@ describe("the held clock's videos", () => {
       ["k1.webm", true, 1, 1],
       ["k2.webm", true, 1, 1],
     ]);
+  });
+
+  // The video check is a frame's first read on a page holding a video: one
+  // that goes unanswered on a page that answers a second read is taken
+  // again a frame later, as the pin and the screenshot are (CI's read 33 ms
+  // into a redirect's sign-in page), not the run's stop. The frame not
+  // taken confirms nothing: k1 landed on its first look, before the read
+  // that hung. Red if the check is not retaken (the run stops), or if what
+  // a frame confirmed is counted before it is filed (k1 at 2 frames).
+  it("takes a frame again when its video check goes unanswered, and counts none of it", async () => {
+    vi.useFakeTimers();
+    const looks = new Map<number, number>();
+    const pin = holds(() => ["k1", "k2"]);
+    const { clock, frames, log } = setup({
+      waits: false,
+      pin: (_, source) =>
+        source.startsWith("(v, server)")
+          ? pin()
+          : ["http://x.test/login", "complete"],
+      landed: (heldMs) => {
+        const n = (looks.get(heldMs) ?? 0) + 1;
+        looks.set(heldMs, n);
+        if (Math.round(heldMs) === 67)
+          return n === 1
+            ? answer({ landed: ["k1"], waiting: ["k2"] })
+            : new Promise(() => undefined);
+        // The retake's seek was written over one that never landed: the
+        // page answers k2 unconfirmed.
+        return answer({ landed: ["k1"], unconfirmed: ["k2"] });
+      },
+    });
+    await clock.hold(START);
+    let failed: unknown = null;
+    const slept = clock.sleep(3 * F).catch((e: unknown) => {
+      failed = e;
+    });
+    await vi.advanceTimersByTimeAsync(GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS);
+    await slept;
+    expect(failed).toBeNull();
+    expect(clock.failed()).toBeNull();
+    // Premise: frame 2's second look hung, after k1 had landed on its first.
+    expect(looks.get(2 * F)).toBe(2);
+    expect(times(frames)).toEqual([F, 3 * F]);
+    expect(log).toContain("seek 100"); // the retake's frame was sought
+    expect(clock.retaken()).toHaveLength(1);
+    expect(clock.retaken()[0]?.atMs).toBe(2 * F);
+    expect(clock.retaken()[0]?.what).toMatch(
+      /its video check went unanswered, though the page answered a second read/,
+    );
+    expect(
+      clock.videos().map((v) => [v.name, v.frames, v.unconfirmed]),
+    ).toEqual([
+      ["k1.webm", 1, 0],
+      ["k2.webm", 0, 1],
+    ]);
+  });
+
+  // Plan review focus 3 as a recording meets it: a navigation calls no
+  // rehold. The new document's check finds no held video (its registry is
+  // empty, or not there at all), and its pin holds none: nothing is let go,
+  // and the grant after that pin seeks nothing. Red if an empty or absent
+  // check is read as a video waiting, or `holding` outlives the pin.
+  for (const [title, check] of [
+    ["an empty check", answer({})],
+    ["no check at all", null],
+  ] as const)
+    it(`seeks nothing after a navigation to a page with no held video (${title})`, async () => {
+      let keys = ["k1"];
+      const { clock, log } = setup({
+        waits: false,
+        grants: true,
+        pin: holds(() => keys),
+        landed: () => check,
+      });
+      await clock.hold(START);
+      await clock.sleep(F);
+      keys = []; // the new document
+      await clock.sleep(2 * F);
+      expect(logFrom(log, "seek")).toEqual([
+        ...["seek 67", "advance 67", "landed", "pin 66.66666666666667"],
+        ...["capture", "advance 100", "pin 100", "capture"],
+      ]);
+      expect(clock.released()).toEqual([]);
+      expect(clock.videos()).toEqual([
+        expect.objectContaining({ name: "k1.webm", frames: 0, unconfirmed: 0 }),
+      ]);
+    });
+
+  // The page lets go only a video it still holds (a navigation took it, or
+  // its source changed): the clock records no release it did not make, and
+  // says it. Red if a release is recorded whatever the page answered.
+  it("says a late video that was no longer held when it was to be let go", async () => {
+    const { clock, log } = setup({
+      waits: false,
+      pin: holds(() => ["k1"]),
+      landed: () => answer({ waiting: ["k1"], seen: { k1: [1.5, 2] } }),
+      release: () => [],
+    });
+    await clock.hold(START);
+    await clock.sleep(2 * F);
+    expect(log).toContain('release ["k1"]'); // premise: it was asked
+    expect(clock.released()).toEqual([]);
+    expect(clock.unpinned()).toContainEqual({
+      atMs: 2 * F,
+      what: "a video (k1.webm) did not show the frame for 67 ms into the opening's load within 2 s of its seek (it showed 1.500 s, wanted 2.000 s), and was no longer held when it was to be let go",
+    });
+    expect(clock.videos()).toEqual([
+      expect.objectContaining({ held: true, frames: 0, unconfirmed: 1 }),
+    ]);
+  });
+
+  // A waiting video's sentence names what it showed and wanted: a check
+  // with no picture for one is said in words, not printed as NaN. Red if
+  // the check's `seen` is not read for every waiting key.
+  it("says a check that gives no picture for a waiting video", async () => {
+    const { clock } = setup({
+      waits: false,
+      pin: holds(() => ["k1"]),
+      landed: () => ({
+        waiting: ["k1"],
+        short: [],
+        landed: [],
+        unconfirmed: [],
+        seen: {},
+      }),
+    });
+    await clock.hold(START);
+    await expect(clock.sleep(2 * F)).rejects.toThrow(
+      /the video check during the opening, 67 ms into its load answered no picture for a waiting video \(k1\)/,
+    );
   });
 });
 
@@ -2728,9 +2877,11 @@ describe("PIN_ANIMATIONS", () => {
       seek: (heldMs: number) => call<number>("__demomanSeekVideos", heldMs),
       waiting: (heldMs: number) =>
         call<{ waiting: string[] }>("__demomanVideosLanded", heldMs).waiting,
+      release: (keys: string[], heldMs: number) =>
+        call<string[]>("__demomanReleaseVideos", keys, heldMs, "let go"),
       landed: (heldMs: number) =>
         call<{
-          unsought: string[];
+          unconfirmed: string[];
           landed: string[];
           seen: Record<string, [number | null, number]>;
         }>("__demomanVideosLanded", heldMs),
@@ -2788,12 +2939,47 @@ describe("PIN_ANIMATIONS", () => {
     expect(v.pin(0).holding).toBe(true);
     expect(v.seek(F)).toBe(0);
     // Not sought for this frame: nothing to wait on, and its picture is
-    // not confirmed (spec §7). Red if the unsought list goes.
+    // not confirmed (spec §7). Red if the unconfirmed list goes.
     expect(v.waiting(F)).toEqual([]);
-    expect(v.landed(F).unsought).toEqual(["v1@0"]);
+    expect(v.landed(F).unconfirmed).toEqual(["v1@0"]);
     v.animationFrame();
     expect(v.seek(2 * F)).toBe(1);
-    expect(v.landed(2 * F).unsought).toEqual([]);
+    expect(v.landed(2 * F).unconfirmed).toEqual([]);
+  });
+
+  // A seek written over one that never landed: the first one's frame may
+  // still come, at or before the new target, and cannot be told from the
+  // new one's, so what lands is not confirmed; the next seek, written over
+  // a landing, is. Red if the landing of a blind seek reads as confirmed.
+  it("confirms nothing landed on a seek written over one that never landed", () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F);
+    // No frame for F (the frame was taken again a frame later).
+    expect(v.waiting(F)).toEqual(["v1@0"]);
+    expect(v.seek(2 * F)).toBe(1);
+    v.present(1.034, 4);
+    expect(v.landed(2 * F)).toMatchObject({
+      waiting: [],
+      landed: [],
+      unconfirmed: ["v1@0"],
+    });
+    expect(v.seek(3 * F)).toBe(1);
+    v.present(1.1, 5);
+    expect(v.landed(3 * F)).toMatchObject({
+      landed: ["v1@0"],
+      unconfirmed: [],
+    });
+  });
+
+  // The clock records a release only for a video the page let go. Red if
+  // the page answers keys it did not let go, or none.
+  it("answers the videos it let go, and not one no longer held", () => {
+    const v = heldVideo();
+    v.pin(0);
+    expect(v.release(["v1@0", "v9@0"], F)).toEqual(["v1@0"]);
+    expect(v.release(["v1@0"], 2 * F)).toEqual([]);
   });
 
   // A new document counts its videos from 1 again: the clock keeps one
@@ -2804,10 +2990,10 @@ describe("PIN_ANIMATIONS", () => {
     first.pin(0);
     const second = heldVideo();
     second.pin(10 * F);
-    expect([first.landed(0).unsought, second.landed(10 * F).unsought]).toEqual([
-      ["v1@0"],
-      ["v1@333"],
-    ]);
+    expect([
+      first.landed(0).unconfirmed,
+      second.landed(10 * F).unconfirmed,
+    ]).toEqual([["v1@0"], ["v1@333"]]);
   });
 
   // A seek to the time already shown presents no frame at all (measured:

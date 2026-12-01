@@ -887,7 +887,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       // callback), and the picture is already the one wanted. A microsecond
       // is under what Chrome's media time resolves.
       if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
-      Object.assign(e, { target, landed: null, pfAt: e.pf, due: frameIds });
+      // Written over a seek that never landed (a frame taken again, a video
+      // drawn at its seek and not at its check, one short of data): that
+      // seek's frame may still come, at or before this target, and cannot
+      // be told from this one's, so what lands is not confirmed.
+      const blind = e.target !== null && e.landed === null;
+      Object.assign(e, { target, landed: null, pfAt: e.pf, due: frameIds, blind });
       own.time.set.call(m, target);
       n++;
     }
@@ -912,9 +917,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // Chrome's animation frames).
   // Answers, of the held videos drawn: \`waiting\` for this frame's seek
   // (\`short\` of them with too little data to show it), \`landed\` on it,
-  // and \`unsought\`, not sought for this frame (its hold's first seek still
-  // waits on an animation frame, or it was drawn only after the seek), so
-  // its picture is not confirmed (spec §7). \`seen\`: for each waiting one,
+  // and \`unconfirmed\`: not sought for this frame (its hold's first seek
+  // still waits on an animation frame, or it was drawn only after the
+  // seek), or landed on a seek written blind, so its picture is not
+  // confirmed (spec §7). \`seen\`: for each waiting one,
   // the media time it shows (null: none since the hold) and the held media
   // time wanted.
   const videosLanded = (v) => {
@@ -922,26 +928,32 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const waiting = [];
     const short = [];
     const landed = [];
-    const unsought = [];
+    const unconfirmed = [];
     const seen = {};
     for (const m of query("video")) {
       const e = heldOf(m);
       if (!e || !drawn(m)) continue;
-      if (e.at !== v) unsought.push(e.key);
-      else if (e.landed !== null) landed.push(e.key);
+      if (e.at !== v) unconfirmed.push(e.key);
+      else if (e.landed !== null) (e.blind ? unconfirmed : landed).push(e.key);
       else {
         waiting.push(e.key);
         seen[e.key] = [e.last, e.target - 0.001];
         if (own.ready.call(m) < 2) short.push(e.key);
       }
     }
-    return { waiting, short, landed, unsought, seen };
+    return { waiting, short, landed, unconfirmed, seen };
   };
+  // Answers the keys it let go: one no longer held is not.
   const releaseVideos = (keys, v, why) => {
+    const out = [];
     for (const k of keys) {
       const e = byKey.get(k);
-      if (e && e.state === 1) letGo(e, v, why);
+      if (e && e.state === 1) {
+        letGo(e, v, why);
+        out.push(k);
+      }
     }
+    return out;
   };
   const flush = (v, server) => {
     if (origin === null) origin = FRAME * Math.round((v - performance.now()) / FRAME);
@@ -1293,16 +1305,19 @@ export function createHeldClock(deps: {
     await pause((epochMs + to) / 1000);
     grantEnd = realNow();
   };
-  /** A page call of the video hold, bounded as a frame's read is. */
+  /** A page call of the video hold, bounded as a frame's read is: one of a
+   *  frame's reads (`retake`) is taken again once, as the pin is. */
   const pageCall = async (
     source: string,
     arg: number,
     what: string,
     failed: string,
+    retake = false,
   ): Promise<unknown> => {
     try {
-      return await answered(deps.evaluate(source, arg, false), what);
+      return await answered(deps.evaluate(source, arg, false), what, retake);
     } catch (e) {
+      if (e instanceof Retake) throw e;
       throw new Error(`${failed} ${whenSaid()} (${(e as Error).message})`);
     }
   };
@@ -1314,70 +1329,91 @@ export function createHeldClock(deps: {
   /** Waits, page time held, for each held video sought for this frame to
    *  show it, and lets go one that has not within `VIDEO_SEEK_WAIT_MS`
    *  (spec §5, §6). Polled on real time: every read answers at once, so
-   *  none comes near `answered`'s bound, and no grant is open. */
-  const landVideos = async () => {
-    const done = new Set<string>();
-    let first = true;
+   *  none comes near `answered`'s bound, and no grant is open. Answers
+   *  what the frame confirmed, counted once the frame is filed: a frame
+   *  taken again is not in the video. */
+  const landVideos = async (retake: boolean): Promise<() => void> => {
+    const landedAt = new Map<string, number>();
+    const unsure = new Set<string>();
+    const commit = () => {
+      for (const [k, ms] of landedAt) {
+        const v = videoOf(k);
+        v.frames++;
+        v.seeks.push(ms);
+      }
+      for (const k of unsure) videoOf(k).unconfirmed++;
+    };
     for (;;) {
       const a = (await pageCall(
         VIDEOS_LANDED,
         held,
         "its video check",
         "could not check the page's held videos",
+        retake,
       )) as {
         waiting?: unknown;
         short?: unknown;
         landed?: unknown;
-        unsought?: unknown;
+        unconfirmed?: unknown;
         seen?: unknown;
       } | null;
-      // A document with no hold: the page navigated since its pin.
-      if (a === null) return;
-      const { waiting, short, landed, unsought } = a;
-      const seen = (a.seen ?? {}) as Record<string, [number | null, number]>;
+      // A document with no hold: the page navigated since its pin, and
+      // the videos it held went with it.
+      if (a === null) return commit;
+      const { waiting, short, landed, unconfirmed, seen } = a;
       if (
         !Array.isArray(waiting) ||
         !Array.isArray(short) ||
         !Array.isArray(landed) ||
-        !Array.isArray(unsought)
+        !Array.isArray(unconfirmed) ||
+        typeof seen !== "object" ||
+        seen === null
       )
         throw new Error(
           `the video check ${whenSaid()} answered ${JSON.stringify(a)}, not the held videos waiting`,
         );
+      const shows = seen as Record<string, unknown>;
+      for (const k of waiting.map(String)) {
+        const s = shows[k];
+        if (!Array.isArray(s) || typeof s[1] !== "number")
+          throw new Error(
+            `the video check ${whenSaid()} answered no picture for a waiting video (${k}): ${JSON.stringify(a)}`,
+          );
+      }
       const at = realNow();
-      if (first) for (const k of unsought) videoOf(String(k)).unconfirmed++;
-      first = false;
+      for (const k of unconfirmed) unsure.add(String(k));
       for (const k of landed.map(String))
-        if (!done.has(k)) {
-          done.add(k);
-          const v = videoOf(k);
-          v.frames++;
-          v.seeks.push(at - grantEnd);
-        }
-      if (waiting.length === 0) return;
+        if (!landedAt.has(k)) landedAt.set(k, at - grantEnd);
+      if (waiting.length === 0) return commit;
       if (at - grantEnd < VIDEO_SEEK_WAIT_MS) {
         await wait(VIDEO_POLL_MS);
         continue;
       }
       for (const k of waiting.map(String)) {
-        const v = videoOf(k);
+        unsure.add(k);
         // Short of data: not this machine's to let go (it waits for data).
-        if (short.includes(k)) {
-          v.unconfirmed++;
-          continue;
-        }
-        const [showed, wanted] = seen[k] ?? [null, Number.NaN];
-        const what = `a video (${v.name}) did not show the frame for ${takeTime(held)} within ${VIDEO_SEEK_WAIT_MS / 1000} s of its seek (it showed ${typeof showed === "number" ? `${showed.toFixed(3)} s` : "no frame"}, wanted ${wanted.toFixed(3)} s), so it was let go and plays on its own clock from there`;
-        await pageCall(
+        if (short.includes(k)) continue;
+        const v = videoOf(k);
+        const [showed, wanted] = shows[k] as [unknown, number];
+        const late = `a video (${v.name}) did not show the frame for ${takeTime(held)} within ${VIDEO_SEEK_WAIT_MS / 1000} s of its seek (it showed ${typeof showed === "number" ? `${showed.toFixed(3)} s` : "no frame"}, wanted ${wanted.toFixed(3)} s)`;
+        const what = `${late}, so it was let go and plays on its own clock from there`;
+        const out = await pageCall(
           releaseVideo(k, what),
           held,
           "its video release",
           "could not let go of a held video",
+          retake,
         );
-        released.push({ atMs: held, what });
-        Object.assign(v, { held: false, why: what, fromMs: held });
+        if (Array.isArray(out) && out.includes(k)) {
+          released.push({ atMs: held, what });
+          Object.assign(v, { held: false, why: what, fromMs: held });
+        } else
+          unpinned.push({
+            atMs: held,
+            what: `${late}, and was no longer held when it was to be let go`,
+          });
       }
-      return;
+      return commit;
     }
   };
   const advance = (to: number) =>
@@ -1649,7 +1685,7 @@ export function createHeldClock(deps: {
     if (fatal !== null) throw fatal;
     // Before the pin, as a browser runs a frame's video callbacks before its
     // animation frames: a page drawing the video in one sees this frame's.
-    if (holding) await landVideos();
+    const confirmed = holding ? await landVideos(retake) : () => undefined;
     let failed: unknown;
     try {
       failed = await answered(
@@ -1726,6 +1762,7 @@ export function createHeldClock(deps: {
       throw new Error("a frame was captured with no frame listener to file it");
     for (const listener of listeners)
       await listener({ sourceTimeMs: held, ...shot });
+    confirmed();
   };
 
   /** Plays the frames a wait that is over is still owed, if any. */
