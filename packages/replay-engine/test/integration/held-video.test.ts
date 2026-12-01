@@ -28,9 +28,10 @@ beforeAll(async () => {
       return;
     }
     // Chromium seeks a video only through byte ranges; without them
-    // currentTime never leaves 0.
+    // currentTime never leaves 0. A suffix range (bytes=-N) is not matched and
+    // gets the whole file, which is a valid answer.
     const bytes = readFileSync(clipUrl(name));
-    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
     const start = m?.[1] ? Number(m[1]) : 0;
     const end = m?.[2] ? Number(m[2]) : bytes.length - 1;
     res.writeHead(m ? 206 : 200, {
@@ -72,6 +73,8 @@ async function readNumber(page: Page): Promise<number> {
   });
 }
 
+// The 180 frames and the 60/150-frame keyframe spacing are asserted by
+// make-video-fixtures.sh when it makes the clips (this test needs no ffprobe).
 // Red if a bar's width or the clip's expression changes (make-video-fixtures.sh):
 // every later held-video test reads frame numbers through these clips.
 describe("held video fixtures", () => {
@@ -91,7 +94,7 @@ describe("held video fixtures", () => {
         });
         expect(meta.w, JSON.stringify(meta)).toBe(384);
         expect(meta.h, JSON.stringify(meta)).toBe(48);
-        expect(meta.d, JSON.stringify(meta)).toBeCloseTo(6, 0);
+        expect(meta.d, JSON.stringify(meta)).toBeCloseTo(6, 1);
 
         for (const n of [0, 1, 59, 60, 61, 149, 150, 179]) {
           await page.evaluate(
