@@ -2150,12 +2150,14 @@ describe("the held clock's videos", () => {
   const answer = (o: {
     waiting?: string[];
     short?: string[];
+    loading?: string[];
     landed?: string[];
     unconfirmed?: string[];
     seen?: Record<string, [number | null, number]>;
   }) => ({
     waiting: [],
     short: [],
+    loading: [],
     landed: [],
     unconfirmed: [],
     ...o,
@@ -2392,7 +2394,7 @@ describe("the held clock's videos", () => {
   // Spec §7: no path counts a video as held whose frames were not all
   // confirmed. A drawn held video the frame did not seek (its hold's first
   // seek waits on an animation frame) is counted unconfirmed, and so is one
-  // still short of data when the wait ends, which is not let go here (it
+  // short of data, which stands on its last frame and is not let go (it
   // waits for data). Red if either `unconfirmed` count goes, or a short
   // video is let go.
   it("counts a held video's frames it could not confirm", async () => {
@@ -2415,9 +2417,9 @@ describe("the held clock's videos", () => {
     });
     await clock.hold(START);
     await clock.sleep(3 * F);
-    // Premise: frame 2 looked until the budget ran out (the unconfirmed one
-    // is counted once).
-    expect(looks.get(2 * F)).toBe(1001);
+    // Premise: frame 2 looked once, k2 being short of data (the unconfirmed
+    // one is counted once).
+    expect(looks.get(2 * F)).toBe(1);
     expect(log.filter((l) => l.startsWith("release"))).toEqual([]);
     expect(clock.released()).toEqual([]);
     expect(
@@ -2586,6 +2588,89 @@ describe("the held clock's videos", () => {
     ]);
   });
 
+  // Spec §4: a held video whose data has not arrived stands on its last
+  // frame, and the clock waits for it as for the server: one look a frame,
+  // the frame captured, the grants after it paced to real time, the held
+  // time a network span naming the clip's request. Red if the clock polls
+  // a short video's budget out (more than one look a frame), does not pace
+  // the stand (no waits), or records no span.
+  it("waits for a held video's data as on the server", async () => {
+    const looks = new Map<number, number>();
+    const { clock, log, frames } = setup({
+      waits: false,
+      pin: () =>
+        ({
+          said: [],
+          video: false,
+          holding: true,
+          videos: [{ key: "k1", name: "clip.webm", held: true }],
+        }) as never,
+      landed: (heldMs) => {
+        looks.set(heldMs, (looks.get(heldMs) ?? 0) + 1);
+        const k = Math.round(heldMs / F);
+        return k >= 2 && k <= 6
+          ? answer({ waiting: ["k1"], short: ["k1"], loading: ["k1"] })
+          : answer({ landed: ["k1"] });
+      },
+    });
+    await clock.hold(START);
+    await clock.sleep(10 * F);
+    // Premise: frames past the stand, and every frame looked once.
+    expect(times(frames)).toHaveLength(10);
+    expect([...looks.values()]).toEqual(Array(9).fill(1));
+    expect(clock.released()).toEqual([]);
+    // The grants of frames 3 to 7, after a short frame, each wait a frame
+    // of real time; none other does.
+    const waits = log.filter((l) => l.startsWith("wait"));
+    expect(waits).toHaveLength(5);
+    for (const w of waits) expect(Number(w.slice(5))).toBeCloseTo(F, 6);
+    expect(clock.networkSpans()).toEqual([
+      { startMs: 2 * F, endMs: 7 * F, label: "GET clip.webm" },
+    ]);
+    // Its stand frames are not confirmed: its picture is the frame before.
+    expect(clock.videos()).toEqual([
+      expect.objectContaining({ held: true, frames: 4, unconfirmed: 5 }),
+    ]);
+  });
+
+  // Plan review focus 5: a seek past what has downloaded, on a slow server,
+  // is the server's wait, never a seek that did not land, however long the
+  // data takes; and a seek Chrome's estimate reads as there (buffered) whose
+  // download still runs is not let go when the budget runs out, but stands.
+  // Red if a short or loading video is let go, or the budget is polled out on
+  // each frame of a stand.
+  it("reads a seek past what downloaded as short, never as let go", async () => {
+    const looks = new Map<number, number>();
+    const { clock, log } = setup({
+      waits: false,
+      ...page(["k1"]),
+      landed: (heldMs) => {
+        looks.set(heldMs, (looks.get(heldMs) ?? 0) + 1);
+        const k = Math.round(heldMs / F);
+        // Frame 2 reads as there and does not land; 3 to 92 are short.
+        if (k === 2) return answer({ waiting: ["k1"], loading: ["k1"] });
+        return k <= 92
+          ? answer({ waiting: ["k1"], short: ["k1"], loading: ["k1"] })
+          : answer({ landed: ["k1"] });
+      },
+    });
+    await clock.hold(START);
+    const real = clock.realMs();
+    await clock.sleep(95 * F);
+    // Premise: the stand outlasted the budget on real time, frame 2 polled
+    // it out, and each short frame looked once.
+    expect(clock.realMs() - real).toBeGreaterThan(2 * VIDEO_SEEK_WAIT_MS);
+    expect(looks.get(2 * F)).toBe(1001);
+    expect(
+      [...looks].filter(([ms]) => ms > 2.5 * F).every(([, n]) => n === 1),
+    ).toBe(true);
+    expect(clock.released()).toEqual([]);
+    expect(log.filter((l) => l.startsWith("release"))).toEqual([]);
+    expect(clock.networkSpans()).toEqual([
+      { startMs: 2 * F, endMs: 93 * F, label: "GET k1.webm" },
+    ]);
+  });
+
   // A waiting video's sentence names what it showed and wanted: a check
   // with no picture for one is said in words, not printed as NaN. Red if
   // the check's `seen` is not read for every waiting key.
@@ -2596,6 +2681,7 @@ describe("the held clock's videos", () => {
       landed: () => ({
         waiting: ["k1"],
         short: [],
+        loading: [],
         landed: [],
         unconfirmed: [],
         seen: {},
@@ -2815,8 +2901,10 @@ describe("PIN_ANIMATIONS", () => {
       requestVideoFrameCallback: (cb: (now: number, meta: object) => void) => {
         onFrame = cb;
       },
-      dispatchEvent: () => true,
+      dispatchEvent: (ev: { type: string }) => events.push(ev.type) > 0,
     };
+    /** The events the script fired at the video, in order. */
+    const events: string[] = [];
     const writes: number[] = [];
     Object.defineProperty(proto, "currentTime", {
       get(this: { t: number }) {
@@ -2849,6 +2937,8 @@ describe("PIN_ANIMATIONS", () => {
       loop: true,
       duration: 6,
       networkState: 1,
+      // Chrome's buffered ranges: the whole clip unless a test says.
+      buffered: { length: 1, start: () => 0, end: () => 6 },
       error: null,
       controls: false,
       srcObject: null,
@@ -2901,7 +2991,11 @@ describe("PIN_ANIMATIONS", () => {
         pause: () => void;
         controls: boolean;
         readyState: number;
+        currentTime: number;
+        networkState: number;
+        buffered: { length: number; start: () => number; end: () => number };
       },
+      events,
       /** Chrome's own readyState for the video. */
       chromeReady: (n: number) => {
         ready = n;
@@ -2930,6 +3024,9 @@ describe("PIN_ANIMATIONS", () => {
         call<string[]>("__demomanReleaseVideos", keys, heldMs, "let go"),
       landed: (heldMs: number) =>
         call<{
+          waiting: string[];
+          short: string[];
+          loading: string[];
           unconfirmed: string[];
           landed: string[];
           seen: Record<string, [number | null, number]>;
@@ -3059,6 +3156,94 @@ describe("PIN_ANIMATIONS", () => {
       landed: ["v1@0"],
       unconfirmed: [],
     });
+  });
+
+  /** Its file downloaded to `to` s, still downloading. */
+  const downloadedTo = (
+    v: ReturnType<typeof heldVideo>["video"],
+    to: number,
+  ) => {
+    v.networkState = 2;
+    v.buffered = { length: 1, start: () => 0, end: () => to };
+  };
+  /** The events fired on held time (later): after a macrotask. */
+  const fired = async (v: ReturnType<typeof heldVideo>) => {
+    await new Promise((r) => setTimeout(r, 0));
+    return v.events.splice(0);
+  };
+
+  // Spec §4: a seek past what the file has downloaded is short of data:
+  // the video stands, its clock stopped at the time that seek wants, the
+  // seek kept (not written again each frame), and the page hears waiting;
+  // once that seek shows, it goes on from the time it stood at, and the
+  // page hears canplay and playing. Red if short reads readyState (every
+  // seek holds it at 1), the clock runs on while short (a new seek each
+  // frame), or the events go.
+  it("stands a held video short of data at its seek, and goes on from there", async () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F);
+    v.present(1.033, 4);
+    expect(v.landed(F).landed).toEqual(["v1@0"]);
+    await fired(v);
+    // Downloaded to 1.05 s: frame 2's target, 1.0677 s, is past it.
+    downloadedTo(v.video, 1.05);
+    v.seek(2 * F);
+    const target = 1 + (2 * F) / 1000 + 0.001;
+    expect(v.writes.at(-1)).toBeCloseTo(target, 9);
+    expect(v.landed(2 * F)).toMatchObject({
+      waiting: ["v1@0"],
+      short: ["v1@0"],
+      loading: ["v1@0"],
+    });
+    expect(await fired(v)).toEqual(["waiting"]);
+    // It stands: no seek written, its clock where that seek wants.
+    for (let k = 3; k <= 6; k++) {
+      expect(v.seek(k * F), `frame ${k}`).toBe(0);
+      expect(v.landed(k * F).short, `frame ${k}`).toEqual(["v1@0"]);
+      expect(v.video.currentTime).toBeCloseTo(target - 0.001, 9);
+    }
+    expect(v.writes).toHaveLength(2);
+    expect(await fired(v)).toEqual([]); // no timeupdate while it stands
+    // The data comes: the seek shows on frame 6's check.
+    downloadedTo(v.video, 6);
+    v.present(1.067, 5);
+    expect(v.landed(6 * F)).toMatchObject({ landed: ["v1@0"], short: [] });
+    expect(await fired(v)).toEqual(["canplay", "playing"]);
+    // It goes on from where it stood: frame 7 wants a frame on from it.
+    expect(v.seek(7 * F)).toBe(1);
+    expect(v.writes.at(-1)).toBeCloseTo(target + F / 1000, 9);
+  });
+
+  // A clip still downloading, ahead of where it plays: its target is
+  // buffered, so it is not short, and its seek is waited on as any other.
+  // A seek Chrome's estimate reads as there that showed nothing by the
+  // clock's budget (the clock did not let it go: its file still
+  // downloads) stands from the next frame's seek. Red if a download ahead
+  // reads short, or the next seek is written over the one that never
+  // showed.
+  it("reads a download ahead as not short, and stands one its estimate misread", async () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    downloadedTo(v.video, 3);
+    v.seek(F);
+    expect(v.landed(F)).toMatchObject({
+      waiting: ["v1@0"],
+      short: [],
+      loading: ["v1@0"],
+    });
+    v.present(1.033, 4);
+    expect(v.landed(F).landed).toEqual(["v1@0"]);
+    // Frame 2 shows nothing by the budget.
+    v.seek(2 * F);
+    expect(v.landed(2 * F).short).toEqual([]);
+    await fired(v);
+    expect(v.seek(3 * F)).toBe(0);
+    expect(v.writes).toHaveLength(2);
+    expect(v.landed(3 * F).short).toEqual(["v1@0"]);
+    expect(await fired(v)).toEqual(["waiting"]);
   });
 
   // The clock records a release only for a video the page let go. Red if

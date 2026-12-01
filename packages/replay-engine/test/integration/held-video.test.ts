@@ -9,6 +9,7 @@ const CLIPS = [
   "barcode-6s-gop2s.webm",
   "barcode-6s-gop5s.webm",
   "barcode-6s-25fps.webm",
+  "barcode-6s-noisy.webm",
 ];
 /** Each clip's frame rate and the frames read to check it (keyframes and
  *  their neighbours, the last). */
@@ -25,6 +26,10 @@ const RATE: Record<string, { fps: number; frames: number[] }> = {
     fps: 25,
     frames: [0, 1, 49, 50, 51, 99, 100, 149],
   },
+  "barcode-6s-noisy.webm": {
+    fps: 30,
+    frames: [0, 1, 59, 60, 61, 149, 150, 179],
+  },
 };
 const clipUrl = (name: string) =>
   new URL(`../fixtures/${name}`, import.meta.url);
@@ -39,6 +44,17 @@ const HELD_FLAGS = [
 ];
 /** Test pages by name, served at /p/<name> from the clips' origin. */
 const pages = new Map<string, string>();
+
+/** A clip at /gated/<name> is served up to GATE_BYTES at once, and the
+ *  rest only once `openGate` is called: a server slow past that point.
+ *  Two of Chrome's 32 KB blocks, which it hands a clip's data over in. */
+const GATE_BYTES = 65_536;
+let gated: (() => void)[] = [];
+let gateOpen = false;
+const openGate = () => {
+  gateOpen = true;
+  for (const send of gated.splice(0)) send();
+};
 
 let server: Server;
 let origin: string;
@@ -66,14 +82,16 @@ beforeAll(async () => {
       res.end("this is not a video ".repeat(50));
       return;
     }
-    if (!CLIPS.includes(name)) {
+    const gate = name.startsWith("gated/");
+    const clip = gate ? name.slice(6) : name;
+    if (!CLIPS.includes(clip)) {
       res.writeHead(404).end();
       return;
     }
     // Chromium seeks a video only through byte ranges; without them
     // currentTime never leaves 0. A suffix range (bytes=-N) is not matched and
     // gets the whole file, which is a valid answer.
-    const bytes = readFileSync(clipUrl(name));
+    const bytes = readFileSync(clipUrl(clip));
     const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
     const start = m?.[1] ? Number(m[1]) : 0;
     const end = m?.[2] ? Number(m[2]) : bytes.length - 1;
@@ -85,7 +103,15 @@ beforeAll(async () => {
       }),
       "content-length": end - start + 1,
     });
-    res.end(bytes.subarray(start, end + 1));
+    if (!gate || gateOpen) {
+      res.end(bytes.subarray(start, end + 1));
+      return;
+    }
+    if (start < GATE_BYTES)
+      res.write(bytes.subarray(start, Math.min(GATE_BYTES, end + 1)));
+    gated.push(() =>
+      res.end(bytes.subarray(Math.max(start, GATE_BYTES), end + 1)),
+    );
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -176,6 +202,12 @@ interface Pinned {
   holding: boolean;
   videos: PageVideo[];
 }
+/** What the frame's last landing check answered. */
+interface Landed {
+  waiting: string[];
+  short: string[];
+  loading: string[];
+}
 
 /** A page under virtual time, held as a recording holds it: the held frames
  *  script on every new document, and per frame what the held clock does
@@ -229,28 +261,37 @@ async function heldPage(name: string, html: string, before?: string) {
     return r.result.value as T;
   };
   /** One frame; the page before its document loads has no hold to call. */
-  const frame = async (): Promise<Pinned & { to: number }> => {
+  const frame = async (): Promise<Pinned & { to: number; stood: boolean }> => {
     const to = held + F;
     await ev(`window.__demomanSeekVideos?.(${to})`);
     await grant(to);
     // The clock's budget for a landing (VIDEO_SEEK_WAIT_MS).
     const by = Date.now() + 2000;
+    // As the clock: every one waiting short of data stands, and one whose
+    // file still downloads is not let go when the budget runs out.
+    let stood = false;
     for (;;) {
-      const landed = await ev<{ waiting: string[] } | undefined>(
-        `window.__demomanVideosLanded?.(${to})`,
+      const landed = await ev<Landed | null>(
+        `window.__demomanVideosLanded?.(${to}) ?? null`,
       );
       if (!landed || landed.waiting.length === 0) break;
-      if (Date.now() > by)
+      const { waiting, short, loading } = landed;
+      stood = waiting.every((k) => short.includes(k));
+      if (stood) break;
+      if (Date.now() > by) {
+        stood = waiting.every((k) => loading.includes(k));
+        if (stood) break;
         throw new Error(
           `the frame at ${to} ms did not land within 2 s: ${JSON.stringify(landed)}`,
         );
+      }
       await new Promise((r) => setTimeout(r, 2));
     }
     const pinned = await ev<Pinned>(`(${PIN_ANIMATIONS})(${to})`);
     // The frame's capture, as the clock takes one: Chrome draws a frame for
     // it, and a hold that just began waits for one before its first seek.
     await cdp.send("Page.captureScreenshot", { format: "png" });
-    return { ...pinned, to };
+    return { ...pinned, to, stood };
   };
   /** Frames until `done`, a frame of real time apart so the clip's data
    *  arrives (it loads only as page time moves); every answer, in order. */
@@ -1181,6 +1222,82 @@ requestAnimationFrame(each);`,
       expect(new Set(nums).size, said).toBeGreaterThan(50);
       expect(drawn, said).toEqual(nums);
     } finally {
+      await h.page.close();
+    }
+  });
+
+  // Spec §4: a clip whose server has not sent the data for its held time
+  // stands on its last frame, as a playing video stalls, and is not let
+  // go; once the data comes it goes on from where it stood. Each frame a
+  // frame of real time apart, as the clock paces a stand. Red if a seek
+  // past the data reads as one that did not land (the harness throws, as
+  // the clock lets it go), if the clock runs on while it stands (the
+  // number after the stand skips ahead), or if the page does not hear
+  // waiting, then canplay and playing.
+  it("stands on its last frame while its data has not arrived, then goes on", async () => {
+    const clip = "barcode-6s-noisy.webm";
+    gateOpen = false;
+    gated = [];
+    const h = await heldPage(
+      "slow",
+      `<!doctype html><body style="margin:0"><video id="v" src="/gated/${clip}" muted autoplay loop width="384" height="48"></video><script>${LOG_EVENTS}</script>`,
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      await h.ev("events.length = 0");
+      const nums: number[] = [];
+      const short: boolean[] = [];
+      const step = async () => {
+        const p = await h.frame();
+        expect(p.holding, `frame ${nums.length}`).toBe(true);
+        expect(p.said, `frame ${nums.length}`).toEqual([]);
+        nums.push(await readNumber(h.page));
+        short.push(p.stood);
+        await new Promise((r) => setTimeout(r, F));
+      };
+      // Frames until it has stood short for 10 frames on end.
+      const STAND = 10;
+      const stood = () =>
+        short.length >= STAND && short.slice(-STAND).every(Boolean);
+      for (let k = 0; k < 200 && !stood(); k++) await step();
+      const said = () => JSON.stringify({ nums, short });
+      // Premise: it played, then stood short, on one number.
+      expect(stood(), said()).toBe(true);
+      const from = short.indexOf(true);
+      expect(from, said()).toBeGreaterThanOrEqual(5);
+      const n = nums[from - 1] ?? -1;
+      expect(
+        nums
+          .slice(0, from)
+          .every((x, i) => i === 0 || x === (nums[i - 1] ?? 0) + 1),
+        said(),
+      ).toBe(true);
+      expect(nums.slice(from), said()).toEqual(
+        Array(nums.length - from).fill(n),
+      );
+      openGate();
+      // Frames until the number moves, and 10 more.
+      const at = nums.length;
+      for (let k = 0; k < 200 && nums.at(-1) === n; k++) await step();
+      for (let k = 0; k < 10; k++) await step();
+      const after = nums.slice(at).filter((x) => x !== n);
+      // It went on from where it stood: the frame after, one a frame.
+      expect(after, said()).toEqual(
+        Array.from({ length: after.length }, (_, i) => n + 1 + i),
+      );
+      expect(after.length, said()).toBeGreaterThanOrEqual(10);
+      // From the stand on, what a stalled playing video fires: no pause,
+      // no seek (the hold's own play and playing came before it).
+      const events = await h.ev<string[]>("events");
+      const media = ["waiting", "canplay", "playing", "pause", "seeking"];
+      expect(
+        events
+          .slice(events.indexOf("waiting"))
+          .filter((e) => media.includes(e) || e === "seeked"),
+        JSON.stringify(events),
+      ).toEqual(["waiting", "canplay", "playing"]);
+    } finally {
+      openGate();
       await h.page.close();
     }
   });

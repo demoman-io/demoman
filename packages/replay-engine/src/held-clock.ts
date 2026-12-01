@@ -505,8 +505,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // document counts its keys from 1 again, and the clock keeps every
   // document's records of one take apart by it.
   let doc = null;
-  // The clock before a loop wraps: the clock's start plus held time.
-  const runAt = (e, v) => e.t0 + (e.run ? ((v - e.v0) * e.rate) / 1000 : 0);
+  // The clock before a loop wraps: the clock's start plus held time. One
+  // standing short of data (stand) is stopped where it is.
+  const runAt = (e, v) => e.t0 + (e.run && !e.stood ? ((v - e.v0) * e.rate) / 1000 : 0);
   // Where the page's clock stands: what its currentTime reads.
   const clockAt = (e, v) => {
     const t = Math.max(0, runAt(e, v));
@@ -565,8 +566,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (t === "canplay" || t === "canplaythrough") {
       const heard = can.get(m) ?? new Set();
       can.set(m, heard);
-      // When a held video says waiting (short of data), the canplay after
-      // it is the page's: clear t from heard there.
+      // A held video's canplay after it stood short of data is fired by
+      // this script (stand), on held time.
       if (!heard.has(t) || !heldOf(m)) return void heard.add(t);
       return ev.stopImmediatePropagation();
     }
@@ -749,7 +750,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       e.seekStage = 0;
       fire(m, "timeupdate", "seeked");
     }
-    if (!e.run) return;
+    // Standing short of data, its position does not move: no timeupdate.
+    if (!e.run || e.stood) return;
     const d = m.duration;
     const t = runAt(e, v);
     if (m.loop) {
@@ -817,7 +819,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     else if (m.readyState < 3) later(() => fire(m, "playing"));
     // A paused one's pause fires nothing, so from here every event is ours.
     Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState });
-    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [] });
+    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [], stood: false });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
     // pause whose callbacks have not run: its first seek waits for one of
@@ -855,6 +857,19 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     own.frame.call(m, seen);
     return "held";
   };
+  // Short of data (spec §4): a held video stands on its last frame, its
+  // clock stopped at the time its unshown seek wants, as a playing video
+  // stalls; that seek is kept, and shows once the data comes. The page hears
+  // waiting, then canplay (and playing) when it goes on, on held time.
+  const stand = (e, on) => {
+    if (e.stood === on) return;
+    anchor(e, on ? { stood: true, t0: e.target - 0.001 } : { stood: false });
+    const m = e.el;
+    if (on) { if (e.run) later(() => fire(m, "waiting")); }
+    else later(() => (e.run ? fire(m, "canplay", "playing") : fire(m, "canplay")));
+  };
+  // Its file still downloading (NETWORK_LOADING).
+  const loading = (m) => m.networkState === 2;
   const drawn = (m) => {
     if (!m.checkVisibility()) return false;
     const r = m.getBoundingClientRect();
@@ -867,6 +882,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(m);
       if (!e || !e.settled || !drawn(m)) continue;
       e.at = v;
+      // A seek no frame showed by the clock's budget while its file still
+      // downloads (the clock did not let it go): short of data.
+      if (e.target !== null && e.landed === null && loading(m)) stand(e, true);
       // Inside the frame: a hair before its start lands on the one before.
       const target = mediaAt(e, v) + 0.001;
       // The time it already shows (a stopped clock): a seek to the time
@@ -874,6 +892,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       // callback), and the picture is already the one wanted. A microsecond
       // is under what Chrome's media time resolves.
       if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
+      // The time already sought and not yet shown (a stand): written again,
+      // the same frame's seek would start over.
+      if (e.landed === null && e.target !== null && Math.abs(target - e.target) < 1e-6) continue;
       // Written over a seek not confirmed (never landed: a frame taken
       // again, a video drawn at its seek and not at its check, one short of
       // data; or landed where a stale frame could stand): that seek's frame
@@ -903,17 +924,18 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // a write follows the last one's landing (or, at the hold's start, one of
   // Chrome's animation frames).
   // Answers, of the held videos drawn: \`waiting\` for this frame's seek
-  // (\`short\` of them with too little data to show it), \`landed\` on it,
-  // and \`unconfirmed\`: not sought for this frame (its hold's first seek
-  // still waits on an animation frame, or it was drawn only after the
-  // seek), or landed where a stale seek's frame could stand, so its picture
-  // is not confirmed (spec §7). \`seen\`: for each waiting one,
-  // the media time it shows (null: none since the hold) and the held media
-  // time wanted.
+  // (\`short\` of them with too little data to show it, \`loading\` with
+  // their file still downloading), \`landed\` on it, and \`unconfirmed\`:
+  // not sought for this frame (its hold's first seek still waits on an
+  // animation frame, or it was drawn only after the seek), or landed where
+  // a stale seek's frame could stand, so its picture is not confirmed (spec
+  // §7). \`seen\`: for each waiting one, the media time it shows (null: none
+  // since the hold) and the held media time wanted.
   const videosLanded = (v) => {
     now = Math.max(now, v);
     const waiting = [];
     const short = [];
+    const loads = [];
     const landed = [];
     const unconfirmed = [];
     const seen = {};
@@ -937,14 +959,34 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         e.sure = m <= e.target && !e.stale.some((s) => m <= s && s < e.target);
         if (e.sure) e.stale = [];
         (e.sure ? landed : unconfirmed).push(e.key);
+        stand(e, false);
       }
       else {
         waiting.push(e.key);
         seen[e.key] = [e.last, e.target - 0.001];
-        if (own.ready.call(m) < 2) short.push(e.key);
+        // Short of data: its file still downloads and Chrome's buffered
+        // ranges do not reach the seek's target, or it stands already.
+        // readyState cannot tell: every seek holds it at 1 until it lands,
+        // the data there or not (measured 2026-12-01,
+        // .superpowers/held-videos/probes/held-probe-video-short.mjs). A
+        // clip downloading ahead of where it plays has its target buffered,
+        // and its seek lands as any other: neither held nor paced. buffered
+        // is Chrome's estimate (bytes spread evenly over the length), so a
+        // target it reads as there may not be: the clock's budget runs out
+        // on that one, and a file still downloading stands then (seekVideos).
+        if (loading(m)) {
+          loads.push(e.key);
+          let there = false;
+          const b = m.buffered;
+          for (let i = 0; i < b.length; i++) if (b.start(i) <= e.target && e.target <= b.end(i)) there = true;
+          if (e.stood || !there) {
+            short.push(e.key);
+            stand(e, true);
+          }
+        }
       }
     }
-    return { waiting, short, landed, unconfirmed, seen };
+    return { waiting, short, loading: loads, landed, unconfirmed, seen };
   };
   // Answers the keys it let go: one no longer held is not.
   const releaseVideos = (keys, v, why) => {
@@ -1031,7 +1073,8 @@ export interface HeldClock extends Clock {
   hold(startEpochMs: number): Promise<void>;
   /** Every frame captured so far is handed here, in order. */
   onFrame(listener: (frame: HeldFrame) => Promise<void>): void;
-  /** Source-ms stretches spent waiting on the server. */
+  /** Source-ms stretches spent waiting on the server, a held video's data
+   *  too (`GET <its name>`, spec §4). */
   networkSpans(): { startMs: number; endMs: number; label: string }[];
   /** Page animations the pin could not hold, at the held time first seen. */
   unpinned(): { atMs: number; what: string }[];
@@ -1251,6 +1294,32 @@ export function createHeldClock(deps: {
     Omit<HeldVideo, "seekMs" | "waitedMs"> & { seeks: number[] }
   >();
   const released: { atMs: number; what: string }[] = [];
+  /** The stretch a held video short of data stands in (spec §4), from the
+   *  first frame it was short on; null while none is. */
+  let stand: (typeof spans)[number] | null = null;
+  /** Each frame's held videos short of data: waited for as the server is,
+   *  the grants paced to real time (`grant`) and the held time a network
+   *  span naming each one's request, from the first short frame to the
+   *  first that is not. One open at this frame (a server's stretch) takes
+   *  their names, as `owedPaid` merges; one of their own is the stretch
+   *  from here, so a server's wait that begins during it goes on in it. */
+  const standFor = (keys: string[]) => {
+    if (keys.length === 0) {
+      if (stand !== null) stand.endMs = Math.max(stand.endMs, held);
+      stand = null;
+      return;
+    }
+    if (stand === null) {
+      if (span?.endMs === held) stand = span;
+      else {
+        stand = span = { startMs: held, endMs: held, labels: new Set() };
+        spans.push(stand);
+        stretchFrom = { real: realNow(), held };
+      }
+    }
+    stand.endMs = held;
+    for (const k of keys) stand.labels.add(`GET ${videoOf(k).name}`);
+  };
   const videoOf = (key: string) => {
     const v = videos.get(key) ?? {
       name: "a video",
@@ -1284,8 +1353,9 @@ export function createHeldClock(deps: {
     if (startEpochMs === null) throw new Error("grant before hold");
     // A video plays on Chrome's real clock, and autoplay starts only once its
     // download keeps up with page time: ahead of real time, one stood on its
-    // first frame. While the pin sees one playing or waiting to, no grant ends
-    // ahead of real time, as Chrome paces a page without the held switches.
+    // first frame. While the pin sees one playing or waiting to, or a held
+    // one stands short of data (`standFor`), no grant ends ahead of real
+    // time, as Chrome paces a page without the held switches.
     // Real time the clock fell behind (a slow capture, the walk's own work)
     // is skipped once, not caught up: grants with no wait would play the
     // video in slow motion until held time caught up.
@@ -1331,7 +1401,9 @@ export function createHeldClock(deps: {
       : `${Math.round(t - takeFrom)} ms of the recording`;
   /** Waits, page time held, for each held video sought for this frame to
    *  show it, and lets go one that has not within `VIDEO_SEEK_WAIT_MS`
-   *  (spec §5, §6). Polled on real time: every read answers at once, so
+   *  (spec §5, §6), unless its download still runs: that one is short of
+   *  data, as is one the page reads short at once (spec §4), and stands
+   *  (`standFor`). Polled on real time: every read answers at once, so
    *  none comes near `answered`'s bound, and no grant is open. Answers
    *  what the frame confirmed, counted once the frame is filed: a frame
    *  taken again is not in the video. */
@@ -1362,17 +1434,22 @@ export function createHeldClock(deps: {
       )) as {
         waiting?: unknown;
         short?: unknown;
+        loading?: unknown;
         landed?: unknown;
         unconfirmed?: unknown;
         seen?: unknown;
       } | null;
       // A document with no hold: the page navigated since its pin, and
       // the videos it held went with it.
-      if (a === null) return commit;
-      const { waiting, short, landed, unconfirmed, seen } = a;
+      if (a === null) {
+        standFor([]);
+        return commit;
+      }
+      const { waiting, short, loading, landed, unconfirmed, seen } = a;
       if (
         !Array.isArray(waiting) ||
         !Array.isArray(short) ||
+        !Array.isArray(loading) ||
         !Array.isArray(landed) ||
         !Array.isArray(unconfirmed) ||
         typeof seen !== "object" ||
@@ -1393,15 +1470,34 @@ export function createHeldClock(deps: {
       for (const k of unconfirmed) unsure.add(String(k));
       for (const k of landed.map(String))
         if (!landedAt.has(k)) landedAt.set(k, at - grantEnd);
-      if (waiting.length === 0) return commit;
+      if (waiting.length === 0) {
+        standFor([]);
+        return commit;
+      }
+      const keys = waiting.map(String);
+      // Every one still waiting is short of data: it stands on its last
+      // frame, its frame not confirmed (its picture is the one before, and
+      // the seek it waits on may show between this look and the capture),
+      // and its data is waited for on real time, as the server's is.
+      if (keys.every((k) => short.includes(k))) {
+        for (const k of keys) unsure.add(k);
+        standFor(keys);
+        return commit;
+      }
       if (at - grantEnd < VIDEO_SEEK_WAIT_MS) {
         await wait(VIDEO_POLL_MS);
         continue;
       }
-      for (const k of waiting.map(String)) {
+      const stood: string[] = [];
+      for (const k of keys) {
         unsure.add(k);
-        // Short of data: not this machine's to let go (it waits for data).
-        if (short.includes(k)) continue;
+        // Its download still runs: short of data where Chrome's estimate
+        // read it there, which is the server's, not this machine's to let
+        // go. It stands from the next frame's seek on.
+        if (loading.includes(k)) {
+          stood.push(k);
+          continue;
+        }
         const v = videoOf(k);
         const [showed, wanted] = shows[k] as [unknown, number];
         const late = `a video (${v.name}) did not show the frame for ${takeTime(held)} within ${VIDEO_SEEK_WAIT_MS / 1000} s of its seek (it showed ${typeof showed === "number" ? `${showed.toFixed(3)} s` : "no frame"}, wanted ${wanted.toFixed(3)} s)`;
@@ -1422,6 +1518,7 @@ export function createHeldClock(deps: {
             what: `${late}, and was no longer held when it was to be let go`,
           });
       }
+      standFor(stood);
       return commit;
     }
   };
@@ -1695,6 +1792,7 @@ export function createHeldClock(deps: {
     if (fatal !== null) throw fatal;
     // Before the pin, as a browser runs a frame's video callbacks before its
     // animation frames: a page drawing the video in one sees this frame's.
+    if (!holding) standFor([]);
     const confirmed = holding
       ? await landVideos(retake)
       : (_: boolean) => undefined;
@@ -1738,8 +1836,9 @@ export function createHeldClock(deps: {
           why: r.why,
           fromMs: r.fromMs,
         });
-    // From where it was first seen: the pace is counted from there.
-    if (pinned.video !== true) videoFrom = null;
+    // From where it was first seen: the pace is counted from there. A held
+    // video standing short of data paces the take too, as the server does.
+    if (pinned.video !== true && stand === null) videoFrom = null;
     else videoFrom ??= { real: realNow(), held };
     let shot: Awaited<ReturnType<typeof deps.capture>>;
     try {
