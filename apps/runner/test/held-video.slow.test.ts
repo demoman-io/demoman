@@ -1,0 +1,488 @@
+// Slow tier: records pages that play a video, held, and reads the picture.
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { HELD_FRAME_MS } from "@demoman/replay-engine";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { listenOnLoopback } from "../src/loopback.js";
+import { pageFrames, type Recorded, record } from "./held-record.js";
+
+/**
+ * Held videos on the picture (spec "Testing"): a page's plain-file video
+ * follows the held clock, a frame at a time, and each output frame shows the
+ * clip's frame for that frame's held time. The clips burn their own frame
+ * number in as a barcode (replay-engine's `test/fixtures/barcode-6s-*.webm`:
+ * 384x48, 8 bars, bar b white when bit b of the frame number is set; the
+ * replay-engine integration lane asserts that of each clip), read here off
+ * the recording's decoded page frames.
+ */
+
+/** The clip's frames in one loop (6 s at 30 fps). */
+const LOOP = 180;
+const clipFile = (name: string) =>
+  readFileSync(
+    fileURLToPath(
+      new URL(
+        `../../../packages/replay-engine/test/fixtures/${name}`,
+        import.meta.url,
+      ),
+    ),
+  );
+const CLIPS = new Map(
+  [
+    "barcode-6s-gop2s.webm",
+    "barcode-6s-gop5s.webm",
+    "barcode-6s-noisy.webm",
+  ].map((n) => [n, clipFile(n)]),
+);
+
+/** A clip at /gated/<name> is served up to GATE_BYTES at once and the rest
+ *  only once the gate opens: two of the 32 KB blocks Chrome hands a clip's
+ *  data over in, as the replay-engine integration lane's gated server. */
+const GATE_BYTES = 65_536;
+/** Real ms the server holds the rest back once the page hears its video
+ *  wait (`/open`): a server slow past that point, long enough to stand
+ *  on for many frames (a stand paces to real time). */
+const STAND_MS = 1500;
+let gated: (() => void)[] = [];
+let gateOpen = false;
+const openGate = () => {
+  gateOpen = true;
+  for (const send of gated.splice(0)) send();
+};
+
+/** A page with `videos` and the controls the steps use, on white: where no
+ *  clip is drawn the barcode reads 255. `tall`: 3200px, a button at 2600 and
+ *  one beside the clip, at the top, to scroll back with. */
+const page = (
+  videos: string,
+  tall = false,
+) => `<!doctype html><meta charset=utf-8><link rel=icon href="data:,">
+<style>
+body{margin:0;background:#fff;height:${tall ? 3200 : 800}px}
+video{position:absolute;width:384px;height:48px}
+button,input{position:absolute;width:160px;height:40px;font:16px monospace;background:#eee;border:1px solid #888;outline:none}
+</style>
+${videos}
+<button id=a style="left:40px;top:200px">A</button>
+<input id=name aria-label=Name style="left:240px;top:200px">
+<button id=b style="left:440px;top:200px">B</button>
+${tall ? '<button id=far style="left:40px;top:2600px">Far</button><button id=top style="left:400px;top:0">Top</button>' : ""}`;
+
+const loop = (src: string, extra = "") =>
+  `<video id=v src="/${src}" muted autoplay loop ${extra} style="left:0;top:0"></video>`;
+
+const PAGES: Record<string, string> = {
+  "/gop2s": page(loop("barcode-6s-gop2s.webm")),
+  "/gop5s": page(loop("barcode-6s-gop5s.webm")),
+  "/scroll": page(loop("barcode-6s-gop2s.webm"), true),
+  // The held one at 0,0; a controls video and a file that is no video
+  // beside it.
+  "/mixed": page(
+    `${loop("barcode-6s-gop2s.webm")}
+<video src="/barcode-6s-gop5s.webm" muted autoplay loop controls style="left:0;top:300px;width:384px;height:216px"></video>
+<video src="/bad.webm" muted autoplay loop style="left:400px;top:300px"></video>`,
+  ),
+  // The first click adds the clip, and the page asks for /open when it
+  // first hears it wait: the noisy clip's first GATE_BYTES hold about its
+  // first 8 frames (seen 2026-12-01), so it stands in the take. Present at
+  // load, it stood and went on before the take began.
+  "/slow": page(
+    `<script>document.addEventListener("click", (e) => {
+  if (e.target.id !== "a" || document.getElementById("v")) return;
+  document.body.insertAdjacentHTML("afterbegin", '${loop("gated/barcode-6s-noisy.webm")}');
+  document.getElementById("v").addEventListener("waiting", () => fetch("/open"), { once: true });
+});</script>`,
+  ),
+};
+
+/** A click, a field typed in, a long pause and a click: over 7 s, so a
+ *  6 s loop wraps at least once. */
+const STEPS = [
+  { do: "click", on: { stableId: "a" }, zoom: false },
+  { do: "type", into: { stableId: "name" }, text: "held" },
+  { do: "pause", ms: 6000 },
+  { do: "click", on: { stableId: "b" }, zoom: false },
+];
+
+let home: string;
+let server: Server;
+let url: string;
+/** Every clip request the server saw, by path and range. */
+const asked: string[] = [];
+const was = process.env.DEMOMAN_HELD_CLOCK;
+
+beforeAll(async () => {
+  process.env.DEMOMAN_HELD_CLOCK = "1";
+  home = await mkdtemp(join(tmpdir(), "demoman-held-video-"));
+  server = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    const html = PAGES[path];
+    if (html !== undefined) {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(html);
+      return;
+    }
+    if (path === "/open") {
+      setTimeout(openGate, STAND_MS);
+      res.writeHead(204).end();
+      return;
+    }
+    // Text served as a clip: Chrome cannot decode it, on any machine.
+    if (path === "/bad.webm") {
+      res.writeHead(200, { "content-type": "video/webm" });
+      res.end("this is not a video ".repeat(50));
+      return;
+    }
+    const gate = path.startsWith("/gated/");
+    const name = path.slice(gate ? 7 : 1);
+    const bytes = CLIPS.get(name);
+    if (bytes === undefined) {
+      res.writeHead(404).end();
+      return;
+    }
+    asked.push(`${path} ${req.headers.range ?? "(no range)"}`);
+    // Chromium seeks a video only through byte ranges; without them
+    // currentTime never leaves 0.
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    const start = m?.[1] ? Number(m[1]) : 0;
+    const end = m?.[2] ? Number(m[2]) : bytes.length - 1;
+    res.writeHead(m ? 206 : 200, {
+      "content-type": "video/webm",
+      "accept-ranges": "bytes",
+      ...(m && { "content-range": `bytes ${start}-${end}/${bytes.length}` }),
+      "content-length": end - start + 1,
+      "cache-control": "no-store",
+    });
+    if (!gate || gateOpen) {
+      res.end(bytes.subarray(start, end + 1));
+      return;
+    }
+    if (start < GATE_BYTES)
+      res.write(bytes.subarray(start, Math.min(GATE_BYTES, end + 1)));
+    gated.push(() =>
+      res.end(bytes.subarray(Math.max(start, GATE_BYTES), end + 1)),
+    );
+  });
+  url = (await listenOnLoopback(server)).replace(/\/$/, "");
+}, 30_000);
+
+afterAll(async () => {
+  if (was === undefined) delete process.env.DEMOMAN_HELD_CLOCK;
+  else process.env.DEMOMAN_HELD_CLOCK = was;
+  openGate();
+  server.close();
+  await rm(home, { recursive: true, force: true });
+});
+
+/** Each captured page frame's source ms and the frame number its barcode
+ *  shows: the clip at 0,0, 384x48 of the 1280x800 viewport, read as 8x1,
+ *  a cell over 128 a set bit. -1 where the crop is no clean barcode (a cell
+ *  between 64 and 192: the clip part-scrolled, or not there). */
+async function numbers(r: Recorded): Promise<{ ms: number; n: number }[]> {
+  const frames = await pageFrames(r, [0, 0, 384 / 1280, 48 / 800], {
+    width: 8,
+    height: 1,
+  });
+  return frames.map((f) => {
+    const cells = [...Buffer.from(f.grey, "base64")];
+    let n = 0;
+    cells.forEach((c, b) => {
+      if (c > 128) n |= 1 << b;
+    });
+    const clean = cells.length === 8 && cells.every((c) => c < 64 || c > 192);
+    return { ms: f.ms, n: clean ? n : -1 };
+  });
+}
+
+const mod = (x: number, m: number) => ((x % m) + m) % m;
+/** The clip's frame number less the frame's held frame index, mod the loop:
+ *  one value over a take whose clip follows held time. Only frames that show
+ *  the clip (not -1, nor 255: the white page). */
+const offsets = (frames: { ms: number; n: number }[]) =>
+  frames
+    .filter((f) => f.n >= 0 && f.n < LOOP)
+    .map((f) => ({
+      ...f,
+      c: mod(f.n - Math.round(f.ms / HELD_FRAME_MS), LOOP),
+    }));
+/** The most common offset. */
+const commonOffset = (os: { c: number }[]) => {
+  const count = new Map<number, number>();
+  for (const o of os) count.set(o.c, (count.get(o.c) ?? 0) + 1);
+  return [...count].sort((x, y) => y[1] - x[1])[0]?.[0] ?? Number.NaN;
+};
+/** Frames whose number moved on from the frame before. */
+const changes = (frames: { n: number }[]) =>
+  frames.filter((f, i) => i > 0 && f.n !== frames[i - 1]?.n).length;
+
+const heldVideo = (r: Recorded, name: string) =>
+  r.bundle.heldVideos?.find((v) => v.name === name);
+/** The take's evidence, for every failure message. */
+const said = (r: Recorded, frames: { ms: number; n: number }[], more = {}) =>
+  JSON.stringify({
+    heldVideos: r.bundle.heldVideos,
+    degradations: r.bundle.degradations.map((d) => [d.kind, d.note]),
+    network: r.bundle.networkSpans,
+    realMs: r.realMs,
+    spans: r.bundle.motionSpans.map((s) => [s.startMs, s.endMs]),
+    ...more,
+    frames: frames.map((f) => [Math.round(f.ms), f.n]),
+  });
+
+/** A held loop's take, read: every frame that shows the clip shows the one
+ *  for its held time (one offset), across the loop's wrap; and the premises
+ *  that make that mean something. */
+async function expectHeldLoop(r: Recorded, clip: string) {
+  const frames = await numbers(r);
+  const os = offsets(frames);
+  const c = commonOffset(os);
+  const takeMs = Math.max(...frames.map((f) => f.ms));
+  const s = said(r, frames, {
+    c,
+    takeMs,
+    off: os.filter((o) => o.c !== c).map((o) => [Math.round(o.ms), o.n]),
+  });
+  // Premise: the take is longer than a loop, the clip is on screen for most
+  // of it, and its number moves on nearly every frame: a stuck picture
+  // would hold one offset only while it stood.
+  expect(takeMs, s).toBeGreaterThan(7000);
+  expect(os.length, s).toBeGreaterThan(LOOP);
+  expect(changes(os), s).toBeGreaterThanOrEqual(0.9 * (os.length - 1));
+  expect(
+    os.filter((o) => o.c !== c).map((o) => [Math.round(o.ms), o.n]),
+    s,
+  ).toEqual([]);
+  // Held, every frame confirmed, and never let go.
+  expect(heldVideo(r, clip), s).toMatchObject({ held: true, unconfirmed: 0 });
+  expect(
+    r.bundle.degradations.filter(
+      (d) =>
+        d.kind === "videoReleased" ||
+        d.kind === "videoUnconfirmed" ||
+        (d.kind === "animationUnpinned" && d.note.includes(clip)),
+    ),
+    s,
+  ).toEqual([]);
+  return { frames, c, s };
+}
+
+/** One recording and its read took 14-30 s here (2026-12-01: a walk of
+ *  14 s, a mux of 3 s); with every CDP command held 40 ms, 117 s. CI is about
+ *  5x slower. */
+const ONE_MS = 240_000;
+
+describe("a held loop", () => {
+  let normal: Recorded;
+  beforeAll(async () => {
+    normal = await record(home, `${url}/gop2s`, STEPS);
+  }, ONE_MS);
+
+  // Red when the clock does not seek its videos each frame (held-clock.ts
+  // `grant` without SEEK_VIDEOS): the paused clip then stands on the frame
+  // the hold began on, and the premise that its number moves fails.
+  it("records a held loop's frames at their held time", async () => {
+    const { s } = await expectHeldLoop(normal, "barcode-6s-gop2s.webm");
+    // On a fast machine holding costs less than half the recording (no cost
+    // line), and the clip is never waited on as the network.
+    expect(
+      normal.bundle.degradations.filter((d) => d.kind === "videoHoldSlow"),
+      s,
+    ).toEqual([]);
+    expect(normal.bundle.networkSpans ?? [], s).toEqual([]);
+  }, 60_000);
+
+  // Spec "Same twice, and under load". Red when a held frame's picture
+  // depends on how fast the machine answered: a seek judged landed before
+  // its frame showed, or a frame filed at the time it was taken.
+  it(
+    "records the same loop twice, once under load",
+    async () => {
+      const lagged = await record(
+        home,
+        `${url}/gop2s`,
+        STEPS,
+        {},
+        // Every CDP command held 40 ms (`lag.ts`): a slow machine.
+        40,
+      );
+      const one = (await numbers(normal)).filter((f) => f.n >= 0);
+      const two = (await numbers(lagged)).filter((f) => f.n >= 0);
+      const key = (fs: { ms: number; n: number }[]) =>
+        fs.map((f) => `${Math.round(f.ms / HELD_FRAME_MS)}:${f.n}`);
+      const s = JSON.stringify({
+        realMs: [normal.realMs, lagged.realMs],
+        lagged: said(lagged, two),
+        normal: said(normal, one),
+      });
+      // Premise: the lag slowed the machine (the slowed walk took longer in
+      // real time), and both show the clip on most frames.
+      expect(lagged.realMs, s).toBeGreaterThan(normal.realMs);
+      expect(one.length, s).toBeGreaterThan(LOOP);
+      const a = key(one);
+      const b = key(two);
+      expect(
+        a.flatMap((x, i) => (x === b[i] ? [] : [`${x} against ${b[i]}`])),
+        s,
+      ).toEqual([]);
+      expect(b.length, s).toBe(a.length);
+    },
+    // The lagged recording: 127 s here, so about 640 s on CI.
+    4 * ONE_MS,
+  );
+});
+
+describe("a held video", () => {
+  // Red as the loop's: a seek that decodes from a keyframe 5 s back takes
+  // longer than one 2 s back (130 against 64 ms a frame, spec "What was
+  // measured"), so a clock that captured before the seek landed would show
+  // the frame before here first.
+  it(
+    "holds a clip with a keyframe every 5 s",
+    async () => {
+      const r = await record(home, `${url}/gop5s`, STEPS);
+      await expectHeldLoop(r, "barcode-6s-gop5s.webm");
+    },
+    ONE_MS,
+  );
+
+  // Red when a video off screen is still sought (the walk pays for seeks
+  // nobody sees) or, on its return, shows where it was left instead of its
+  // held media time: the offset after the return differs from before.
+  it(
+    "holds a loop scrolled away and back",
+    async () => {
+      const r = await record(home, `${url}/scroll`, [
+        { do: "click", on: { stableId: "a" }, zoom: false },
+        { do: "click", on: { stableId: "far" }, zoom: false },
+        { do: "pause", ms: 2000 },
+        { do: "click", on: { stableId: "top" }, zoom: false },
+        { do: "pause", ms: 3000 },
+      ]);
+      const frames = await numbers(r);
+      // Scrolled away, the page stands still (white where the clip was),
+      // so its frames are stills, not in the motion spans: the longest gap
+      // between two frames that show the clip is the time away.
+      const shows = offsets(frames);
+      let cut = 0;
+      for (let i = 1; i < shows.length; i++)
+        if (
+          (shows[i]?.ms ?? 0) - (shows[i - 1]?.ms ?? 0) >
+          (shows[cut]?.ms ?? 0) - (shows[cut - 1]?.ms ?? 0)
+        )
+          cut = i;
+      const before = shows.slice(0, cut);
+      const after = shows.slice(cut);
+      const awayMs = (after[0]?.ms ?? 0) - (before.at(-1)?.ms ?? 0);
+      const c = commonOffset(before);
+      const s = said(r, frames, { c, awayMs });
+      // Premise: away for the 2 s pause and more, and the clip on screen for
+      // a second before and after.
+      expect(awayMs, s).toBeGreaterThanOrEqual(2000);
+      expect(before.length, s).toBeGreaterThanOrEqual(30);
+      expect(after.length, s).toBeGreaterThanOrEqual(30);
+      expect(changes(after), s).toBeGreaterThanOrEqual(
+        0.9 * (after.length - 1),
+      );
+      // Every frame before and after shows its held time's frame: one offset.
+      expect(
+        [...before, ...after]
+          .filter((o) => o.c !== c)
+          .map((o) => [Math.round(o.ms), o.n]),
+        s,
+      ).toEqual([]);
+      expect(heldVideo(r, "barcode-6s-gop2s.webm"), s).toMatchObject({
+        held: true,
+        unconfirmed: 0,
+      });
+    },
+    ONE_MS,
+  );
+
+  // Red when a controls video or one that cannot play is held, or skipped
+  // unsaid (spec §1 and "Every failure path"), or when one the clock
+  // cannot hold stops it holding the others.
+  it(
+    "says a controls video and a clip it cannot play, and records the rest",
+    async () => {
+      const r = await record(home, `${url}/mixed`, STEPS);
+      const frames = await numbers(r);
+      const s = said(r, frames);
+      const unpinned = r.bundle.degradations
+        .filter((d) => d.kind === "animationUnpinned")
+        .map((d) => d.note);
+      const controls = heldVideo(r, "barcode-6s-gop5s.webm");
+      const bad = heldVideo(r, "bad.webm");
+      expect(controls, s).toMatchObject({
+        held: false,
+        why: "a video has the browser's own controls, which would show it paused: it was not held",
+      });
+      expect(bad?.held, s).toBe(false);
+      expect(bad?.why, s).toMatch(
+        /^a video could not be played on this machine \(.+\), so the video shows none of it$/,
+      );
+      // Each said in the report, as today's own-clock clause.
+      expect(unpinned, s).toContain(controls?.why);
+      expect(unpinned, s).toContain(bad?.why);
+      expect(r.report.frames.degradations, s).toContain("animationUnpinned");
+      // The rest: the loop at 0,0 is held, on its held time.
+      await expectHeldLoop(r, "barcode-6s-gop2s.webm");
+    },
+    ONE_MS,
+  );
+
+  // Spec §4. Red when a held clip short of data is let go (videoReleased)
+  // instead of standing as a server wait, or when the clock runs on while
+  // it stands (its number after the stand skips ahead).
+  it(
+    "waits for a slow clip as on the server",
+    async () => {
+      gated = [];
+      gateOpen = false;
+      const r = await record(home, `${url}/slow`, STEPS);
+      const frames = await numbers(r);
+      const clip = frames.filter((f) => f.n >= 0 && f.n < LOOP);
+      // The longest time on one number: the stand. A picture that stands
+      // still is filed as a still, not in the motion spans, so it is timed
+      // from its first frame to the first frame after it.
+      let at = 0;
+      let len = 0;
+      let stoodMs = 0;
+      for (let i = 0, j = 0; i < clip.length; i = j) {
+        for (j = i + 1; j < clip.length && clip[j]?.n === clip[i]?.n; j++);
+        const ms = (clip[j]?.ms ?? 0) - (clip[i]?.ms ?? 0);
+        if (ms > stoodMs) [at, len, stoodMs] = [i, j - i, ms];
+      }
+      const stoodOn = clip[at]?.n ?? -1;
+      const s = said(r, frames, { stoodOn, stoodMs, gateOpen });
+      // Premise: the server held the rest back, the page heard its video
+      // wait (the gate opened from `/open`), and the picture stood on one
+      // number for at least 20 frames (STAND_MS is 45 frames of real time).
+      expect(gateOpen, s).toBe(true);
+      expect(stoodMs, s).toBeGreaterThanOrEqual(20 * HELD_FRAME_MS);
+      // It went on from where it stood: the next number, then one a frame.
+      expect(
+        clip.slice(at + len, at + len + 30).map((f) => f.n),
+        s,
+      ).toEqual(Array.from({ length: 30 }, (_, i) => (stoodOn + 1 + i) % LOOP));
+      // The take says it waited on the clip's request, and never let it go.
+      expect(
+        (r.bundle.networkSpans ?? []).filter((n) =>
+          n.label.includes("GET barcode-6s-noisy.webm"),
+        ),
+        s,
+      ).not.toEqual([]);
+      expect(
+        r.bundle.degradations.filter((d) => d.kind === "videoReleased"),
+        s,
+      ).toEqual([]);
+      expect(heldVideo(r, "barcode-6s-noisy.webm"), s).toMatchObject({
+        held: true,
+      });
+    },
+    ONE_MS,
+  );
+});
