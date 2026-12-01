@@ -274,6 +274,13 @@ async function heldPage(name: string, html: string, before?: string) {
   return { page, ev, frame, until };
 }
 
+/** A page script that logs `#v`'s media events in `events` (a test pushes
+ *  its own markers there too). */
+const LOG_EVENTS = `const v = document.getElementById('v');
+window.events = [];
+for (const type of ["abort", "canplay", "canplaythrough", "durationchange", "emptied", "ended", "error", "loadeddata", "loadedmetadata", "loadstart", "pause", "play", "playing", "progress", "ratechange", "seeked", "seeking", "stalled", "suspend", "timeupdate", "volumechange", "waiting"])
+  v.addEventListener(type, () => events.push(type));`;
+
 const loopPage = (clip: string, script = "") =>
   `<!doctype html><body style="margin:0"><video id="v" src="/${clip}" muted autoplay loop width="384" height="48"></video><script>${script}</script>`;
 
@@ -805,6 +812,16 @@ requestAnimationFrame(each);`,
         events.filter((e) => e === "seeking" || e === "seeked"),
         said,
       ).toEqual([]);
+      // Nothing else on held time: a stray waiting, play or playing each
+      // frame would show here. A first canplay or canplaythrough may (its
+      // data arriving during the hold; counted once above).
+      expect(
+        events.filter(
+          (e) =>
+            e !== "timeupdate" && e !== "canplay" && e !== "canplaythrough",
+        ),
+        said,
+      ).toEqual([]);
       const updates = events.filter((e) => e === "timeupdate").length;
       expect(Math.abs(updates - 15), said).toBeLessThanOrEqual(1);
       expect(
@@ -945,29 +962,224 @@ v.requestVideoFrameCallback(each);`,
   // A page that sets a held video's src to the same address reloads it:
   // Chrome starts it from its start, and the page's play() that follows
   // plays it. Red if the hold keeps the element (its play() swallowed, the
-  // clock running on from before the reload).
-  it("starts a reloaded source afresh", async () => {
-    const h = await heldPage("reload", loopPage("barcode-6s-gop2s.webm"));
+  // clock running on from before the reload): for the property, the src
+  // setter's; for the attribute, which no setter sees, heldOf's
+  // readyState check.
+  for (const [how, set] of [
+    ["its src", "v.src = v.src"],
+    ["its src attribute", "v.setAttribute('src', v.getAttribute('src'))"],
+  ] as const)
+    it(`starts a reloaded source afresh (${how})`, async () => {
+      const h = await heldPage(
+        `reload-${how.length}`,
+        loopPage("barcode-6s-gop2s.webm"),
+      );
+      try {
+        await h.until((p) => p.holding, "the clip held");
+        for (let k = 0; k < 60; k++) await h.frame();
+        const before = await readNumber(h.page);
+        await h.ev(
+          `(() => { const v = document.getElementById('v'); ${set}; void v.play(); })()`,
+        );
+        await h.until((p) => !p.holding, "the reload let go");
+        const seen = await h.until((p) => p.holding, "the reloaded clip held");
+        expect(seen.at(-1)?.videos).toHaveLength(1);
+        const nums = [await readNumber(h.page)];
+        for (let k = 0; k < 10; k++) {
+          await h.frame();
+          nums.push(await readNumber(h.page));
+        }
+        const said = JSON.stringify({ before, nums });
+        // Premise: 60 frames in, the picture was well past the start.
+        expect(before, said).toBeGreaterThan(30);
+        expect(nums[0], said).toBeLessThan(before);
+        expect([...offsets(nums)], said).toHaveLength(1);
+      } finally {
+        await h.page.close();
+      }
+    });
+
+  /** The events a page logged from `marker` to the next marker. */
+  const between = (events: string[], marker: string) => {
+    const from = events.indexOf(marker);
+    expect(from, `premise: ${marker} in ${JSON.stringify(events)}`).not.toBe(
+      -1,
+    );
+    const rest = events.slice(from + 1);
+    const to = rest.findIndex((e) => e.startsWith("@"));
+    return to === -1 ? rest : rest.slice(0, to);
+  };
+
+  // Spec §3: the page's own calls fire what a playing video's would, on
+  // held time. Red if pause() fires no timeupdate and pause, a seek no
+  // seeking (pageSeek) or no timeupdate and seeked (tick), or play() no
+  // play and playing, or its promise does not settle after them.
+  it("the page hears its own pause, seek and play", async () => {
+    const h = await heldPage(
+      "own-calls",
+      loopPage("barcode-6s-gop2s.webm", LOG_EVENTS),
+    );
     try {
       await h.until((p) => p.holding, "the clip held");
-      for (let k = 0; k < 60; k++) await h.frame();
-      const before = await readNumber(h.page);
+      await h.frame();
+      await h.ev("events.length = 0");
+      let seeking: boolean | undefined;
+      for (let k = 1; k <= 40; k++) {
+        if (k === 5)
+          await h.ev(
+            "events.push('@pause'); document.getElementById('v').pause()",
+          );
+        if (k === 15)
+          seeking = await h.ev<boolean>(
+            "(() => { events.push('@seek'); const v = document.getElementById('v'); v.currentTime = 4; return v.seeking; })()",
+          );
+        if (k === 25)
+          await h.ev(
+            "events.push('@play'); void document.getElementById('v').play().then(() => events.push('resolved'))",
+          );
+        expect((await h.frame()).holding, `frame ${k}`).toBe(true);
+      }
+      const events = await h.ev<string[]>("events");
+      const said = JSON.stringify(events);
+      expect(between(events, "@pause"), said).toEqual(["timeupdate", "pause"]);
+      expect(seeking, said).toBe(true);
+      expect(between(events, "@seek"), said).toEqual([
+        "seeking",
+        "timeupdate",
+        "seeked",
+      ]);
+      const played = between(events, "@play");
+      expect(played.slice(0, 3), said).toEqual(["play", "playing", "resolved"]);
+      expect(
+        played.slice(3).every((e) => e === "timeupdate"),
+        said,
+      ).toBe(true);
+      expect(await h.ev("document.getElementById('v').seeking")).toBe(false);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A clip that does not loop ends on held time as a playing one does:
+  // timeupdate, pause, ended, then paused and ended read true. Red if the
+  // tick's end fires nothing, or the clock runs on.
+  it("ends a clip that does not loop on held time", async () => {
+    const h = await heldPage(
+      "ends",
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted autoplay width="384" height="48"></video><script>${LOG_EVENTS}</script>`,
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      await h.frame();
       await h.ev(
-        "(() => { const v = document.getElementById('v'); v.src = v.src; void v.play(); })()",
+        "events.length = 0; events.push('@seek'); document.getElementById('v').currentTime = 5.8",
       );
-      await h.until((p) => !p.holding, "the reload let go");
-      const seen = await h.until((p) => p.holding, "the reloaded clip held");
-      expect(seen.at(-1)?.videos).toHaveLength(1);
-      const nums = [await readNumber(h.page)];
-      for (let k = 0; k < 10; k++) {
+      // 0.2 s to its end: six frames, and nine more.
+      for (let k = 1; k <= 15; k++) await h.frame();
+      const events = await h.ev<string[]>("events");
+      const said = JSON.stringify(events);
+      const after = between(events, "@seek");
+      expect(
+        after.filter((e) => e !== "timeupdate"),
+        said,
+      ).toEqual(["seeking", "seeked", "pause", "ended"]);
+      expect(after.slice(-3), said).toEqual(["timeupdate", "pause", "ended"]);
+      const state = await h.ev<{
+        paused: boolean;
+        ended: boolean;
+        t: number;
+        d: number;
+      }>(
+        "(() => { const v = document.getElementById('v'); return { paused: v.paused, ended: v.ended, t: v.currentTime, d: v.duration }; })()",
+      );
+      expect(state, said).toEqual({
+        paused: true,
+        ended: true,
+        t: state.d,
+        d: state.d,
+      });
+      expect(await readNumber(h.page)).toBe(179);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A loop's restart is a seek to its start, once. Red if the tick's wrap
+  // fires nothing, or fires on more than the one frame that crosses it.
+  it("says a loop's restart once", async () => {
+    const h = await heldPage(
+      "wraps",
+      loopPage("barcode-6s-gop2s.webm", LOG_EVENTS),
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      await h.frame();
+      await h.ev(
+        "events.length = 0; events.push('@seek'); document.getElementById('v').currentTime = 5.8",
+      );
+      const nums: number[] = [];
+      for (let k = 1; k <= 20; k++) {
         await h.frame();
         nums.push(await readNumber(h.page));
       }
-      const said = JSON.stringify({ before, nums });
-      // Premise: 60 frames in, the picture was well past the start.
-      expect(before, said).toBeGreaterThan(30);
-      expect(nums[0], said).toBeLessThan(before);
-      expect([...offsets(nums)], said).toHaveLength(1);
+      const events = await h.ev<string[]>("events");
+      const said = JSON.stringify({ events, nums });
+      // Premise: the picture crossed the end once.
+      expect(
+        nums.filter((n, i) => i > 0 && n < (nums[i - 1] ?? 0)),
+        said,
+      ).toHaveLength(1);
+      expect(
+        between(events, "@seek").filter((e) => e !== "timeupdate"),
+        said,
+      ).toEqual(["seeking", "seeked", "seeking", "seeked"]);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A canvas or WebGL loop draws a video only once it has a frame
+  // (readyState 2, HAVE_CURRENT_DATA). Demoman's seek leaves Chrome's at 1
+  // through most grants. Red if a held video reads Chrome's readyState:
+  // the page skips drawing on held frames.
+  it("lets a page that draws only a current frame draw every held frame", async () => {
+    const h = await heldPage(
+      "canvas",
+      loopPage(
+        "barcode-6s-gop2s.webm",
+        `const v = document.getElementById('v');
+const c = document.createElement('canvas');
+c.width = 8;
+c.height = 1;
+document.body.append(c);
+const g = c.getContext('2d', { willReadFrequently: true });
+window.drawn = [];
+const each = () => {
+  if (v.readyState >= 2) {
+    g.drawImage(v, 0, 0, 8, 1);
+    const px = g.getImageData(0, 0, 8, 1).data;
+    let n = 0;
+    for (let b = 0; b < 8; b++) if (px[b * 4] > 128) n |= 1 << b;
+    drawn.push(n);
+  } else drawn.push(-1);
+  requestAnimationFrame(each);
+};
+requestAnimationFrame(each);`,
+      ),
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      await h.ev("drawn.length = 0");
+      const nums: number[] = [];
+      for (let k = 1; k <= 60; k++) {
+        await h.frame();
+        nums.push(await readNumber(h.page));
+      }
+      const drawn = await h.ev<number[]>("drawn");
+      const said = JSON.stringify({ nums, drawn });
+      // Premise: the picture moves.
+      expect(new Set(nums).size, said).toBeGreaterThan(50);
+      expect(drawn, said).toEqual(nums);
     } finally {
       await h.page.close();
     }

@@ -2330,13 +2330,18 @@ describe("PIN_ANIMATIONS", () => {
       configurable: true,
       enumerable: true,
     });
+    // Chrome's is a getter on the prototype, which the hold reads natively.
+    Object.defineProperty(proto, "readyState", {
+      get: () => 4,
+      configurable: true,
+      enumerable: true,
+    });
     const video = Object.assign(Object.create(proto), {
       t: 1,
       paused: false,
       ended: false,
       loop: true,
       duration: 6,
-      readyState: 4,
       networkState: 1,
       error: null,
       controls: false,
@@ -2355,6 +2360,7 @@ describe("PIN_ANIMATIONS", () => {
       }),
     });
     const raf: (() => void)[] = [];
+    const listeners: [string, (ev: object) => void][] = [];
     const window: Record<string, unknown> = {
       requestAnimationFrame: (cb: () => void) => raf.push(cb),
       cancelAnimationFrame: () => undefined,
@@ -2364,7 +2370,8 @@ describe("PIN_ANIMATIONS", () => {
       HTMLMediaElement: function HTMLMediaElement() {},
       HTMLVideoElement: { prototype: proto },
       URL: { createObjectURL: () => "blob:x" },
-      addEventListener: () => undefined,
+      addEventListener: (type: string, fn: (ev: object) => void) =>
+        listeners.push([type, fn]),
     };
     (window.HTMLMediaElement as { prototype: object }).prototype = proto;
     window.parent = window;
@@ -2384,7 +2391,22 @@ describe("PIN_ANIMATIONS", () => {
     const call = <T>(name: string, ...args: unknown[]) =>
       (window[name] as (...a: unknown[]) => T)(...args);
     return {
-      video: video as { pause: () => void },
+      video: video as { pause: () => void; controls: boolean },
+      /** Chrome dispatches one of its own events at the video: whether the
+       *  window's capture listeners stopped it. */
+      chromeFires: (type: string) => {
+        let stopped = false;
+        const ev = {
+          type,
+          target: video,
+          isTrusted: true,
+          stopImmediatePropagation: () => {
+            stopped = true;
+          },
+        };
+        for (const [t, fn] of listeners) if (t === type && !stopped) fn(ev);
+        return stopped;
+      },
       pin,
       writes,
       seek: (heldMs: number) => call<number>("__demomanSeekVideos", heldMs),
@@ -2458,6 +2480,19 @@ describe("PIN_ANIMATIONS", () => {
     expect(v.writes).toHaveLength(1);
     // Landed without a callback: its picture is the one wanted.
     expect(v.waiting(2 * F)).toEqual([]);
+  });
+
+  // A hold let go before Chrome dispatched the hold's own pause (the page
+  // turns controls on at once): that pause is Demoman's, and arrives after
+  // the release. Red if it reaches the page (pauseOut gone).
+  it("stops the hold's own pause when it comes after the release", () => {
+    const v = heldVideo();
+    expect(v.pin(0).holding).toBe(true);
+    v.video.controls = true;
+    expect(v.pin(F).holding).toBe(false);
+    expect(v.chromeFires("pause")).toBe(true);
+    // Once: a later pause is the page's.
+    expect(v.chromeFires("pause")).toBe(false);
   });
 
   // A page that replaced querySelectorAll stopped every held run

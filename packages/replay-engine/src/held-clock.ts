@@ -450,6 +450,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     paused: desc(media, "paused").get,
     ended: desc(media, "ended").get,
     seeking: desc(media, "seeking").get,
+    ready: desc(media, "readyState").get,
     src: desc(media, "src"),
     frame: videoProto && videoProto.requestVideoFrameCallback,
     unframe: videoProto && videoProto.cancelVideoFrameCallback,
@@ -457,9 +458,14 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // Saved before the page runs, as the calls above.
   const later = setTimeout;
   const Ev = Event;
+  // shortcut: these events read isTrusted false, which a page that checks
+  // can tell from Chrome's. Upgrade if a player checks it.
   const fire = (m, ...types) => { for (const type of types) m.dispatchEvent(new Ev(type)); };
   // Above Chrome's per-element ids (from 1), so a page's cancel of one of
   // these never cancels one of Chrome's.
+  // shortcut: a page's cancel, after the release, of an id it got while
+  // held does nothing (the callback went to Chrome under Chrome's id), so
+  // it runs once more. Upgrade if a page cancels across a release.
   let frameIds = 1 << 30;
   const clocks = new WeakMap();
   const byKey = new Map();
@@ -498,9 +504,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // Held, and still on the source it was held on: src and srcObject move
   // at once when the page sets them, currentSrc only once Chrome selects
   // the resource, and a page's play() after a new src is the new clip's.
+  // A load (a src attribute set to the same address too) drops Chrome's
+  // readyState to nothing at once; Demoman's seeks never take it below 1.
   const heldOf = (el) => {
     const e = clocks.get(el);
-    return e && e.state === 1 && el.src === e.attr && !el.srcObject ? e : null;
+    return e && e.state === 1 && el.src === e.attr && !el.srcObject && own.ready.call(el) > 0 ? e : null;
   };
   // Out of the hold: the page's frame callbacks asked for while held go to
   // Chrome.
@@ -540,12 +548,17 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       e.hush = true;
     } else if (e.state !== 3) return;
     // Let go: its release seek, and the seeks still in flight, end on a
-    // seeked with no seek left; its release play on playing.
+    // seeked with no seek left; its release play on playing; the hold's
+    // own pause if it had not come by then.
+    // shortcut: until that seeked, the page's own trusted seeking and
+    // timeupdate are stopped too (about a frame), and a second seeked of
+    // Demoman's after it passes. Upgrade if a page acts on either.
     else if (e.seekOut && t !== "play" && t !== "playing" && t !== "pause") {
       if (t === "seeked" && !m.seeking) e.seekOut = false;
     } else if (e.playOut && (t === "play" || t === "playing")) {
       if (t === "playing") e.playOut = false;
-    } else return;
+    } else if (e.pauseOut && t === "pause") e.pauseOut = false;
+    else return;
     ev.stopImmediatePropagation();
   };
   let unhooked = media ? null : "the page has no HTMLMediaElement";
@@ -600,6 +613,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     swap("ended", "get", function () {
       const e = heldOf(this);
       return e ? atEnd(e) : own.ended.call(this);
+    });
+    // Demoman's seek leaves Chrome's at 1 through most grants: a page that
+    // draws only with a current frame (2) would skip held frames.
+    swap("readyState", "get", function () {
+      const e = heldOf(this);
+      return e ? e.ready : own.ready.call(this);
     });
     swap("seeking", "get", function () {
       const e = heldOf(this);
@@ -686,6 +705,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       own.time.set.call(m, mediaAt(e, v));
       e.seekOut = true;
       e.playOut = e.run;
+      e.pauseOut = !e.hush;
       if (e.run) own.play.call(m).catch(cannot);
     } catch (err) { cannot(err); }
   };
@@ -764,7 +784,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     // Played with too little data to be playing: it plays from here.
     else if (m.readyState < 3) later(() => fire(m, "playing"));
     // A paused one's pause fires nothing, so from here every event is ours.
-    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0 });
+    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState });
     Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
@@ -852,7 +872,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(m);
       if (!e || e.at !== v || e.landed !== null || !drawn(m)) continue;
       waiting.push(e.key);
-      if (m.readyState < 2) short.push(e.key);
+      if (own.ready.call(m) < 2) short.push(e.key);
     }
     return { waiting, short };
   };
