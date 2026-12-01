@@ -262,6 +262,10 @@ const FORGIVEN = new Set<string>([
   "answerUnpaced",
   // The video is right; one frame was taken a frame later, and said.
   "frameRetaken",
+  // The video is right; a held video was let go (this machine's, so it is
+  // recorded again, see PAGE_ONLY) or holding was slow, and the report says.
+  "videoReleased",
+  "videoHoldSlow",
 ]);
 
 /**
@@ -345,6 +349,7 @@ const PAGE_ONLY = [
   "connectionIgnored",
   "animationUnpinned",
   "answerUnpaced",
+  "videoHoldSlow",
 ];
 const pageOnly = (problems: string[]): boolean =>
   problems.every((p) => PAGE_ONLY.some((kind) => p.endsWith(`(${kind})`)));

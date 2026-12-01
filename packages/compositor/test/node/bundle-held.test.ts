@@ -40,6 +40,39 @@ describe("FrameBundle.clock", () => {
     expect(() => at(-1)).toThrow(/heldFrameMs/);
   });
 
+  // Red when the schema drops `heldVideos` (strips it) or lets a negative
+  // frame count through, or does not know the two kinds.
+  it("keeps held videos and the two video kinds, and refuses frames of -1", () => {
+    const entry = {
+      name: "clip.webm",
+      held: true,
+      frames: 12,
+      unconfirmed: 1,
+      seekMs: { median: 40, max: 90 },
+      waitedMs: 480,
+    };
+    const base = {
+      ...realBundle(),
+      clock: "held" as const,
+      heldVideos: [entry],
+    };
+    const b = validateBundle({
+      ...base,
+      degradations: [
+        { kind: "videoReleased", startMs: 0, endMs: 0, note: "x" },
+        { kind: "videoHoldSlow", startMs: 0, endMs: 1, note: "y" },
+      ],
+    });
+    expect(b.heldVideos).toEqual([entry]);
+    expect(b.degradations.map((d) => d.kind)).toEqual([
+      "videoReleased",
+      "videoHoldSlow",
+    ]);
+    expect(() =>
+      validateBundle({ ...base, heldVideos: [{ ...entry, frames: -1 }] }),
+    ).toThrow(/frames/);
+  });
+
   it("refuses a held clock on a capture bundle", () => {
     expect(() => validateBundle({ ...captureBundle(), clock: "held" })).toThrow(
       /held/,

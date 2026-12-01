@@ -703,6 +703,16 @@ describe("RunReport", () => {
     expect(own).toContain("(connectionIgnored)");
     expect(own).not.toContain("The video is intact");
     expect(own).toContain(" For refresh: ");
+    // Red when a video kind leaves OWN_CLOCK (read as a lost frame) or its
+    // words change.
+    const videos = verdictLine(build(["videoReleased", "videoHoldSlow"]));
+    expect(videos).not.toContain("not everything was kept");
+    expect(videos).toContain(
+      "a video on the page could not be held on this machine (its frame did not show in time after a seek), so it ran on its own clock from there and may not match the video's pacing; a second run may hold it (videoReleased)",
+    );
+    expect(videos).toContain(
+      "holding the page's videos on the video's clock made this video slow to record on this machine; the video is right (videoHoldSlow)",
+    );
   });
 
   // The sentence is pinned whole: since 2026-09-30 a landing is either a

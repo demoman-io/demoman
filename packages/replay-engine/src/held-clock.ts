@@ -1,3 +1,4 @@
+import type { HeldVideo } from "@demoman/compositor";
 import type { NetworkWatch } from "./network-watch.js";
 import type { CdpSession, Clock } from "./types.js";
 
@@ -31,27 +32,9 @@ const VIDEOS_LANDED = "(v) => window.__demomanVideosLanded?.(v) ?? null";
 const releaseVideo = (key: string, why: string) =>
   `(v) => window.__demomanReleaseVideos?.(${JSON.stringify([key])}, v, ${JSON.stringify(why)})`;
 
-/** Each video the clock saw, and what holding it cost (spec §7). */
-export interface HeldVideo {
-  /** Its `src` file name, or "a video at x,y" by where it is on the page. */
-  name: string;
-  /** Whether it was held; a video let go says from which held time and why. */
-  held: boolean;
-  why?: string;
-  fromMs?: number;
-  /** Frames captured with its picture confirmed for the frame's held time. */
-  frames: number;
-  /** Frames captured while it was held and drawn without that confirmation:
-   *  not sought for the frame (its hold's first seek waits for one of
-   *  Chrome's animation frames, or it was drawn only after the seek), or
-   *  still short of data when the wait ended. The video is not counted as
-   *  held for those frames (spec §7). */
-  unconfirmed: number;
-  /** Real time from a frame's grant to its frame shown, over its frames. */
-  seekMs: { median: number; max: number };
-  /** The sum of those times. */
-  waitedMs: number;
-}
+/** Each video the clock saw, and what holding it cost (spec §7): the take's
+ *  record, owned by the bundle schema. */
+export type { HeldVideo };
 
 /** Page script: where the page is and how far its document loaded, for the
  *  sentence of a read it did not answer. */

@@ -360,6 +360,20 @@ describe("recordWithRetry", () => {
       /^recorded with problems the page itself made/,
     );
   });
+  // Red when videoReleased joins PAGE_ONLY: a machine's let-go gets a second
+  // recording, and videoHoldSlow alone does not.
+  it("records a second time for a released video only", async () => {
+    const withKind = (k: string) => ({
+      ...clean,
+      frames: { spans: 2, degradations: [k] },
+    });
+    const released = runs(withKind("videoReleased"), clean);
+    await recordWithRetry(released.run, "Flow", log);
+    expect(released.count()).toBe(2);
+    const slow = runs(withKind("videoHoldSlow"), clean);
+    await recordWithRetry(slow.run, "Flow", log);
+    expect(slow.count()).toBe(1);
+  });
   // Red when a step that never settled sends the flow round again: a stream
   // does not settle on the second recording either (seen in the trial).
   it("does not record again for an unsettled step, and still says why", async () => {
@@ -435,6 +449,17 @@ describe("degradedNote", () => {
     return v.problems;
   };
   const MACHINE = "could not avoid on this machine";
+  // Red when videoHoldSlow leaves PAGE_ONLY (recorded again for nothing) or
+  // videoReleased joins it (a released video never gets a second try).
+  it("records again for a released video, not for a slow hold", () => {
+    expect(degradedNote(problems("videoHoldSlow"))).toContain(
+      "the page itself",
+    );
+    expect(degradedNote(problems("videoReleased"))).toContain(MACHINE);
+    expect(degradedNote(problems("videoReleased", "videoHoldSlow"))).toContain(
+      MACHINE,
+    );
+  });
   // Red when an app's long poll or stream is blamed on the machine: neither
   // is, and recording again changes neither.
   it("says the page's own problems as the page's, and still names them", () => {

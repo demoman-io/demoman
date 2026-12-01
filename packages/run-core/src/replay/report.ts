@@ -1384,6 +1384,10 @@ export const DEGRADATION_WORDS: Record<Degradation["kind"], string> = {
     "an answer from the server was still arriving during a pause or a rest, which the video does not pace by the server, so it landed where this machine put it; wait for it with a waitFor step to have it paced",
   frameRetaken:
     "a screenshot went unanswered or was refused on this machine and was taken again a frame of page time later, or the first one, answered late, stood in for it, so one frame of the page may be missing from the video (or from the opening before it), and the page's time after it may stand a frame apart from another video of the same script",
+  videoReleased:
+    "a video on the page could not be held on this machine (its frame did not show in time after a seek), so it ran on its own clock from there and may not match the video's pacing; a second run may hold it",
+  videoHoldSlow:
+    "holding the page's videos on the video's clock made this video slow to record on this machine; the video is right",
   animationUnpinned:
     "part of the page could not be held on the video's clock (an animation that could not be paused, a playing video, or a frame from another site, whose timers, animations and requests run on their own), so it ran in real time and may not match the video's pacing; or the page asked for a smooth scroll, which shows as a jump",
 };
@@ -1521,6 +1525,8 @@ const OWN_CLOCK = new Set<Degradation["kind"]>([
   "connectionIgnored",
   "animationUnpinned",
   "answerUnpaced",
+  "videoReleased",
+  "videoHoldSlow",
 ]);
 
 function ownClockClause(report: RunReport): string {
