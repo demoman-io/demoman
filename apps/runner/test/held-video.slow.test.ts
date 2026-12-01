@@ -181,23 +181,33 @@ afterAll(async () => {
 });
 
 /** Each captured page frame's source ms and the frame number its barcode
- *  shows: the clip at 0,0, 384x48 of the 1280x800 viewport, read as 8x1,
- *  a cell over 128 a set bit. -1 where the crop is no clean barcode (a cell
+ *  shows: the clip at 0,0, 384x48 of the 1280x800 viewport, eight bars,
+ *  a bar over 128 a set bit. -1 where the crop is no clean barcode (a bar
  *  between 64 and 192: the clip part-scrolled, or not there). */
 /** The clip's place in a page frame, as a fraction of it. */
 const CROP: [number, number, number, number] = [0, 0, 384 / 1280, 48 / 800];
+/** Pixels read per bar. The crop is read at 16 per bar and each bar judged
+ *  by its 4 centre pixels: read at one pixel per bar, Linux CI's
+ *  resample blended neighbouring bars and read every number as bit pairs
+ *  (0, 3, 12, 15, 48 …) while its decoded take counted one a frame. */
+const PER_BAR = 16;
 async function numbers(r: Recorded): Promise<{ ms: number; n: number }[]> {
   const frames = await pageFrames(r, CROP, {
-    width: 8,
+    width: 8 * PER_BAR,
     height: 1,
   });
   return frames.map((f) => {
-    const cells = [...Buffer.from(f.grey, "base64")];
+    const row = [...Buffer.from(f.grey, "base64")];
+    const cells = Array.from({ length: 8 }, (_, b) => {
+      const mid = row.slice(b * PER_BAR + 6, b * PER_BAR + 10);
+      return mid.reduce((s, v) => s + v, 0) / mid.length;
+    });
     let n = 0;
     cells.forEach((c, b) => {
       if (c > 128) n |= 1 << b;
     });
-    const clean = cells.length === 8 && cells.every((c) => c < 64 || c > 192);
+    const clean =
+      row.length === 8 * PER_BAR && cells.every((c) => c < 64 || c > 192);
     return { ms: f.ms, n: clean ? n : -1 };
   });
 }
