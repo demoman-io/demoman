@@ -455,12 +455,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const d = e.el.duration;
     // A loop wraps where its seek's target (t + 0.001) passes the end: 180
     // frames of held time sum to 5.9999999 s, which is frame 0 of a 6 s
-    // loop. At the end, half a frame inside the last one: a seek past it
-    // shows the last frame, which its check cannot tell from one that missed.
+    // loop. At the end, the target stays a millisecond inside the clip, on
+    // its last frame: a seek to the end itself is the clip ended.
     const w = e.el.loop ? ((t + 0.001) % d) - 0.001 : t;
-    return Math.max(0, Math.min(w, d - frameLen(e) / 2 - 0.001));
+    return Math.max(0, Math.min(w, d - 0.002));
   };
-  const frameLen = (e) => (e.gap === Infinity ? 1 / 30 : e.gap);
   const anchor = (e, to) => Object.assign(e, { t0: mediaAt(e, now), v0: now }, to);
   // Held, and still on the source it was held on: src and srcObject move
   // at once when the page sets them, currentSrc only once Chrome selects
@@ -589,31 +588,27 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (m.readyState < 2) return m.paused ? undefined : "wait";
     // Held from here, from where it stands (spec §2); this frame was not
     // sought, so it is not waited on.
-    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, want: 0, shown: -1, prev: -1, gap: Infinity });
+    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false });
     own.pause.call(m);
+    // A video playing until now may still have frames presented before this
+    // pause whose callbacks have not run: its first seek waits for one of
+    // Chrome's own animation frames, after which they have (a rendering
+    // update runs frame callbacks before animation frames).
+    request(() => {
+      e.settled = true;
+    });
     byKey.set(e.key, e);
     decide(e, null, v);
     const loop = (e.loop = {});
     const seen = (_, meta) => {
       if (e.loop !== loop) return; // a later hold's loop counts now
-      const d = Math.abs(meta.mediaTime - e.prev);
-      if (e.prev >= 0 && d > 1e-4 && d < e.gap) e.gap = d;
-      e.prev = e.shown = meta.mediaTime;
+      if (e.target !== null && meta.presentedFrames > e.pfAt && meta.mediaTime <= e.target) e.landed = e.target;
+      e.pf = Math.max(e.pf, meta.presentedFrames);
       if (e.state === 1) m.requestVideoFrameCallback(seen);
     };
     m.requestVideoFrameCallback(seen);
     return "held";
   };
-  // The frame the seek lands on shows: its span, a frame length read from
-  // the frames shown, holds the seek's target. Measured from the target,
-  // not the media time: WebM keeps whole milliseconds, so frame 2 starts at
-  // 0.067 s, after 2/30, and a window from the media time took frame 2 for
-  // frame 3. Until two frames gave a length, the first frame shown since the
-  // seek was written (shown is -1 until then) at or before the target and
-  // within 0.1 s of it (no clip under 10 fps is held): a 25 fps frame can
-  // start 40 ms before the time it holds, and an assumed 1/30 s never landed.
-  const shows = (e) =>
-    e.shown <= e.want + 0.001 && e.shown > e.want + 0.001 - (e.gap === Infinity ? 0.1 : e.gap);
   const drawn = (m) => {
     if (!m.checkVisibility()) return false;
     const r = m.getBoundingClientRect();
@@ -624,25 +619,45 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     let n = 0;
     for (const m of query("video")) {
       const e = heldOf(m);
-      if (!e || !drawn(m)) continue;
+      if (!e || !e.settled || !drawn(m)) continue;
       e.at = v;
-      e.want = mediaAt(e, v);
-      // Already there (a stopped clock): no seek, once the length is known.
-      if (e.gap !== Infinity && shows(e)) continue;
-      e.shown = -1;
       // Inside the frame: a hair before its start lands on the one before.
-      own.time.set.call(m, e.want + 0.001);
+      const target = mediaAt(e, v) + 0.001;
+      // The time it already shows (a stopped clock): a seek to the time
+      // shown presents no frame at all (measured: seeking, seeked, no frame
+      // callback), and the picture is already the one wanted. A microsecond
+      // is under what Chrome's media time resolves.
+      if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
+      Object.assign(e, { target, landed: null, pfAt: e.pf });
+      own.time.set.call(m, target);
       n++;
     }
     return n;
   };
+  // Landed for a seek's target T: the first frame callback after the write
+  // that presents a frame Chrome had not presented before it (presentedFrames
+  // past the write's) at a media time at or before T. No window and no frame
+  // length: a variable-rate clip, a 24 fps one, a rate of 2 or a start off
+  // the frame grid each hold their frames' own lengths.
+  // Measured (2026-11-30, .superpowers/held-videos/probes/
+  // held-probe-seek-evidence.mjs, 40 seeks each of a 30 fps clip with a
+  // keyframe every 2 s and every 5 s and a 25 fps one, a frame's grant then
+  // page time paused): a frame callback came after every seek, 10 ms after
+  // the grant at the median and 20 ms at most, always the seek's frame
+  // (the element's current frame read the same). The seek itself does not
+  // finish there: 110 of 120 were still seeking after the grant and 300 ms
+  // on, and seeked waits for more page time, which no frame would show.
+  // A frame presented before the write is ruled out: a held video is paused
+  // and presents only for these seeks, one frame each and none later, and
+  // a write follows the last one's landing (or, at the hold's start, one of
+  // Chrome's animation frames).
   const videosLanded = (v) => {
     now = Math.max(now, v);
     const waiting = [];
     const short = [];
     for (const m of query("video")) {
       const e = heldOf(m);
-      if (!e || e.at !== v || shows(e) || !drawn(m)) continue;
+      if (!e || e.at !== v || e.landed !== null || !drawn(m)) continue;
       waiting.push(e.key);
       if (m.readyState < 2) short.push(e.key);
     }

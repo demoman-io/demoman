@@ -180,7 +180,8 @@ interface Pinned {
 /** A page under virtual time, held as a recording holds it: the held frames
  *  script on every new document, and per frame what the held clock does
  *  (spec §5): the seek for the frame's held time, one frame of page time
- *  granted, the landing polled on real time with page time paused, the pin.
+ *  granted, the landing polled on real time with page time paused, the pin,
+ *  the capture.
  *  As `held-probe-video-grant.mjs` drives it. */
 async function heldPage(name: string, html: string) {
   pages.set(name, html);
@@ -242,7 +243,11 @@ async function heldPage(name: string, html: string) {
         );
       await new Promise((r) => setTimeout(r, 2));
     }
-    return { ...(await ev<Pinned>(`(${PIN_ANIMATIONS})(${to})`)), to };
+    const pinned = await ev<Pinned>(`(${PIN_ANIMATIONS})(${to})`);
+    // The frame's capture, as the clock takes one: Chrome draws a frame for
+    // it, and a hold that just began waits for one before its first seek.
+    await cdp.send("Page.captureScreenshot", { format: "png" });
+    return { ...pinned, to };
   };
   /** Frames until `done`, a frame of real time apart so the clip's data
    *  arrives (it loads only as page time moves); every answer, in order. */
@@ -345,6 +350,100 @@ describe("a held video", () => {
       expect(nums, said).toEqual(
         nums.map((_, i) => Math.floor((5 * (i + 1)) / 6) % 150),
       );
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // The frame of a 30 fps WebM clip that holds `t` s of a 6 s loop: frames
+  // start on whole milliseconds (frame 1 at 0.033, frame 2 at 0.067).
+  const frame30At = (t: number) => {
+    const at = (t + 6) % 6;
+    let j = 0;
+    while (j < 179 && Math.round(((j + 1) * 1000) / 30) / 1000 <= at) j++;
+    return j;
+  };
+  /** Each held frame's number against the frame that holds its seek's
+   *  target, t0 + k/30 + 0.001 s, from a clock started at t0. */
+  const expectHeldFrom = (t0: number, nums: number[]) => {
+    const said = JSON.stringify({ t0, nums });
+    expect(nums, said).toEqual(
+      nums.map((_, i) => frame30At(t0 + (i + 1) / 30 + 0.001)),
+    );
+  };
+
+  // Review: a clock started off the frame grid (a page's seek, or Chrome
+  // having played it already) puts some targets in the last millisecond of
+  // a 34 ms frame, which a window one learned frame (33 ms) wide rejected:
+  // 3% of such starts never landed. Red against that window.
+  it("lands every frame of a clock started off the frame grid", async () => {
+    const h = await heldPage(
+      "off-grid",
+      loopPage(
+        "barcode-6s-gop2s.webm",
+        "document.getElementById('v').currentTime = 0.0325;",
+      ),
+    );
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      // Premise: the clock starts at 0.0325 s, between frames 0 and 1.
+      expect(await h.ev("document.getElementById('v').currentTime")).toBe(
+        0.0325,
+      );
+      const nums: number[] = [];
+      for (let k = 1; k < 200; k++) {
+        expect((await h.frame()).holding, `frame ${k}`).toBe(true);
+        nums.push(await readNumber(h.page));
+      }
+      // Premise: some targets lie more than 33 ms past the start of the
+      // frame that holds them, in a 34 ms frame's last millisecond: the case
+      // a window of the shortest frame seen (33 ms) missed.
+      const late = nums.filter((_, i) => {
+        const t = (0.0325 + (i + 1) / 30 + 0.001) % 6;
+        return t - Math.round((frame30At(t) * 1000) / 30) / 1000 > 0.033;
+      }).length;
+      expect(late).toBeGreaterThan(0);
+      expectHeldFrom(0.0325, nums);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A video the page already plays when the hold begins is held from where
+  // it stood. Red if its clock starts elsewhere, or its first seeks do not
+  // land. The wait for Chrome's own animation frame before its first seek
+  // cannot be seen here (3 of 3 green without it: the capture runs the
+  // callbacks still pending): held-clock.test.ts's fake element covers it.
+  it("holds a video that was already playing from where the hold began", async () => {
+    const h = await heldPage(
+      "playing-first",
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop width="384" height="48"></video>`,
+    );
+    try {
+      const ready = () =>
+        h.ev<number>("document.getElementById('v')?.readyState ?? 0");
+      for (let k = 0; k < 600 && (await ready()) < 4; k++) {
+        await h.frame();
+        await new Promise((r) => setTimeout(r, F));
+      }
+      // It plays on Chrome's clock for a while of real time before the pin
+      // sees it: one frame of page time, granted a frame of real time apart.
+      await h.ev("void document.getElementById('v').play()");
+      await new Promise((r) => setTimeout(r, 300));
+      await h.until((p) => p.holding, "the clip held");
+      const t0 = await h.ev<number>("document.getElementById('v').currentTime");
+      // Premise: Chrome had presented frames of its own by then.
+      expect(
+        await h.ev(
+          "document.getElementById('v').getVideoPlaybackQuality().totalVideoFrames",
+        ),
+      ).toBeGreaterThan(1);
+      const nums: number[] = [];
+      for (let k = 1; k < 30; k++) {
+        await h.frame();
+        nums.push(await readNumber(h.page));
+      }
+      expectHeldFrom(t0, nums);
     } finally {
       await h.page.close();
     }

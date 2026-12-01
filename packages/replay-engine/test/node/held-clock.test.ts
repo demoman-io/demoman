@@ -2292,6 +2292,171 @@ describe("PIN_ANIMATIONS", () => {
     ]);
   });
 
+  const F = HELD_FRAME_MS;
+  /** A document with one playing 30 fps clip, the held frames script on
+   *  it and the pin: the test fires Chrome's frame callbacks and animation
+   *  frames itself, so a callback can come in any order around a seek. */
+  const heldVideo = () => {
+    const proto: Record<string, unknown> = {
+      pause(this: { paused: boolean }) {
+        this.paused = true;
+      },
+      play(this: { paused: boolean }) {
+        this.paused = false;
+        return Promise.resolve();
+      },
+      load() {},
+    };
+    const writes: number[] = [];
+    Object.defineProperty(proto, "currentTime", {
+      get(this: { t: number }) {
+        return this.t;
+      },
+      set(this: { t: number }, x: number) {
+        this.t = x;
+        writes.push(x);
+      },
+      configurable: true,
+      enumerable: true,
+    });
+    Object.defineProperty(proto, "playbackRate", {
+      get: () => 1,
+      set: () => undefined,
+      configurable: true,
+      enumerable: true,
+    });
+    let onFrame: ((now: number, meta: object) => void) | null = null;
+    const video = Object.assign(Object.create(proto), {
+      t: 1,
+      paused: false,
+      ended: false,
+      loop: true,
+      duration: 6,
+      readyState: 4,
+      networkState: 1,
+      error: null,
+      controls: false,
+      srcObject: null,
+      mediaKeys: null,
+      currentSrc: "http://x.test/clip.webm",
+      src: "http://x.test/clip.webm",
+      checkVisibility: () => true,
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 50,
+        width: 100,
+        height: 50,
+      }),
+      requestVideoFrameCallback: (cb: (now: number, meta: object) => void) => {
+        onFrame = cb;
+      },
+    });
+    const raf: (() => void)[] = [];
+    const window: Record<string, unknown> = {
+      requestAnimationFrame: (cb: () => void) => raf.push(cb),
+      cancelAnimationFrame: () => undefined,
+      frames: [],
+      innerWidth: 800,
+      innerHeight: 600,
+      HTMLMediaElement: function HTMLMediaElement() {},
+      URL: { createObjectURL: () => "blob:x" },
+    };
+    (window.HTMLMediaElement as { prototype: object }).prototype = proto;
+    window.parent = window;
+    const document = {
+      getAnimations: () => [],
+      querySelectorAll: (q: string) => (q === "video" ? [video] : []),
+    };
+    new Function("window", "document", HELD_FRAMES_SCRIPT)(window, document);
+    const pin = new Function(
+      "document",
+      "DocumentTimeline",
+      "window",
+      `return (${PIN_ANIMATIONS})`,
+    )(document, DocumentTimeline, window) as (heldMs: number) => {
+      holding: boolean;
+    };
+    const call = <T>(name: string, ...args: unknown[]) =>
+      (window[name] as (...a: unknown[]) => T)(...args);
+    return {
+      video: video as { pause: () => void },
+      pin,
+      writes,
+      seek: (heldMs: number) => call<number>("__demomanSeekVideos", heldMs),
+      waiting: (heldMs: number) =>
+        call<{ waiting: string[] }>("__demomanVideosLanded", heldMs).waiting,
+      /** Chrome presents a frame: the frame callback runs with it. */
+      present: (mediaTime: number, presentedFrames: number) =>
+        onFrame?.(0, { mediaTime, presentedFrames }),
+      /** Chrome runs its own animation frames. */
+      animationFrame: () => {
+        for (const cb of raf.splice(0)) cb();
+      },
+    };
+  };
+
+  // A seek lands on a frame presented after it was written, at or before
+  // its target: not on a callback for a frame Chrome showed before (an old
+  // media time, its count already seen), nor on one ahead of the target
+  // (Chrome's picture runs ahead of a playing video). Made observable by a
+  // fake element whose frame callbacks the test fires in that order. Red if
+  // the landing takes any callback at or before the target (the count's
+  // check gone), or any callback at all.
+  it("lands a held video's seek only on the frame presented for it", () => {
+    const v = heldVideo();
+    expect(v.pin(0).holding).toBe(true);
+    // Chrome had shown the frame at 1 s, its 3rd.
+    v.present(1, 3);
+    v.animationFrame();
+    expect(v.seek(F)).toBe(1);
+    const target = 1 + F / 1000 + 0.001;
+    expect(v.writes).toEqual([target]);
+    expect(v.waiting(F)).toEqual(["v1"]);
+    // A callback for the frame shown before the write: old time, old count.
+    v.present(1, 3);
+    expect(v.waiting(F)).toEqual(["v1"]);
+    // A frame ahead of the target, as Chrome's own playback shows one.
+    v.present(3.5, 4);
+    expect(v.waiting(F)).toEqual(["v1"]);
+    // The seek's own frame.
+    v.present(1.033, 5);
+    expect(v.waiting(F)).toEqual([]);
+  });
+
+  // The hold begins on a video Chrome was playing: frames it presented
+  // before the pause may still have callbacks to run. No seek is written
+  // until one of Chrome's own animation frames has run, after which they
+  // have. Red if the first seek is written at once.
+  it("writes a new hold's first seek only after an animation frame", () => {
+    const v = heldVideo();
+    expect(v.pin(0).holding).toBe(true);
+    expect(v.seek(F)).toBe(0);
+    // Not sought for this frame: nothing to wait on.
+    expect(v.waiting(F)).toEqual([]);
+    v.animationFrame();
+    expect(v.seek(2 * F)).toBe(1);
+  });
+
+  // A seek to the time already shown presents no frame at all (measured:
+  // seeking, seeked, no frame callback). Red if a stopped clock writes it
+  // again, or waits for a frame that never comes.
+  it("writes no seek to the time a held video already shows", () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F);
+    v.present(1.033, 4);
+    expect(v.waiting(F)).toEqual([]);
+    // The page pauses it: its clock stands where frame F put it.
+    v.video.pause();
+    expect(v.seek(2 * F)).toBe(0);
+    expect(v.writes).toHaveLength(1);
+    // Landed without a callback: its picture is the one wanted.
+    expect(v.waiting(2 * F)).toEqual([]);
+  });
+
   // A page that replaced querySelectorAll stopped every held run
   // ("could not pin the page's animations ... hostile page").
   it("finds the page's videos with the querySelectorAll the page started with", () => {
