@@ -615,10 +615,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       return e ? atEnd(e) : own.ended.call(this);
     });
     // Demoman's seek leaves Chrome's at 1 through most grants: a page that
-    // draws only with a current frame (2) would skip held frames.
+    // draws only with a current frame (2) would skip held frames. It reads
+    // the most Chrome has had since the hold: Chrome's dips only during
+    // those seeks, and rises as data arrives (canplaythrough reads 4).
     swap("readyState", "get", function () {
       const e = heldOf(this);
-      return e ? e.ready : own.ready.call(this);
+      return e ? (e.ready = Math.max(e.ready, own.ready.call(this))) : own.ready.call(this);
     });
     swap("seeking", "get", function () {
       const e = heldOf(this);

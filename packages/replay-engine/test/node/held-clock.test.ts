@@ -2331,8 +2331,9 @@ describe("PIN_ANIMATIONS", () => {
       enumerable: true,
     });
     // Chrome's is a getter on the prototype, which the hold reads natively.
+    let ready = 4;
     Object.defineProperty(proto, "readyState", {
-      get: () => 4,
+      get: () => ready,
       configurable: true,
       enumerable: true,
     });
@@ -2391,7 +2392,15 @@ describe("PIN_ANIMATIONS", () => {
     const call = <T>(name: string, ...args: unknown[]) =>
       (window[name] as (...a: unknown[]) => T)(...args);
     return {
-      video: video as { pause: () => void; controls: boolean },
+      video: video as {
+        pause: () => void;
+        controls: boolean;
+        readyState: number;
+      },
+      /** Chrome's own readyState for the video. */
+      chromeReady: (n: number) => {
+        ready = n;
+      },
       /** Chrome dispatches one of its own events at the video: whether the
        *  window's capture listeners stopped it. */
       chromeFires: (type: string) => {
@@ -2493,6 +2502,24 @@ describe("PIN_ANIMATIONS", () => {
     expect(v.chromeFires("pause")).toBe(true);
     // Once: a later pause is the page's.
     expect(v.chromeFires("pause")).toBe(false);
+  });
+
+  // A video held before Chrome had all its data still gets it while held,
+  // and its canplaythrough reaches the page: a page that checks readyState
+  // there must read 4. Demoman's seeks dip Chrome's to 1, which the page
+  // must not see. (The integration lane cannot hold a video at 2: Chrome
+  // reads a 6 KB clip in one piece, measured 2026-12-01.) Red if the
+  // getter keeps the readyState the hold began with.
+  it("reads a held video's readyState as its data arrives, not its seeks' dips", () => {
+    const v = heldVideo();
+    v.chromeReady(2);
+    expect(v.pin(0).holding).toBe(true);
+    v.chromeReady(1);
+    expect(v.video.readyState).toBe(2);
+    v.chromeReady(4);
+    expect(v.video.readyState).toBe(4);
+    v.chromeReady(1);
+    expect(v.video.readyState).toBe(4);
   });
 
   // A page that replaced querySelectorAll stopped every held run

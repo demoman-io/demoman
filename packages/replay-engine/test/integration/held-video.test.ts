@@ -966,12 +966,12 @@ v.requestVideoFrameCallback(each);`,
   // setter's; for the attribute, which no setter sees, heldOf's
   // readyState check.
   for (const [how, set] of [
-    ["its src", "v.src = v.src"],
-    ["its src attribute", "v.setAttribute('src', v.getAttribute('src'))"],
+    ["property", "v.src = v.src"],
+    ["attribute", "v.setAttribute('src', v.getAttribute('src'))"],
   ] as const)
-    it(`starts a reloaded source afresh (${how})`, async () => {
+    it(`starts a reloaded source afresh (src ${how})`, async () => {
       const h = await heldPage(
-        `reload-${how.length}`,
+        `reload-${how}`,
         loopPage("barcode-6s-gop2s.webm"),
       );
       try {
