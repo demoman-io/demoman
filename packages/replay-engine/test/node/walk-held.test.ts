@@ -160,6 +160,9 @@ function fakeHeld(o: {
     through: (read) => read,
     release: async () => undefined,
     failed: () => o.failed ?? null,
+    videos: () => [],
+    released: () => [],
+    realMs: () => 0,
     sleep: async (ms) => {
       sleeps.push({ atMs: now - START, ms, waiting: waitDepth > 0 });
       const end = now + ms;

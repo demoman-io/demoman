@@ -161,9 +161,11 @@ export {
   HELD_FRAMES_SCRIPT,
   type HeldClock,
   type HeldFrame,
+  type HeldVideo,
   heldFramesScript,
   PIN_ANIMATIONS,
   pinAnimationsScript,
+  VIDEO_SEEK_WAIT_MS,
 } from "./held-clock.js";
 export {
   createHeldFrames,

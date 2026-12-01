@@ -15,6 +15,44 @@ export const GRANT_EXPIRY_TIMEOUT_MS = 15_000;
  *  unanswered: a page whose script is not running answers in milliseconds. */
 export const SECOND_READ_MS = 1000;
 
+/** Real time a held video's seek is given to show its frame, from the end
+ *  of the frame's grant, before the video is let go (spec §5, §6). A
+ *  budget, not a decision boundary: a seek landed at most 110 ms after its
+ *  grant on the Mac and 58 ms on Linux (measured 2026-11-30), and CI is
+ *  about 5x slower. */
+export const VIDEO_SEEK_WAIT_MS = 2000;
+
+/** Real time between two looks at whether a held video landed. */
+const VIDEO_POLL_MS = 2;
+
+/** Page scripts of the held frames script's video hold (`heldFramesScript`). */
+const SEEK_VIDEOS = "(v) => window.__demomanSeekVideos?.(v) ?? 0";
+const VIDEOS_LANDED = "(v) => window.__demomanVideosLanded?.(v) ?? null";
+const releaseVideo = (key: string, why: string) =>
+  `(v) => window.__demomanReleaseVideos?.(${JSON.stringify([key])}, v, ${JSON.stringify(why)})`;
+
+/** Each video the clock saw, and what holding it cost (spec §7). */
+export interface HeldVideo {
+  /** Its `src` file name, or "a video at x,y" by where it is on the page. */
+  name: string;
+  /** Whether it was held; a video let go says from which held time and why. */
+  held: boolean;
+  why?: string;
+  fromMs?: number;
+  /** Frames captured with its picture confirmed for the frame's held time. */
+  frames: number;
+  /** Frames captured while it was held and drawn without that confirmation:
+   *  not sought for the frame (its hold's first seek waits for one of
+   *  Chrome's animation frames, or it was drawn only after the seek), or
+   *  still short of data when the wait ended. The video is not counted as
+   *  held for those frames (spec §7). */
+  unconfirmed: number;
+  /** Real time from a frame's grant to its frame shown, over its frames. */
+  seekMs: { median: number; max: number };
+  /** The sum of those times. */
+  waitedMs: number;
+}
+
 /** Page script: where the page is and how far its document loaded, for the
  *  sentence of a read it did not answer. */
 const PAGE_FACTS = `() => [location.href, document.readyState]`;
@@ -476,6 +514,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   const stopped = new WeakSet();
   let now = 0;
   let keys = 0;
+  // The held time of this document's first look at a video: a new
+  // document counts its keys from 1 again, and the clock keeps every
+  // document's records of one take apart by it.
+  let doc = null;
   // The clock before a loop wraps: the clock's start plus held time.
   const runAt = (e, v) => e.t0 + (e.run ? ((v - e.v0) * e.rate) / 1000 : 0);
   // Where the page's clock stands: what its currentTime reads.
@@ -744,8 +786,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // it), "skip" (nothing to do), or undefined (today's path).
   const holdVideo = (m, v, out) => {
     now = Math.max(now, v);
+    doc ??= Math.round(v);
     let e = clocks.get(m);
-    if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
+    if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys + "@" + doc, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
     else if (e.state !== 3 && (e.src !== m.currentSrc || e.attr !== m.src || (e.state === 1 && !heldOf(m)))) {
       leave(e, 0);
       Object.assign(e, { src: m.currentSrc, attr: m.src, said: new Set() }); // a new source starts afresh
@@ -787,7 +830,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     else if (m.readyState < 3) later(() => fire(m, "playing"));
     // A paused one's pause fires nothing, so from here every event is ours.
     Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState });
-    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false });
+    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
     // pause whose callbacks have not run: its first seek waits for one of
@@ -819,6 +862,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         }
       }
       e.pf = Math.max(e.pf, meta.presentedFrames);
+      e.last = meta.mediaTime; // what it shows, for a seek let go
       if (e.state === 1) own.frame.call(m, seen);
     };
     own.frame.call(m, seen);
@@ -866,17 +910,32 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // and presents only for these seeks, one frame each and none later, and
   // a write follows the last one's landing (or, at the hold's start, one of
   // Chrome's animation frames).
+  // Answers, of the held videos drawn: \`waiting\` for this frame's seek
+  // (\`short\` of them with too little data to show it), \`landed\` on it,
+  // and \`unsought\`, not sought for this frame (its hold's first seek still
+  // waits on an animation frame, or it was drawn only after the seek), so
+  // its picture is not confirmed (spec §7). \`seen\`: for each waiting one,
+  // the media time it shows (null: none since the hold) and the held media
+  // time wanted.
   const videosLanded = (v) => {
     now = Math.max(now, v);
     const waiting = [];
     const short = [];
+    const landed = [];
+    const unsought = [];
+    const seen = {};
     for (const m of query("video")) {
       const e = heldOf(m);
-      if (!e || e.at !== v || e.landed !== null || !drawn(m)) continue;
-      waiting.push(e.key);
-      if (own.ready.call(m) < 2) short.push(e.key);
+      if (!e || !drawn(m)) continue;
+      if (e.at !== v) unsought.push(e.key);
+      else if (e.landed !== null) landed.push(e.key);
+      else {
+        waiting.push(e.key);
+        seen[e.key] = [e.last, e.target - 0.001];
+        if (own.ready.call(m) < 2) short.push(e.key);
+      }
     }
-    return { waiting, short };
+    return { waiting, short, landed, unsought, seen };
   };
   const releaseVideos = (keys, v, why) => {
     for (const k of keys) {
@@ -1015,6 +1074,14 @@ export interface HeldClock extends Clock {
   /** Why the clock gave up on the page, once a frame's read of it went
    *  unanswered (`abandon` has closed it); the run's stop. Else null. */
   failed(): Error | null;
+  /** Each video the pin saw, one per document's video, in first-seen order. */
+  videos(): HeldVideo[];
+  /** Held videos let go because a seek did not show its frame within
+   *  `VIDEO_SEEK_WAIT_MS`, this machine's reason (spec §6), at the held time
+   *  of the frame. */
+  released(): { atMs: number; what: string }[];
+  /** Real time since `hold`. */
+  realMs(): number;
 }
 
 export function createHeldClock(deps: {
@@ -1158,6 +1225,28 @@ export function createHeldClock(deps: {
   /** Where the pin first saw a video playing or waiting to, in real and
    *  held time; null while none is (`grant`). */
   let videoFrom: { real: number; held: number } | null = null;
+  /** The last pin held a video: each grant seeks the held videos, and each
+   *  frame waits for their pictures (`landVideos`). */
+  let holding = false;
+  /** When `hold` held the page, and when the latest grant ended, in real time. */
+  let heldAtReal = 0;
+  let grantEnd = 0;
+  const videos = new Map<
+    string,
+    Omit<HeldVideo, "seekMs" | "waitedMs"> & { seeks: number[] }
+  >();
+  const released: { atMs: number; what: string }[] = [];
+  const videoOf = (key: string) => {
+    const v = videos.get(key) ?? {
+      name: "a video",
+      held: true,
+      frames: 0,
+      unconfirmed: 0,
+      seeks: [],
+    };
+    videos.set(key, v);
+    return v;
+  };
 
   const pause = async (initialVirtualTime: number) => {
     try {
@@ -1192,8 +1281,104 @@ export function createHeldClock(deps: {
     }
     grantAt = realNow();
     const epochMs = startEpochMs;
+    // Written before the grant, which presents its frame (spec §5).
+    if (holding && fatal === null)
+      await pageCall(
+        SEEK_VIDEOS,
+        to,
+        "its video seek",
+        "could not seek the page's held videos",
+      );
     await advance(to);
     await pause((epochMs + to) / 1000);
+    grantEnd = realNow();
+  };
+  /** A page call of the video hold, bounded as a frame's read is. */
+  const pageCall = async (
+    source: string,
+    arg: number,
+    what: string,
+    failed: string,
+  ): Promise<unknown> => {
+    try {
+      return await answered(deps.evaluate(source, arg, false), what);
+    } catch (e) {
+      throw new Error(`${failed} ${whenSaid()} (${(e as Error).message})`);
+    }
+  };
+  /** A held time as the video's: as `heldSaid`, without its "at". */
+  const takeTime = (t: number): string =>
+    takeFrom === null
+      ? `${Math.round(t)} ms into the opening's load`
+      : `${Math.round(t - takeFrom)} ms of the recording`;
+  /** Waits, page time held, for each held video sought for this frame to
+   *  show it, and lets go one that has not within `VIDEO_SEEK_WAIT_MS`
+   *  (spec §5, §6). Polled on real time: every read answers at once, so
+   *  none comes near `answered`'s bound, and no grant is open. */
+  const landVideos = async () => {
+    const done = new Set<string>();
+    let first = true;
+    for (;;) {
+      const a = (await pageCall(
+        VIDEOS_LANDED,
+        held,
+        "its video check",
+        "could not check the page's held videos",
+      )) as {
+        waiting?: unknown;
+        short?: unknown;
+        landed?: unknown;
+        unsought?: unknown;
+        seen?: unknown;
+      } | null;
+      // A document with no hold: the page navigated since its pin.
+      if (a === null) return;
+      const { waiting, short, landed, unsought } = a;
+      const seen = (a.seen ?? {}) as Record<string, [number | null, number]>;
+      if (
+        !Array.isArray(waiting) ||
+        !Array.isArray(short) ||
+        !Array.isArray(landed) ||
+        !Array.isArray(unsought)
+      )
+        throw new Error(
+          `the video check ${whenSaid()} answered ${JSON.stringify(a)}, not the held videos waiting`,
+        );
+      const at = realNow();
+      if (first) for (const k of unsought) videoOf(String(k)).unconfirmed++;
+      first = false;
+      for (const k of landed.map(String))
+        if (!done.has(k)) {
+          done.add(k);
+          const v = videoOf(k);
+          v.frames++;
+          v.seeks.push(at - grantEnd);
+        }
+      if (waiting.length === 0) return;
+      if (at - grantEnd < VIDEO_SEEK_WAIT_MS) {
+        await wait(VIDEO_POLL_MS);
+        continue;
+      }
+      for (const k of waiting.map(String)) {
+        const v = videoOf(k);
+        // Short of data: not this machine's to let go (it waits for data).
+        if (short.includes(k)) {
+          v.unconfirmed++;
+          continue;
+        }
+        const [showed, wanted] = seen[k] ?? [null, Number.NaN];
+        const what = `a video (${v.name}) did not show the frame for ${takeTime(held)} within ${VIDEO_SEEK_WAIT_MS / 1000} s of its seek (it showed ${typeof showed === "number" ? `${showed.toFixed(3)} s` : "no frame"}, wanted ${wanted.toFixed(3)} s), so it was let go and plays on its own clock from there`;
+        await pageCall(
+          releaseVideo(k, what),
+          held,
+          "its video release",
+          "could not let go of a held video",
+        );
+        released.push({ atMs: held, what });
+        Object.assign(v, { held: false, why: what, fromMs: held });
+      }
+      return;
+    }
   };
   const advance = (to: number) =>
     new Promise<void>((resolve, reject) => {
@@ -1462,6 +1647,9 @@ export function createHeldClock(deps: {
     spare?: () => boolean,
   ) => {
     if (fatal !== null) throw fatal;
+    // Before the pin, as a browser runs a frame's video callbacks before its
+    // animation frames: a page drawing the video in one sees this frame's.
+    if (holding) await landVideos();
     let failed: unknown;
     try {
       failed = await answered(
@@ -1475,13 +1663,33 @@ export function createHeldClock(deps: {
         `could not pin the page's animations ${whenSaid()} (${(e as Error).message})`,
       );
     }
-    const pinned = failed as { said?: unknown; video?: unknown } | null;
+    const pinned = failed as {
+      said?: unknown;
+      video?: unknown;
+      holding?: unknown;
+      videos?: unknown;
+    } | null;
     if (!Array.isArray(pinned?.said))
       throw new Error(
         `the animation pin ${whenSaid()} answered ${JSON.stringify(failed)}, not the animations it could not pin`,
       );
     for (const what of pinned.said)
       unpinned.push({ atMs: held, what: String(what) });
+    holding = pinned.holding === true;
+    if (Array.isArray(pinned.videos))
+      for (const r of pinned.videos as {
+        key: string;
+        name: string;
+        held: boolean;
+        why?: string;
+        fromMs?: number;
+      }[])
+        Object.assign(videoOf(r.key), {
+          name: r.name,
+          held: r.held,
+          why: r.why,
+          fromMs: r.fromMs,
+        });
     // From where it was first seen: the pace is counted from there.
     if (pinned.video !== true) videoFrom = null;
     else videoFrom ??= { real: realNow(), held };
@@ -1571,6 +1779,7 @@ export function createHeldClock(deps: {
     async hold(epochMs) {
       await pause(epochMs / 1000);
       startEpochMs = epochMs;
+      heldAtReal = realNow();
       held = 0;
       takeFrom = null;
       behind = 0;
@@ -1582,6 +1791,8 @@ export function createHeldClock(deps: {
     async rehold() {
       if (startEpochMs === null) throw new Error("rehold before hold");
       await pause((startEpochMs + held) / 1000);
+      // A new document holds no video until its pin says so.
+      holding = false;
     },
     async through(read) {
       let settled = false;
@@ -1780,5 +1991,25 @@ export function createHeldClock(deps: {
       return out;
     },
     unpaced: () => unpacedAt,
+    videos: () =>
+      [...videos.values()].map(({ seeks, ...v }) => {
+        const s = [...seeks].sort((a, b) => a - b);
+        const mid = s.length >> 1;
+        return {
+          ...v,
+          seekMs: {
+            median:
+              s.length === 0
+                ? 0
+                : s.length % 2 === 1
+                  ? (s[mid] as number)
+                  : ((s[mid - 1] as number) + (s[mid] as number)) / 2,
+            max: s.at(-1) ?? 0,
+          },
+          waitedMs: seeks.reduce((a, b) => a + b, 0),
+        };
+      }),
+    released: () => [...released],
+    realMs: () => realNow() - heldAtReal,
   };
 }
