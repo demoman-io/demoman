@@ -3429,12 +3429,39 @@ describe("PIN_ANIMATIONS", () => {
       },
     );
     w.video.pause();
+    // Chrome fires timeupdate and pause, then rejects, in one task: the
+    // page's catch runs after it heard both. Red if unask runs before the
+    // events (paused "AbortError" while the events are not yet fired).
+    await Promise.resolve();
+    expect(paused).toBe("pending");
     expect(await fired(w)).toEqual(["play", "waiting", "timeupdate", "pause"]);
     expect(paused).toBe("AbortError");
     w.chromeReady(2);
     w.chromeFires("loadeddata");
     expect(w.pin(F).holding).toBe(false);
     expect(w.chromePlays()).toBe(0);
+  });
+
+  // A play() held for its data whose source turns out one the hold cannot
+  // take (no known length) is handed to Chrome: the page heard our play and
+  // waiting, so Chrome's trusted play is dropped, once, and its playing
+  // reaches the page. Red if handOver does not set handedPlay (the first
+  // chromeFires("play") is not stopped).
+  it("hands a play() to Chrome without the page hearing play twice", async () => {
+    const v = heldVideo();
+    Object.assign(v.video, { paused: true, played: { length: 0 } });
+    v.chromeReady(0);
+    v.pin(0);
+    void v.video.play();
+    expect(await fired(v)).toEqual(["play", "waiting"]);
+    // Premise: it is now unholdable (no known length), as loadeddata finds it.
+    Object.assign(v.video, { duration: Number.NaN });
+    v.chromeReady(1);
+    v.chromeFires("loadeddata");
+    expect(v.chromePlays()).toBe(1);
+    expect(v.chromeFires("play")).toBe(true);
+    expect(v.chromeFires("playing")).toBe(false);
+    expect(v.chromeFires("play")).toBe(false);
   });
 
   // A play() mid-seek (Chrome's seeking) is not held there: its picture is

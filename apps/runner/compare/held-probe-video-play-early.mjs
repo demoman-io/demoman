@@ -2,13 +2,14 @@
 // the data for a picture, under the held clock. Per run, a page driven as
 // the held clock drives one (each frame: the video seek, one frame's grant,
 // the landing check polled on real time, the pin, the capture), in one of
-// three modes:
+// four modes:
 //   inline  a script at load calls play() on <video muted loop>.
 //   react   a script inserts <video muted autoplay loop> and calls play()
 //           at once, as a React component's mount effect does.
 //   click   <video muted loop> at the default preload; the page calls
 //           play() on frame 20, as a click on a play button does.
 //   none    the same with preload=none.
+// RUNS (the third argument) defaults to 5.
 // Says, per run: Chrome's readyState and networkState when play() was
 // called, how many frames until the pin held it, Chrome's played ranges
 // then, the frames whose check or pin left the video unconfirmed or
@@ -26,7 +27,7 @@
 //     same, 1 unconfirmed frame each.
 //   click (default preload): Chrome had the clip at readyState 4 by frame
 //     20, so play() held it with its data: 0 unconfirmed.
-// After (3 runs each): every mode played 0 in Chrome, 0 unconfirmed frames,
+// After (3 runs each, RUNS 3): every mode played 0 in Chrome, 0 unconfirmed frames,
 // the page heard the events in Chrome's own order, and the promise resolved.
 //   node apps/runner/compare/held-probe-video-play-early.mjs <demoman root> click 5
 //   NOHELD=1 node apps/runner/compare/held-probe-video-play-early.mjs <demoman root> click 3

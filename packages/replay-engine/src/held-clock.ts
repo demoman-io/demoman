@@ -31,7 +31,9 @@ export const VIDEO_SEEK_WAIT_MS = 2000;
  *  TIMES=1, 180 seeks), and a seek's frame at most 110 ms after its grant
  *  (`VIDEO_SEEK_WAIT_MS`). A few frames of real time: past it the frame is
  *  taken unconfirmed, so a seek whose own frame never comes costs this
- *  much, not the whole budget. */
+ *  much, not the whole budget. 250 ms holds on CI: the Mac's worst stale
+ *  then own landing was 21 ms, about 105 ms at CI's 5x slower. One slower
+ *  than that is taken unconfirmed, and said. */
 const STALE_WAIT_MS = 250;
 
 /** Real time between two looks at whether a held video landed. */
@@ -611,6 +613,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     }
     const e = clocks.get(m);
     if (!e) return;
+    // A video handed to Chrome: its trusted play repeats the one the page heard.
+    if (e.handedPlay && t === "play") {
+      e.handedPlay = false;
+      return ev.stopImmediatePropagation();
+    }
     if (heldOf(m)) {
       if (!e.hush && t !== "pause") return;
       e.hush = true;
@@ -644,8 +651,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         // own pause fires nothing.
         const c = clocks.get(this);
         if (c && c.asked) {
-          unask(c, "AbortError", "The play() request was interrupted by a call to pause().");
-          later(() => fire(this, "timeupdate", "pause"));
+          // Chrome fires timeupdate and pause, then rejects, in one task.
+          later(() => {
+            fire(this, "timeupdate", "pause");
+            unask(c, "AbortError", "The play() request was interrupted by a call to pause().");
+          });
         }
         return own.pause.apply(this, arguments);
       }
@@ -795,8 +805,6 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       if (m.ended || m.error || !m.currentSrc) return;
       if (![...query("video")].includes(m) || unholdable(m) !== null) {
         // Its source turned out one the hold cannot take: Chrome plays it.
-        // shortcut: the page hears play a second time, from Chrome; upgrade
-        // if a player counts it.
         if (was) handOver(clocks.get(m));
         return;
       }
@@ -862,6 +870,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   };
   // To Chrome's play, which settles the page's promises.
   const handOver = (c) => {
+    // The page heard our play and waiting: Chrome's trusted play is dropped.
+    c.handedPlay = true;
     const a = unasked(c);
     own.play.call(c.el).then(() => { for (const p of a) p.ok(); }, (err) => { for (const p of a) p.no(err); });
   };
