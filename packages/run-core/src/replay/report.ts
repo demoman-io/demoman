@@ -1384,6 +1384,12 @@ export const DEGRADATION_WORDS: Record<Degradation["kind"], string> = {
     "an answer from the server was still arriving during a pause or a rest, which the video does not pace by the server, so it landed where this machine put it; wait for it with a waitFor step to have it paced",
   frameRetaken:
     "a screenshot went unanswered or was refused on this machine and was taken again a frame of page time later, or the first one, answered late, stood in for it, so one frame of the page may be missing from the video (or from the opening before it), and the page's time after it may stand a frame apart from another video of the same script",
+  videoReleased:
+    "a video on the page could not be held on this machine (its frame did not show in time after a seek), so it ran on its own clock from there and may not match the video's pacing; a second run may hold it",
+  videoUnconfirmed:
+    "a video on the page was held, but some of its frames were taken before its picture was confirmed for their time, so they may show a neighbouring frame; a second run may confirm them",
+  videoHoldSlow:
+    "holding the page's videos on the video's clock made this video slow to record on this machine; the video is right",
   animationUnpinned:
     "part of the page could not be held on the video's clock (an animation that could not be paused, a playing video, or a frame from another site, whose timers, animations and requests run on their own), so it ran in real time and may not match the video's pacing; or the page asked for a smooth scroll, which shows as a jump",
 };
@@ -1477,7 +1483,7 @@ export function stillsOnlyTake(
  */
 function framesClause(report: RunReport): string {
   const kinds = [...new Set(report.frames.degradations)].filter(
-    (k) => !SCREENS_ONLY.has(k) && !OWN_CLOCK.has(k),
+    (k) => !SCREENS_ONLY.has(k) && !OWN_CLOCK.has(k) && !HELD_VIDEO.has(k),
   );
   const said = kinds.map((kind) =>
     kind === "pacingUnplaced" && report.frames.unplacedBeats !== undefined
@@ -1512,25 +1518,37 @@ const SCREENS_ONLY = new Set<Degradation["kind"]>([
 
 /**
  * The kinds a held recording says of what it could not hold on the video's
- * clock (a frame from another site, a playing video, a connection gone
- * quiet). Every frame was kept, so they never say one was lost
- * (`ownClockClause`), and they are the page's own: refresh does not record
- * again for them (review of 2026-11-16).
+ * clock (a frame from another site, a playing video, a video let go, a
+ * connection gone quiet). Every frame was kept, so they never say one was
+ * lost (`ownClockClause`). Whether refresh records again is its own set
+ * (`PAGE_ONLY`): not for the page's own, yes for a video let go on this
+ * machine.
  */
 const OWN_CLOCK = new Set<Degradation["kind"]>([
   "connectionIgnored",
   "animationUnpinned",
   "answerUnpaced",
+  "videoReleased",
+]);
+/** What a held take says of a video it did hold: some frames drawn
+ *  unconfirmed, or holding was slow. On the video's clock, so said apart
+ *  from `OWN_CLOCK`; no frame was lost either. */
+const HELD_VIDEO = new Set<Degradation["kind"]>([
+  "videoUnconfirmed",
+  "videoHoldSlow",
 ]);
 
 function ownClockClause(report: RunReport): string {
-  const kinds = [...new Set(report.frames.degradations)].filter((k) =>
-    OWN_CLOCK.has(k),
-  );
-  const said = kinds.map((kind) => `${DEGRADATION_WORDS[kind]} (${kind})`);
-  return said.length === 0
-    ? ""
-    : ` Every frame was kept, but not all of the page was on the video's clock: ${said.join("; ")}.`;
+  const kinds = [...new Set(report.frames.degradations)];
+  const said = (set: Set<Degradation["kind"]>) =>
+    kinds
+      .filter((k) => set.has(k))
+      .map((kind) => `${DEGRADATION_WORDS[kind]} (${kind})`);
+  const own = said(OWN_CLOCK);
+  const held = said(HELD_VIDEO);
+  // After the own-clock clause, which may say a video was let go, the held
+  // one speaks only of the videos held.
+  return `${own.length === 0 ? "" : ` Every frame was kept, but not all of the page was on the video's clock: ${own.join("; ")}.`}${held.length === 0 ? "" : own.length === 0 ? ` Every frame was kept, and the page's videos were held on the video's clock: ${held.join("; ")}.` : ` The videos it held stayed on the video's clock: ${held.join("; ")}.`}`;
 }
 
 /** The page screens' sentence: what refresh will not compare, or compared

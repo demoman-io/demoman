@@ -437,6 +437,9 @@ describe("the step-settle probe in a real page", () => {
       expect(await pin(0), "premise: not yet playing").toEqual({
         said: [],
         video: false,
+        holding: false,
+        videos: [],
+        unjudged: [],
       });
       await page.evaluate(() =>
         (document.getElementById("clip") as HTMLVideoElement).play(),
@@ -444,8 +447,17 @@ describe("the step-settle probe in a real page", () => {
       expect(await pin(33)).toEqual({
         said: ["a playing video runs on its own clock: it was not held"],
         video: true,
+        holding: false,
+        videos: [],
+        unjudged: [],
       });
-      expect(await pin(66)).toEqual({ said: [], video: true });
+      expect(await pin(66)).toEqual({
+        said: [],
+        video: true,
+        holding: false,
+        videos: [],
+        unjudged: [],
+      });
     });
   });
 
@@ -479,7 +491,13 @@ describe("the step-settle probe in a real page", () => {
   it("the held clock's pin says an animation the page's script paused, which played on", async () => {
     await withHeldPage(async (page) => {
       await page.click("#spinbtn");
-      expect(await saidAt(page, 1000)).toEqual({ said: [], video: false });
+      expect(await saidAt(page, 1000)).toEqual({
+        said: [],
+        video: false,
+        holding: false,
+        videos: [],
+        unjudged: [],
+      });
       await saidAt(page, 1033);
       const spin = () =>
         page.evaluate(() => {
@@ -494,7 +512,13 @@ describe("the step-settle probe in a real page", () => {
       });
       await page.evaluate(PAGE_CAPTURE_HOLD);
       await page.evaluate(PAGE_CAPTURE_RELEASE);
-      expect(await saidAt(page, 1066)).toEqual({ said: [], video: false });
+      expect(await saidAt(page, 1066)).toEqual({
+        said: [],
+        video: false,
+        holding: false,
+        videos: [],
+        unjudged: [],
+      });
       // The page's own pause, by its script.
       const paused = await page.evaluate(() => {
         const a = document.getElementById("spin")?.getAnimations()[0];
@@ -507,6 +531,9 @@ describe("the step-settle probe in a real page", () => {
           "spin on div: the page paused it, and it played on: the held clock does not see a script's pause",
         ],
         video: false,
+        holding: false,
+        videos: [],
+        unjudged: [],
       });
       // It played on, as said.
       expect(await spin()).toEqual({ at: 100, state: "paused" });
@@ -573,6 +600,9 @@ describe("the step-settle probe in a real page", () => {
           "a video in a frame plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
         ],
         video: false,
+        holding: false,
+        videos: [],
+        unjudged: [],
       });
       expect((await saidAt(page, 1033)).said).toEqual([]);
     });
@@ -612,6 +642,9 @@ describe("the step-settle probe in a real page", () => {
           "a video in a frame plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
         ],
         video: false,
+        holding: false,
+        videos: [],
+        unjudged: [],
       });
     });
   });

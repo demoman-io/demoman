@@ -4595,6 +4595,7 @@ export async function runWalk(
   }
 
   // Held: what the clock could not hold, each said once.
+  const heldVideos = held?.videos() ?? [];
   if (held !== undefined) {
     // Once each: a playing video is answered by every document that has one.
     const said = new Set<string>();
@@ -4607,6 +4608,43 @@ export async function runWalk(
     for (const r of held.retaken()) {
       const atMs = Math.max(0, r.atMs - started);
       degradations.push(degradation("frameRetaken", atMs, atMs, r.what));
+    }
+    for (const r of held.released()) {
+      const atMs = Math.max(0, r.atMs - started);
+      degradations.push(degradation("videoReleased", atMs, atMs, r.what));
+    }
+    // A held video drawn without its picture confirmed is not said held:
+    // one let go since too, whose frames before the let-go were held.
+    for (const v of heldVideos) {
+      if (v.unconfirmed > 0) {
+        degradations.push(
+          degradation(
+            "videoUnconfirmed",
+            0,
+            at(),
+            `${v.name} was held, but ${v.unconfirmed} of its ${v.frames + v.unconfirmed} frames were drawn without its picture confirmed for their time`,
+          ),
+        );
+      }
+    }
+    // The clock's own count: two videos waited on in one frame overlap,
+    // and their waitedMs summed could pass the real time it took.
+    const waited = held.videoWaitMs();
+    const realMs = held.realMs();
+    const slowest = heldVideos.reduce<(typeof heldVideos)[number] | undefined>(
+      (m, v) => (m === undefined || v.waitedMs > m.waitedMs ? v : m),
+      undefined,
+    );
+    if (slowest !== undefined && waited > realMs / 2) {
+      const s = (ms: number) => (ms / 1000).toFixed(1);
+      degradations.push(
+        degradation(
+          "videoHoldSlow",
+          0,
+          at(),
+          `holding the page's videos took ${s(waited)} s of the ${s(realMs)} s it took to record on this machine (${slowest.name}: a seek took ${Math.round(slowest.seekMs.median)} ms at the median)`,
+        ),
+      );
     }
     for (const label of held.ignoredConnections()) {
       degradations.push(degradation("connectionIgnored", 0, at(), label));
@@ -4700,6 +4738,16 @@ export async function runWalk(
               clock: "held" as const,
               heldFrameMs: held.frameMs,
               ...(openingMs === undefined ? {} : { openingMs }),
+              // On the take's time, as every other time here.
+              ...(heldVideos.length === 0
+                ? {}
+                : {
+                    heldVideos: heldVideos.map((v) =>
+                      v.fromMs === undefined
+                        ? v
+                        : { ...v, fromMs: Math.max(0, v.fromMs - started) },
+                    ),
+                  }),
               // The opening load's requests began before the take did.
               networkSpans: held
                 .networkSpans()

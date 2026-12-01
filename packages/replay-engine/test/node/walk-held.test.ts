@@ -20,6 +20,7 @@ import type {
   EngineDeps,
   HeldClock,
   HeldFrame,
+  HeldVideo,
   PageAgent,
   ReplayProgress,
   RoomPolicy,
@@ -114,6 +115,11 @@ function fakeHeld(o: {
   failed?: Error;
   /** `HeldClock.frameMs` (default 30 fps). */
   frameMs?: number;
+  /** `HeldClock.videos`, `released`, `videoWaitMs` and `realMs`. */
+  videos?: HeldVideo[];
+  released?: { atMs: number; what: string }[];
+  videoWaitMs?: number;
+  realMs?: number;
 }) {
   const frameMs = o.frameMs ?? HELD_FRAME_MS;
   /** Every sleep the walk made, from when (the walk's ms, as markers), and
@@ -160,6 +166,10 @@ function fakeHeld(o: {
     through: (read) => read,
     release: async () => undefined,
     failed: () => o.failed ?? null,
+    videos: () => (o.videos ?? []).map((v) => ({ ...v })),
+    released: () => (o.released ?? []).map((r) => ({ ...r })),
+    videoWaitMs: () => o.videoWaitMs ?? 0,
+    realMs: () => o.realMs ?? 0,
     sleep: async (ms) => {
       sleeps.push({ atMs: now - START, ms, waiting: waitDepth > 0 });
       const end = now + ms;
@@ -247,6 +257,12 @@ async function run(
     openingPaintFails?: boolean;
     /** The held clock's frame length (default 30 fps). */
     frameMs?: number;
+    /** The held clock's videos, their let-goes, its frames' wait on them
+     *  and its real time. */
+    videos?: HeldVideo[];
+    released?: { atMs: number; what: string }[];
+    videoWaitMs?: number;
+    realMs?: number;
   } = {},
 ) {
   const cdp = createCdpFake();
@@ -264,6 +280,12 @@ async function run(
     ...(opts.stillBetweenActs === true ? { look: () => clicks } : {}),
     ...(opts.heldFailed === undefined ? {} : { failed: opts.heldFailed }),
     ...(opts.frameMs === undefined ? {} : { frameMs: opts.frameMs }),
+    ...(opts.videos === undefined ? {} : { videos: opts.videos }),
+    ...(opts.released === undefined ? {} : { released: opts.released }),
+    ...(opts.realMs === undefined ? {} : { realMs: opts.realMs }),
+    ...(opts.videoWaitMs === undefined
+      ? {}
+      : { videoWaitMs: opts.videoWaitMs }),
     roundTrip: () => cdp.send("Runtime.evaluate", { expression: "0" }),
     loading: () => loadingUntil !== null,
     network,
@@ -1041,6 +1063,168 @@ describe("the walk on a held clock", () => {
         actEndOf(result, 0),
       evidence,
     ).toBeCloseTo(TAIL, 6);
+  });
+
+  describe("held videos", () => {
+    const video = (name: string, waitedMs: number, median = 40): HeldVideo => ({
+      name,
+      held: true,
+      frames: 10,
+      unconfirmed: 0,
+      seekMs: { median, max: median * 2 },
+      waitedMs,
+    });
+    const slow = (r: Awaited<ReturnType<typeof run>>) =>
+      r.result.bundle?.degradations.filter((d) => d.kind === "videoHoldSlow");
+
+    // Red when the walk drops `heldVideos` from the bundle.
+    it("writes the clock's videos into the bundle", async () => {
+      const videos = [video("clip.webm", 100)];
+      const r = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        realMs: 1000,
+      });
+      expect(r.result.bundle?.heldVideos).toEqual(videos);
+    });
+
+    // Red when the comparison is dropped (always said) or inverted.
+    it("says holding was slow only above half of the real time", async () => {
+      const videos = [video("a.webm", 300), video("b.webm", 301, 55.4)];
+      const over = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        videoWaitMs: 601,
+        realMs: 1200,
+      });
+      // Premise: 601 ms waited of 1200 ms is above half.
+      expect(601).toBeGreaterThan(1200 / 2);
+      expect(slow(over)?.map((d) => d.note)).toEqual([
+        "holding the page's videos took 0.6 s of the 1.2 s it took to record on this machine (b.webm: a seek took 55 ms at the median)",
+      ]);
+      // Premise: 601 ms waited of 1202 ms is not above half.
+      const at = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        videoWaitMs: 601,
+        realMs: 1202,
+      });
+      expect(slow(at)).toEqual([]);
+      const under = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        videoWaitMs: 601,
+        realMs: 5000,
+      });
+      expect(slow(under)).toEqual([]);
+    });
+
+    // Two videos waited on in the same frames: each one's waitedMs counts
+    // the same real time, so their sum passes what the frames waited. Red
+    // if the walk sums the videos' waits (1200 ms against 1000, said)
+    // instead of reading the clock's own count.
+    it("reads holding's cost from the clock, not the videos' sum", async () => {
+      const videos = [video("a.webm", 600), video("b.webm", 600)];
+      // Premise: the sum is above half the real time, the clock's count
+      // below it.
+      expect(600 + 600).toBeGreaterThan(1000 / 2);
+      expect(450).toBeLessThan(1000 / 2);
+      const r = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        videoWaitMs: 450,
+        realMs: 1000,
+      });
+      expect(slow(r)).toEqual([]);
+    });
+
+    // Red when the walk drops a release, or files it under another kind.
+    it("says each video let go, with the clock's sentence", async () => {
+      const released = [
+        { atMs: START + 80, what: "clip.webm let go at 80 ms" },
+      ];
+      const r = await run([click("a")], { network: NETWORK, released });
+      const got = r.result.bundle?.degradations.filter(
+        (d) => d.kind === "videoReleased",
+      );
+      expect(got?.map((d) => d.note)).toEqual(["clip.webm let go at 80 ms"]);
+      // On the take's time: red if the walk ignores where the take started.
+      const lead = leadOf(r.sleeps);
+      expect(lead).toBeGreaterThan(0);
+      expect(lead).toBeLessThan(80);
+      expect(got?.[0]?.startMs).toBe(80 - lead);
+    });
+
+    // A let-go video's fromMs is the clock's held time, the opening's load
+    // included; the bundle's times are the take's. Red if the walk writes
+    // it unmapped (80 here, not 80 - lead), or lets it fall below 0.
+    it("writes a let-go video's time on the take's time", async () => {
+      const videos = [
+        {
+          ...video("clip.webm", 10),
+          held: false,
+          why: "let go",
+          fromMs: START + 80,
+        },
+        { ...video("early.webm", 10), held: false, why: "let go", fromMs: 0 },
+      ];
+      const r = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        realMs: 1000,
+      });
+      const lead = leadOf(r.sleeps);
+      // Premise: the take started after the clock did, before 80 ms.
+      expect(lead).toBeGreaterThan(0);
+      expect(lead).toBeLessThan(80);
+      expect(r.result.bundle?.heldVideos?.map((v) => v.fromMs)).toEqual([
+        80 - lead,
+        0,
+      ]);
+    });
+
+    // A video let go after some unconfirmed frames: they are said too.
+    // Red if the walk says only a video still held.
+    it("says a let-go video's unconfirmed frames", async () => {
+      const videos = [
+        {
+          ...video("clip.webm", 10),
+          held: false,
+          why: "let go",
+          fromMs: START + 80,
+          unconfirmed: 1,
+        },
+      ];
+      const r = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        realMs: 1000,
+      });
+      expect(
+        r.result.bundle?.degradations
+          .filter((d) => d.kind === "videoUnconfirmed")
+          .map((d) => d.note),
+      ).toEqual([
+        "clip.webm was held, but 1 of its 11 frames were drawn without its picture confirmed for their time",
+      ]);
+    });
+
+    // Red when a held video with unconfirmed frames reads as fully held.
+    it("says a held video's unconfirmed frames", async () => {
+      const videos = [{ ...video("clip.webm", 10), unconfirmed: 2 }];
+      const r = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        realMs: 1000,
+      });
+      expect(
+        r.result.bundle?.degradations
+          .filter((d) => d.kind === "videoUnconfirmed")
+          .map((d) => d.note),
+      ).toEqual([
+        "clip.webm was held, but 2 of its 12 frames were drawn without its picture confirmed for their time",
+      ]);
+    });
   });
 
   it("files frames that repeat between acts as holds, in order", async () => {

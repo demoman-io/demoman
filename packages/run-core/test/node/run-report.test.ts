@@ -703,6 +703,38 @@ describe("RunReport", () => {
     expect(own).toContain("(connectionIgnored)");
     expect(own).not.toContain("The video is intact");
     expect(own).toContain(" For refresh: ");
+    // Red when a video kind is read as a lost frame, or its words change; or
+    // when a video that was held (unconfirmed frames, a slow hold) is said
+    // to be off the video's clock, beside one let go, which was.
+    const videos = verdictLine(
+      build(["videoReleased", "videoHoldSlow", "videoUnconfirmed"]),
+    );
+    expect(videos).not.toContain("not everything was kept");
+    // Beside a video let go, the held clause speaks of the videos held:
+    // red if it says the page's videos were held right after one was not.
+    const [, offClock = "", heldVideos = ""] =
+      /not all of the page was on the video's clock: (.*?)\. The videos it held stayed on the video's clock: (.*?)\./.exec(
+        videos,
+      ) ?? [];
+    expect(videos).not.toContain("the page's videos were held");
+    // Alone, it says the page's videos were held.
+    expect(verdictLine(build(["videoUnconfirmed"]))).toContain(
+      " Every frame was kept, and the page's videos were held on the video's clock: a video on the page was held,",
+    );
+    expect(offClock, videos).toContain("(videoReleased)");
+    expect(offClock, videos).not.toContain("(videoHoldSlow)");
+    expect(offClock, videos).not.toContain("(videoUnconfirmed)");
+    expect(heldVideos, videos).toContain("(videoHoldSlow)");
+    expect(heldVideos, videos).toContain("(videoUnconfirmed)");
+    expect(videos).toContain(
+      "a video on the page could not be held on this machine (its frame did not show in time after a seek), so it ran on its own clock from there and may not match the video's pacing; a second run may hold it (videoReleased)",
+    );
+    expect(videos).toContain(
+      "a video on the page was held, but some of its frames were taken before its picture was confirmed for their time, so they may show a neighbouring frame; a second run may confirm them (videoUnconfirmed)",
+    );
+    expect(videos).toContain(
+      "holding the page's videos on the video's clock made this video slow to record on this machine; the video is right (videoHoldSlow)",
+    );
   });
 
   // The sentence is pinned whole: since 2026-09-30 a landing is either a

@@ -8,6 +8,8 @@ export {
   type FrameBundle,
   FrameBundleSchema,
   gapPacedLive,
+  type HeldVideo,
+  HeldVideoSchema,
   isHeld,
   isRealTime,
   type KeyframeEntry,

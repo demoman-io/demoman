@@ -100,6 +100,30 @@ export const PageScreenSchema = z
     message: 'a page screen with no bytes (ref "") must say why in `unsettled`',
     path: ["unsettled"],
   });
+/** A video the held clock saw and what holding it cost (spec §7). */
+export const HeldVideoSchema = z.object({
+  /** Its `src` file name, or "a video at x,y" by where it is on the page. */
+  name: z.string(),
+  /** Whether it was held; a video let go says from when, on the take's
+   *  time as every other time here (ms from its start), and why. */
+  held: z.boolean(),
+  why: z.string().optional(),
+  fromMs: z.number().nonnegative().optional(),
+  /** Frames captured with its picture confirmed for the frame's held time. */
+  frames: z.number().int().nonnegative(),
+  /** Frames captured while it was held and drawn without that confirmation:
+   *  not counted as held (spec §7). */
+  unconfirmed: z.number().int().nonnegative(),
+  /** Real time from a frame's grant to its frame shown, over its frames. */
+  seekMs: z.object({
+    median: z.number().nonnegative(),
+    max: z.number().nonnegative(),
+  }),
+  /** The sum of those times. */
+  waitedMs: z.number().nonnegative(),
+});
+export type HeldVideo = z.infer<typeof HeldVideoSchema>;
+
 export type PageScreen = z.infer<typeof PageScreenSchema>;
 
 /**
@@ -320,6 +344,19 @@ const DegradationSchema = z.object({
     // time later. The note is the first read's sentence. This
     // machine's, not the page's; the video is right, so refresh forgives it.
     "frameRetaken",
+    // A held take only: a page video was let go (its seek did not show its
+    // frame within the wait), so it ran on its own clock from the held time
+    // in the note. This machine's reason, so refresh records again.
+    "videoReleased",
+    // A held take only: holding the page's videos took more than half of the
+    // recording's real time. Information; the video is right, so refresh
+    // forgives it.
+    "videoHoldSlow",
+    // A held take only: a held video had frames drawn before its picture was
+    // confirmed for their time (a seek that never landed, or data still
+    // short when the wait ended). Mostly this machine's, so refresh records
+    // again. One per video; the note names it and counts them.
+    "videoUnconfirmed",
   ]),
   note: z.string(),
 });
@@ -379,6 +416,8 @@ export const FrameBundleSchema = z
      * recorded before, whose source time includes it.
      */
     openingMs: z.number().nonnegative().optional(),
+    /** A held replay only: each page video the clock saw and what holding it cost. */
+    heldVideos: z.array(HeldVideoSchema).optional(),
     /**
      * A held replay only: the stretches of source time spent waiting on the
      * network, `label` the connections that made each ("POST /api/chat").
