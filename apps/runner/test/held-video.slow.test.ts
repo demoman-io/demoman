@@ -303,42 +303,62 @@ describe("a held loop", () => {
   }, 60_000);
 
   // Spec "Same twice, and under load". Red when a held frame's picture
-  // depends on how fast the machine answered: a seek judged landed before
-  // its frame showed, or a frame filed at the time it was taken.
+  // depends on how fast the machine answered. Not red with the clock's
+  // landing wait taken out (measured 2026-12-01, at 20 and 40 ms of lag:
+  // the seek's frame showed within the capture's own latency every time),
+  // so it does not stand for that wait; replay-engine's held-clock.test.ts
+  // ("seeks a held video before each grant, and captures once it landed")
+  // does.
+  // The lagged take is the normal one's script cut short (its pause 1.5 s,
+  // not 6, its last click gone) at half the lag: same twice needs no loop
+  // wrap, and its frames are the normal take's first ones, frame for frame.
+  // The whole script at 40 ms took 127 s here (about 640 s on CI); this,
+  // 45 s (2026-12-01).
   it(
     "records the same loop twice, once under load",
     async () => {
       const lagged = await record(
         home,
         `${url}/gop2s`,
-        STEPS,
+        [...STEPS.slice(0, 2), { do: "pause", ms: 1500 }],
         {},
-        // Every CDP command held 40 ms (`lag.ts`): a slow machine.
-        40,
+        // Every CDP command held 20 ms (`lag.ts`): a slow machine.
+        20,
       );
       const one = (await numbers(normal)).filter((f) => f.n >= 0);
       const two = (await numbers(lagged)).filter((f) => f.n >= 0);
-      const key = (fs: { ms: number; n: number }[]) =>
-        fs.map((f) => `${Math.round(f.ms / HELD_FRAME_MS)}:${f.n}`);
+      const index = (f: { ms: number }) => Math.round(f.ms / HELD_FRAME_MS);
+      const normalAt = new Map(one.map((f) => [index(f), f.n]));
+      const takeMs = (fs: { ms: number }[]) => Math.max(...fs.map((f) => f.ms));
+      const perTake = (r: Recorded, fs: { ms: number }[]) =>
+        r.realMs / takeMs(fs);
       const s = JSON.stringify({
         realMs: [normal.realMs, lagged.realMs],
+        realPerTakeMs: [perTake(normal, one), perTake(lagged, two)],
         lagged: said(lagged, two),
         normal: said(normal, one),
       });
-      // Premise: the lag slowed the machine (the slowed walk took longer in
-      // real time), and both show the clip on most frames.
-      expect(lagged.realMs, s).toBeGreaterThan(normal.realMs);
-      expect(one.length, s).toBeGreaterThan(LOOP);
-      const a = key(one);
-      const b = key(two);
+      // Premise: the lag slowed the machine (more real time for each ms of
+      // take), the lagged take shows the clip on most of its frames, over
+      // more than two seconds, and the normal take has a frame at each of
+      // its times.
+      expect(perTake(lagged, two), s).toBeGreaterThan(perTake(normal, one));
+      expect(takeMs(two), s).toBeGreaterThan(2000);
+      expect(two.length, s).toBeGreaterThan(60);
+      expect(two.filter((f) => !normalAt.has(index(f))).map(index), s).toEqual(
+        [],
+      );
       expect(
-        a.flatMap((x, i) => (x === b[i] ? [] : [`${x} against ${b[i]}`])),
+        two.flatMap((f) =>
+          normalAt.get(index(f)) === f.n
+            ? []
+            : [`${index(f)}:${f.n} against ${normalAt.get(index(f))}`],
+        ),
         s,
       ).toEqual([]);
-      expect(b.length, s).toBe(a.length);
     },
-    // The lagged take: 127 s here, so about 640 s on CI.
-    4 * ONE_MS,
+    // The lagged take: 45 s here, so about 225 s on CI.
+    2 * ONE_MS,
   );
 });
 

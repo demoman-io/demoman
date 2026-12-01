@@ -263,12 +263,17 @@ const FORGIVEN = new Set<string>([
   // The video is right; one frame was taken a frame later, and said.
   "frameRetaken",
   // The video is right; a held video was let go (this machine's, so it is
-  // recorded again, see PAGE_ONLY) or holding was slow, and the report says.
+  // recorded again, see PAGE_ONLY), and the report says.
   "videoReleased",
-  "videoHoldSlow",
   // Held, but some frames drawn unconfirmed: this machine's, so recorded again.
   "videoUnconfirmed",
 ]);
+
+/** What a run says that is information, not a problem: the verdict leaves
+ *  it out, and the run report still says it: holding the page's videos was
+ *  slow, which the held-videos design calls information, not a failure.
+ *  The video is right and on its clock. */
+const INFORMATION = new Set<string>(["videoHoldSlow"]);
 
 /**
  * Whether a run answer can replace a committed video. Clean: complete, never
@@ -300,7 +305,9 @@ export function runVerdict(answer: Record<string, unknown>): RunVerdict {
     };
   if (r.outcome === "threw")
     return { kind: "failed", detail: `the run threw: ${r.error}` };
-  const kinds = [...new Set(r.frames?.degradations ?? [])];
+  const kinds = [...new Set(r.frames?.degradations ?? [])].filter(
+    (k) => !INFORMATION.has(k),
+  );
   const problems = kinds.map((k) => {
     const words = (DEGRADATION_WORDS as Record<string, string>)[k];
     return words === undefined ? k : `${words} (${k})`;
@@ -351,7 +358,6 @@ const PAGE_ONLY = [
   "connectionIgnored",
   "animationUnpinned",
   "answerUnpaced",
-  "videoHoldSlow",
 ];
 const pageOnly = (problems: string[]): boolean =>
   problems.every((p) => PAGE_ONLY.some((kind) => p.endsWith(`(${kind})`)));

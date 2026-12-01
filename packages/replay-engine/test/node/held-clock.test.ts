@@ -2376,6 +2376,40 @@ describe("the held clock's videos", () => {
 
   // Spec §7: what holding cost. Red if frames are not counted, or a seek's
   // time is not measured from its grant's end.
+  // Spec invariant: no path counts a video as held whose frames were not
+  // all confirmed. The pin answers the held videos its frame's check did
+  // not judge (a hold begun on a video Chrome played, one a page's
+  // animation frame revealed); each is counted unconfirmed for that frame.
+  // Red if shootOnce ignores the pin's `unjudged`; and a pin that answers
+  // something else is said, not read as none.
+  it("counts the held videos the pin left unjudged as unconfirmed", async () => {
+    let pins = 0;
+    const { clock } = setup({
+      waits: false,
+      pin: (): never =>
+        ({
+          ...(holds(() => ["k1"])() as object),
+          unjudged: ++pins === 1 ? ["k1"] : [],
+        }) as never,
+      landed: landsOn(1),
+    });
+    await clock.hold(START);
+    await clock.sleep(3 * F);
+    expect(pins).toBe(3); // premise: the first of three frames answered it
+    expect(clock.videos().map((v) => [v.frames, v.unconfirmed])).toEqual([
+      [2, 1],
+    ]);
+    const odd = setup({
+      waits: false,
+      pin: (): never =>
+        ({ ...(holds(() => ["k1"])() as object), unjudged: "k1" }) as never,
+    });
+    await odd.clock.hold(START);
+    await expect(odd.clock.sleep(F)).rejects.toThrow(
+      "not the held videos its frame did not judge",
+    );
+  });
+
   it("records each video's frames and seek times", async () => {
     const { clock } = setup({
       waits: false,
@@ -2828,6 +2862,7 @@ describe("PIN_ANIMATIONS", () => {
         video: false,
         holding: false,
         videos: [],
+        unjudged: [],
       });
   });
 
@@ -2911,6 +2946,7 @@ describe("PIN_ANIMATIONS", () => {
       video: true,
       holding: false,
       videos: [],
+      unjudged: [],
     });
     // The page sets a new src: nothing played of it, and it loads.
     Object.assign(clip, {
@@ -2933,11 +2969,13 @@ describe("PIN_ANIMATIONS", () => {
    *  frames itself, so a callback can come in any order around a seek. */
   const heldVideo = () => {
     let onFrame: ((now: number, meta: object) => void) | null = null;
+    let chromePlays = 0;
     const proto: Record<string, unknown> = {
       pause(this: { paused: boolean }) {
         this.paused = true;
       },
       play(this: { paused: boolean }) {
+        chromePlays++;
         this.paused = false;
         return Promise.resolve();
       },
@@ -2978,6 +3016,7 @@ describe("PIN_ANIMATIONS", () => {
       t: 1,
       paused: false,
       ended: false,
+      played: { length: 1 },
       loop: true,
       duration: 6,
       networkState: 1,
@@ -3027,12 +3066,19 @@ describe("PIN_ANIMATIONS", () => {
       `return (${PIN_ANIMATIONS})`,
     )(document, DocumentTimeline, window) as (heldMs: number) => {
       holding: boolean;
+      video: boolean;
+      said: string[];
+      unjudged: string[];
     };
     const call = <T>(name: string, ...args: unknown[]) =>
       (window[name] as (...a: unknown[]) => T)(...args);
     return {
       video: video as {
         pause: () => void;
+        play: () => Promise<void>;
+        paused: boolean;
+        played: { length: number };
+        checkVisibility: () => boolean;
         controls: boolean;
         readyState: number;
         currentTime: number;
@@ -3040,6 +3086,8 @@ describe("PIN_ANIMATIONS", () => {
         buffered: { length: number; start: () => number; end: () => number };
       },
       events,
+      /** How often the page's play() reached Chrome's. */
+      chromePlays: () => chromePlays,
       /** Chrome's own readyState for the video. */
       chromeReady: (n: number) => {
         ready = n;
@@ -3137,6 +3185,85 @@ describe("PIN_ANIMATIONS", () => {
     v.animationFrame();
     expect(v.seek(2 * F)).toBe(1);
     expect(v.landed(2 * F).unconfirmed).toEqual([]);
+  });
+
+  // The hold's own pause rejects a play() of the page's that Chrome has not
+  // resolved (below readyState 3, Chrome waits for the data to play): a
+  // played video is held only from 3, and waits (paced) until then. Red if
+  // the pin holds it at 2 (the guard in holdVideo gone).
+  it("waits to hold a played video until Chrome has the data to play it", () => {
+    const v = heldVideo();
+    v.chromeReady(2);
+    const p = v.pin(0);
+    expect(p).toMatchObject({ holding: false, video: true });
+    // Premise: Chrome plays it, and the hold did not pause it.
+    expect(v.video.paused).toBe(false);
+    v.chromeReady(3);
+    expect(v.pin(F).holding).toBe(true);
+  });
+
+  // A page's play() of a video with the data for a picture is held there:
+  // Chrome's play() is never called, and its clock stands at where it was
+  // until the pin's held time, which its first frame is; that frame is not
+  // unjudged (its picture is that start). Red if play() reaches Chrome
+  // (chromePlays 1), the clock runs from the stale held time of the last
+  // look (currentTime past 1 at the pin), or the frame is answered.
+  it("holds a video in the page's play(), from the pin's held time", () => {
+    const v = heldVideo();
+    Object.assign(v.video, { paused: true, played: { length: 0 } });
+    // Seen paused and not autoplaying: today's path, nothing held.
+    expect(v.pin(0).holding).toBe(false);
+    void v.video.play();
+    expect(v.chromePlays()).toBe(0);
+    const p = v.pin(5 * F);
+    expect(p).toMatchObject({ holding: true, unjudged: [] });
+    expect(v.video.currentTime).toBeCloseTo(1, 9);
+    v.animationFrame();
+    expect(v.seek(6 * F)).toBe(1);
+    expect(v.writes.at(-1)).toBeCloseTo(1 + F / 1000 + 0.001, 9);
+  });
+
+  // A video the pin does not look at (in a shadow root, a frame, or not in
+  // the document) would be held and never sought: its play() goes to
+  // Chrome, as before. Red if the play() hold drops its "the pin looks at
+  // it" check (chromePlays 0).
+  it("leaves the play() of a video the pin does not look at to Chrome", () => {
+    const v = heldVideo();
+    v.pin(0);
+    // Own fields, as the fake's: the held frames script has put getters on
+    // the prototype since it was made.
+    const other = Object.create(
+      Object.getPrototypeOf(v.video),
+      Object.getOwnPropertyDescriptors({
+        ...v.video,
+        paused: true,
+        played: { length: 0 },
+      }),
+    ) as { play: () => Promise<void> };
+    void other.play();
+    expect(v.chromePlays()).toBe(1);
+  });
+
+  // The frames the capture takes with no landing judged for them: a hold
+  // begun on a video Chrome played (its real-time picture), and a held video
+  // the check skipped as not drawn that the pin's animation frames show.
+  // Each is answered unjudged; one judged (sought, or not) is not. Red if
+  // either is dropped (judgedAt not stamped, or the clean start widened).
+  it("answers the held videos its frame did not judge", () => {
+    const v = heldVideo();
+    // Chrome played it (played 1, not paused): its hold's frame.
+    expect(v.pin(0).unjudged).toEqual(["v1@0"]);
+    v.animationFrame();
+    v.seek(F);
+    v.present(1.034, 4);
+    expect(v.landed(F).landed).toEqual(["v1@0"]);
+    expect(v.pin(F).unjudged).toEqual([]);
+    // Not drawn at the check; drawn by the pin's animation frames.
+    v.video.checkVisibility = () => false;
+    expect(v.seek(2 * F)).toBe(0);
+    expect(v.landed(2 * F)).toMatchObject({ landed: [], unconfirmed: [] });
+    v.video.checkVisibility = () => true;
+    expect(v.pin(2 * F).unjudged).toEqual(["v1@0"]);
   });
 
   // A seek written over one that never landed: the first one's frame may
@@ -3311,7 +3438,7 @@ describe("PIN_ANIMATIONS", () => {
       videos: [{ name: "clip.webm", held: true }],
     });
     expect(saidOf(late)).toEqual([
-      `a video said to have no source got one (clip.webm) and was held from ${Math.round(40 * F)} ms of held time`,
+      "a video said to have no source got one (clip.webm) and was held",
     ]);
   });
 
@@ -3378,7 +3505,7 @@ describe("PIN_ANIMATIONS", () => {
       videos: [{ name: "clip.webm", held: true }],
     });
     expect(saidOf(late)).toEqual([
-      `a video said to have no source got one (clip.webm) and was held from ${Math.round(40 * F)} ms of held time`,
+      "a video said to have no source got one (clip.webm) and was held",
     ]);
   });
 
@@ -3484,6 +3611,27 @@ describe("PIN_ANIMATIONS", () => {
       expect(v.seek(k * F), `frame ${k}`).toBe(0);
       expect(v.video.currentTime, `frame ${k}`).toBeCloseTo(sought, 9);
     }
+  });
+
+  // A stand the page's own seek ends: its clock goes on from the page's
+  // time, as data arriving would end it, so the page hears what a stand's
+  // end fires (a player that shows a spinner on waiting takes it down on
+  // canplay). Red if the setter ends the stand without firing them.
+  it("ends a stand on the page's seek with canplay and playing", async () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F);
+    v.present(1.033, 4);
+    expect(v.landed(F).landed).toEqual(["v1@0"]);
+    downloadedTo(v.video, 1.05);
+    v.seek(2 * F);
+    expect(v.landed(2 * F).short).toEqual(["v1@0"]);
+    // Premise: it stood, and the page heard it wait.
+    expect(await fired(v)).toEqual(["waiting"]);
+    expect(v.stand(["v1@0"], 2 * F)).toEqual(["v1@0"]);
+    v.video.currentTime = 0.5;
+    expect(await fired(v)).toEqual(["seeking", "canplay", "playing"]);
   });
 
   // The kept seek's frame can show mid-stand, after the frame's check (its
@@ -3603,10 +3751,10 @@ describe("PIN_ANIMATIONS", () => {
   // getter keeps the readyState the hold began with.
   it("reads a held video's readyState as its data arrives, not its seeks' dips", () => {
     const v = heldVideo();
-    v.chromeReady(2);
+    v.chromeReady(3);
     expect(v.pin(0).holding).toBe(true);
     v.chromeReady(1);
-    expect(v.video.readyState).toBe(2);
+    expect(v.video.readyState).toBe(3);
     v.chromeReady(4);
     expect(v.video.readyState).toBe(4);
     v.chromeReady(1);
@@ -3645,13 +3793,13 @@ describe("PIN_ANIMATIONS", () => {
       "window",
       `return (${PIN_ANIMATIONS})`,
     )(document, DocumentTimeline, window) as (heldMs: number) => unknown;
+    // Said once: red if the pin's own "a playing video runs on its own
+    // clock" follows the hold's reason for the same video.
     expect(pin(40)).toEqual({
-      said: [
-        "a video streams its data: it was not held",
-        "a playing video runs on its own clock: it was not held",
-      ],
+      said: ["a video streams its data: it was not held"],
       video: true,
       holding: false,
+      unjudged: [],
       videos: [
         {
           key: "v1@40",

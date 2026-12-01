@@ -151,7 +151,9 @@ const VIDEO_WAIT_MS = 3000;
  *  of the data to play through) is said once it has waited
  *  `VIDEO_WAIT_MS` of frames.
  *  Answers `{ said, video }`: what it could not pin, and whether a video
- *  plays or waits to, which the clock paces to real time.
+ *  plays or waits to, which the clock paces to real time; with the held
+ *  frames script, `holding`, the `videos` it recorded, and the held videos
+ *  it leaves `unjudged` for the capture (heldFramesScript).
  *  A video in a same-origin frame (an embedded player) or a shadow root is
  *  not seen here: `heldFramesScript` says it (a frame of another origin is
  *  said as one on its own clock, play.ts).
@@ -271,7 +273,8 @@ export const pinAnimationsScript = (frameMs: number): string => {
       continue;
     }
     video = true;
-    if (!window.__demomanVideoSaid) {
+    // A stream the hold said it does not hold is not said again.
+    if (!window.__demomanVideoSaid && !(window.__demomanVideoTold && window.__demomanVideoTold(m))) {
       window.__demomanVideoSaid = true;
       unpinned.push("a playing video runs on its own clock: it was not held");
     }
@@ -314,7 +317,7 @@ export const pinAnimationsScript = (frameMs: number): string => {
       unpinned.push("a video stopped on one frame while playing (at " + m.currentTime.toFixed(2) + " s of " + m.duration.toFixed(2) + ", readyState " + m.readyState + ", buffered to " + b.toFixed(2) + " s, networkState " + m.networkState + ")");
     }
   }
-  return { said: unpinned, video, holding, videos: hold ? window.__demomanHeldVideos() : [] };
+  return { said: unpinned, video, holding, videos: hold ? window.__demomanHeldVideos() : [], unjudged: hold ? window.__demomanUnjudged(v) : [] };
 }`;
 };
 
@@ -497,6 +500,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // it runs once more. Upgrade if a page cancels across a release.
   let frameIds = 1 << 30;
   const clocks = new WeakMap();
+  // Held in the page's play(), not yet seen by the pin: its clock stands at
+  // its start until the pin's held time (tell), which its first frame is.
+  const fresh = new Set();
   const byKey = new Map();
   const records = [];
   const late = [];
@@ -518,8 +524,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const d = e.el.duration;
     // A loop wraps where its seek's target (t + 0.001) passes the end: 180
     // frames of held time sum to 5.9999999 s, which is frame 0 of a 6 s
-    // loop.
-    return Math.max(0, e.el.loop ? ((t + 0.001) % d) - 0.001 : Math.min(t, d));
+    // loop. Short of the end it reads t itself (a page's seek to 1 reads 1).
+    return Math.max(0, e.el.loop && t + 0.001 >= d ? ((t + 0.001) % d) - 0.001 : Math.min(t, d));
   };
   // At the end, the seek stays a millisecond inside the clip, on its last
   // frame: a seek to the end itself is the clip ended.
@@ -550,6 +556,13 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (e.state === 1) for (const cb of e.cbs.values()) own.frame.call(e.el, cb);
     if (e.cbs) e.cbs.clear();
     e.state = state;
+    e.fresh = false;
+    fresh.delete(e);
+  };
+  // The latest held time told (a frame's seek, check, pin).
+  const tell = (v) => {
+    now = Math.max(now, v);
+    for (const e of fresh) Object.assign(e, { v0: now, tu: now });
   };
   // Chrome's events that Demoman's own pause, seeks and play cause. While
   // held, the page's calls never reach Chrome, so every such event Chrome
@@ -616,6 +629,24 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(this);
       if (!e) {
         stopped.delete(this);
+        // Held here, so Chrome never plays it: one Chrome played first is
+        // held from Chrome's real-time picture, not its clock's start
+        // (measured 2026-12-01, apps/runner/compare/held-probe-video-start.mjs:
+        // a play() at load showed frame 0 where its clock read frame 1,
+        // 10 of 10). One without the data for a picture yet goes to Chrome,
+        // which loads it; the pin holds it once it plays. Only a video the
+        // pin looks at (this document's, not a frame's or a shadow root's,
+        // which no pin seeks).
+        const c = !framed && this.paused && !this.ended && !this.error && this.currentSrc && this.readyState >= 2 && [...query("video")].includes(this) ? entryOf(this) : null;
+        if (c !== null && c.state === 0 && unholdable(this) === null) {
+          take(c, this, now, this.played.length === 0);
+          c.fresh = true;
+          fresh.add(c);
+          return new Promise((ok) => later(() => {
+            fire(this, "play", "playing");
+            ok();
+          }));
+        }
         return own.play.apply(this, arguments);
       }
       if (e.run) return new Promise((ok) => later(ok));
@@ -633,9 +664,13 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     swap("currentTime", "set", function (x) {
       const e = heldOf(this);
       if (!e || !Number.isFinite(Number(x))) return own.time.set.call(this, x);
-      // A page's seek moves a clock that stood short of data too.
+      // A page's seek moves a clock that stood short of data too, and ends
+      // its stand as data arriving would (stand): a player that showed a
+      // spinner on waiting hears canplay.
+      const stood = e.stood;
       anchor(e, { t0: Number(x), stood: false });
       pageSeek(e);
+      if (stood) later(() => (e.run ? fire(this, "canplay", "playing") : fire(this, "canplay")));
     });
     swap("currentTime", "get", function () {
       const e = heldOf(this);
@@ -686,6 +721,26 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     }, videoProto);
     for (const type of ["pause", "play", "playing", "seeking", "seeked", "waiting", "timeupdate", "canplay", "canplaythrough", "loadstart"])
       window.addEventListener(type, hush, true);
+    // A muted autoplay video is held as the data for its first picture
+    // arrives, before Chrome can begin it: Chrome begins one only after a
+    // capture and more page time (measured 2026-12-01,
+    // apps/runner/compare/held-probe-video-start.mjs), which a page screen of
+    // the walk's and a grant with no frame (a sleep's last) give before the
+    // pin's next look, and it was then held from Chrome's real-time picture
+    // (frame 0 for a clock at frame 1, 4 of 4). Its first frame is the pin's,
+    // as one held in the page's play().
+    window.addEventListener("loadeddata", (ev) => {
+      const m = ev.target;
+      if (!ev.isTrusted || framed || !m || m.tagName !== "VIDEO" || heldOf(m)) return;
+      if (!m.autoplay || !m.muted || !m.paused || m.ended || m.played.length > 0 || stopped.has(m) || m.error || !m.currentSrc) return;
+      if (![...query("video")].includes(m) || unholdable(m) !== null) return;
+      const c = entryOf(m);
+      if (c.state !== 0) return;
+      take(c, m, now, true);
+      c.fresh = true;
+      fresh.add(c);
+      later(() => fire(m, "play", "playing"));
+    }, true);
     swap("playbackRate", "set", function (x) {
       own.rate.set.call(this, x);
       const e = heldOf(this);
@@ -701,10 +756,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   } catch (e) {
     unhooked ??= e && e.message ? e.message : String(e);
   }
+  const STREAMS = "a video streams its data: it was not held";
   // Why a video cannot be held (spec §1), or null.
   const unholdable = (m) =>
     m.controls ? "a video has the browser's own controls, which would show it paused: it was not held"
-    : m.srcObject || streamed.has(m.currentSrc) ? "a video streams its data: it was not held"
+    : m.srcObject || streamed.has(m.currentSrc) ? STREAMS
     : m.mediaKeys ? "a video is protected (DRM): it was not held"
     : !/^(https?|data|blob):/.test(m.currentSrc) ? "a video's source is not a file (" + (String(m.currentSrc).split(":")[0] || "none") + "): it was not held"
     : unhooked !== null ? "the held clock could not hide the hold from the page (" + unhooked + "): a video was not held"
@@ -776,78 +832,26 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       fire(m, "timeupdate");
     }
   };
-  // The pin's look at one video: "held", "wait" (it waits to be held: pace
-  // it), "skip" (nothing to do), or undefined (today's path).
-  const holdVideo = (m, v, out) => {
-    now = Math.max(now, v);
-    doc ??= Math.round(v);
+  // A video's clock entry; a new source starts it afresh. Keyed by the
+  // pin's first look at it (holdVideo).
+  const entryOf = (m) => {
     let e = clocks.get(m);
-    if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys + "@" + doc, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
+    if (!e) clocks.set(m, (e = { el: m, key: null, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
     else if (e.state !== 3 && (e.src !== m.currentSrc || e.attr !== m.src || (e.state === 1 && !heldOf(m)))) {
       leave(e, 0);
-      Object.assign(e, { src: m.currentSrc, attr: m.src, said: new Set(), sourcelessFrom: null }); // a new source starts afresh
+      Object.assign(e, { src: m.currentSrc, attr: m.src, said: new Set(), sourcelessFrom: null, streams: false }); // a new source starts afresh
       // Its record takes the new file's name.
       if (e.rec !== null) e.rec.name = nameOf(m);
     }
-    // No error, only NO_SOURCE, when every <source> child failed: with a
-    // currentSrc when Chrome tried one, without when it refused each one's
-    // type. Without one it is also how a video just inserted with <source>
-    // children reads, before Chrome picks one (it sets NO_SOURCE, then waits
-    // for the task to end): given the sourceless video's grace.
-    if ((m.error || (m.networkState === 3 && m.readyState === 0)) && (m.currentSrc || (m.querySelector && m.querySelector("source")))) {
-      if (!m.error && !m.currentSrc) {
-        e.sourcelessFrom ??= v;
-        if (v - e.sourcelessFrom < SOURCELESS_MS - ${EPS}) return "skip";
-        e.saidSourceless = true;
-      }
-      const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
-      if (e.state < 2) e.state = 2;
-      decide(e, what, v);
-      say(e, what, out);
-      return "skip";
-    }
-    if (e.state === 1) {
-      if (!m.controls) {
-        tick(e, v);
-        return "held";
-      }
-      const what = "a video's controls were turned on: it was let go from " + Math.round(v) + " ms of held time";
-      letGo(e, v, what);
-      say(e, what, out);
-      return undefined;
-    }
-    if (e.state !== 0) return undefined;
-    // Playing, or muted autoplay (Chrome plays that unasked) not yet begun.
-    if (m.ended || (m.paused && !(m.autoplay && m.muted && m.played.length === 0 && !stopped.has(m)))) return undefined;
-    // No source chosen yet: Chrome picks one after the task that set it, so
-    // a video the page just inserted reads "" (seen 2026-12-01: said not
-    // held, then held). Nothing is decided until it has one; still without
-    // one SOURCELESS_MS of held time on (held time, not pins: a retaken
-    // frame pins its time twice), it is said as such. Judged on later
-    // frames, not at the take's end: a page navigated away before then
-    // would leave it unsaid. One that gets a source after that (a lazy
-    // load) and is held says so in words of its own.
-    if (!m.currentSrc && !m.srcObject && !m.error) {
-      e.sourcelessFrom ??= v;
-      if (v - e.sourcelessFrom < SOURCELESS_MS - ${EPS}) return "skip";
-    }
-    const why = unholdable(m);
-    if (why !== null) {
-      e.state = 2;
-      if (!m.currentSrc) e.saidSourceless = true;
-      decide(e, why, v);
-      say(e, why, out);
-      return undefined;
-    }
-    if (m.readyState < 2) return m.paused ? undefined : "wait";
-    // Held from here, from where it stands (spec §2); this frame was not
-    // sought, so it is not waited on.
-    // Chrome had not begun it (muted autoplay): the page hears it begin.
-    if (m.paused) later(() => fire(m, "play", "playing"));
-    // Played with too little data to be playing: it plays from here.
-    else if (m.readyState < 3) later(() => fire(m, "playing"));
+    return e;
+  };
+  // Held from here, from where it stands (spec §2), at held time v; the
+  // frame it is first seen on was not sought, so it is not waited on.
+  // \`clean\`: Chrome never played it, so its picture is its clock's start
+  // (unjudged).
+  const take = (e, m, v, clean) => {
     // A paused one's pause fires nothing, so from here every event is ours.
-    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState });
+    Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState, clean, startAt: null });
     Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [], stood: false, shownAt: null });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
@@ -857,12 +861,6 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     request(() => {
       e.settled = true;
     });
-    byKey.set(e.key, e);
-    decide(e, null, v);
-    if (e.saidSourceless) {
-      e.saidSourceless = false;
-      say(e, "a video said to have no source got one (" + nameOf(m) + ") and was held from " + Math.round(v) + " ms of held time", out);
-    }
     const loop = (e.loop = {});
     const seen = (at, meta) => {
       if (e.loop !== loop) return; // a later hold's loop counts now
@@ -888,6 +886,87 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       if (e.state === 1) own.frame.call(m, seen);
     };
     own.frame.call(m, seen);
+  };
+  // The pin's first frame of a hold: recorded, and its frame is v.
+  const adopt = (e, v, out) => {
+    e.fresh = false;
+    fresh.delete(e);
+    e.startAt = v;
+    byKey.set(e.key, e);
+    decide(e, null, v);
+    if (e.saidSourceless) {
+      e.saidSourceless = false;
+      say(e, "a video said to have no source got one (" + nameOf(e.el) + ") and was held", out);
+    }
+  };
+  // The pin's look at one video: "held", "wait" (it waits to be held: pace
+  // it), "skip" (nothing to do), or undefined (today's path).
+  const holdVideo = (m, v, out) => {
+    tell(v);
+    doc ??= Math.round(v);
+    const e = entryOf(m);
+    if (e.key === null) e.key = "v" + ++keys + "@" + doc;
+    // No error, only NO_SOURCE, when every <source> child failed: with a
+    // currentSrc when Chrome tried one, without when it refused each one's
+    // type. Without one it is also how a video just inserted with <source>
+    // children reads, before Chrome picks one (it sets NO_SOURCE, then waits
+    // for the task to end): given the sourceless video's grace.
+    if ((m.error || (m.networkState === 3 && m.readyState === 0)) && (m.currentSrc || (m.querySelector && m.querySelector("source")))) {
+      if (!m.error && !m.currentSrc) {
+        e.sourcelessFrom ??= v;
+        if (v - e.sourcelessFrom < SOURCELESS_MS - ${EPS}) return "skip";
+        e.saidSourceless = true;
+      }
+      const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
+      if (e.state < 2) e.state = 2;
+      decide(e, what, v);
+      say(e, what, out);
+      return "skip";
+    }
+    if (e.state === 1) {
+      // Held in the page's play() since the last pin.
+      if (e.fresh) adopt(e, v, out);
+      if (!m.controls) {
+        tick(e, v);
+        return "held";
+      }
+      const what = "a video's controls were turned on: it was let go";
+      letGo(e, v, what);
+      say(e, what, out);
+      return undefined;
+    }
+    if (e.state !== 0) return undefined;
+    // Playing, or muted autoplay (Chrome plays that unasked) not yet begun.
+    if (m.ended || (m.paused && !(m.autoplay && m.muted && m.played.length === 0 && !stopped.has(m)))) return undefined;
+    // No source chosen yet: Chrome picks one after the task that set it, so
+    // a video the page just inserted reads "" (seen 2026-12-01: said not
+    // held, then held). Nothing is decided until it has one; still without
+    // one SOURCELESS_MS of held time on (held time, not pins: a retaken
+    // frame pins its time twice), it is said as such. Judged on later
+    // frames, not at the take's end: a page navigated away before then
+    // would leave it unsaid. One that gets a source after that (a lazy
+    // load) and is held says so in words of its own.
+    if (!m.currentSrc && !m.srcObject && !m.error) {
+      e.sourcelessFrom ??= v;
+      if (v - e.sourcelessFrom < SOURCELESS_MS - ${EPS}) return "skip";
+    }
+    const why = unholdable(m);
+    if (why !== null) {
+      e.state = 2;
+      e.streams = why === STREAMS;
+      if (!m.currentSrc) e.saidSourceless = true;
+      decide(e, why, v);
+      say(e, why, out);
+      return undefined;
+    }
+    // One the page played waits for Chrome to play it (readyState 3): below
+    // that its play() may still be pending, and the hold's pause would
+    // reject it with an AbortError.
+    if (m.readyState < (m.paused ? 2 : 3)) return m.paused ? undefined : "wait";
+    // Chrome had not begun it (muted autoplay): the page hears it begin.
+    if (m.paused) later(() => fire(m, "play", "playing"));
+    take(e, m, v, m.paused);
+    adopt(e, v, out);
     return "held";
   };
   // Short of data (spec §4): a held video stands on its last frame, as a
@@ -920,7 +999,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
   };
   const seekVideos = (v) => {
-    now = Math.max(now, v);
+    tell(v);
     // A grant that ends off the frame grid (a sleep's last, mid-frame) is
     // never captured: frames are taken only on the grid, and the page reads
     // currentTime from the hold's clock, not Chrome's. Its seek, superseded
@@ -933,7 +1012,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     let n = 0;
     for (const m of query("video")) {
       const e = heldOf(m);
-      if (!e || !e.settled || !drawn(m)) continue;
+      if (!e || e.fresh || !e.settled || !drawn(m)) continue;
       e.at = v;
       // Inside the frame: a hair before its start lands on the one before.
       const target = mediaAt(e, v) + 0.001;
@@ -981,7 +1060,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // §7). \`seen\`: for each waiting one, the media time it shows (null: none
   // since the hold) and the held media time wanted.
   const videosLanded = (v) => {
-    now = Math.max(now, v);
+    tell(v);
     const waiting = [];
     const short = [];
     const loads = [];
@@ -990,7 +1069,9 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const seen = {};
     for (const m of query("video")) {
       const e = heldOf(m);
-      if (!e || !drawn(m)) continue;
+      if (!e || e.fresh || !drawn(m)) continue;
+      // Judged for this frame (unjudged).
+      e.judgedAt = v;
       if (e.at !== v) unconfirmed.push(e.key);
       else if (e.landed !== null) {
         // A superseded seek's frame is presented after the next seek was
@@ -1056,6 +1137,21 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     const t = e.stoodAt;
     return e.shownAt !== null && m !== null && m <= t && !e.stale.some((s) => m <= s && s < t);
   });
+  // After the pin's own work, the held videos drawn whose picture this
+  // frame's check (videosLanded) did not judge, which the capture takes
+  // unproven: one a page's animation frame revealed or scrolled in (not
+  // drawn at the check, so not sought), and a hold begun on this frame on
+  // a video Chrome had played, whose picture is Chrome's real-time one. A
+  // hold begun here on a video Chrome never played shows its clock's start
+  // (take), and is not one.
+  const unjudged = (v) => {
+    const out = [];
+    for (const m of query("video")) {
+      const e = heldOf(m);
+      if (e && e.key !== null && drawn(m) && e.judgedAt !== v && !(e.startAt === v && e.clean)) out.push(e.key);
+    }
+    return out;
+  };
   // Answers the keys it let go: one no longer held is not.
   const releaseVideos = (keys, v, why) => {
     const out = [];
@@ -1069,6 +1165,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     return out;
   };
   const flush = (v, server) => {
+    tell(v);
     if (origin === null) origin = FRAME * Math.round((v - performance.now()) / FRAME);
     window.__demomanServerFrame = !!server;
     const due = [...queue.keys()];
@@ -1114,6 +1211,11 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   Object.defineProperty(window, "__demomanSeekVideos", { value: seekVideos });
   Object.defineProperty(window, "__demomanVideosLanded", { value: videosLanded });
   Object.defineProperty(window, "__demomanReleaseVideos", { value: releaseVideos });
+  Object.defineProperty(window, "__demomanUnjudged", { value: unjudged });
+  // A stream the hold said it does not hold: the pin says no more of it.
+  // One with controls is still said as playing on its own clock (its
+  // reason, said at the first look, does not say it played).
+  Object.defineProperty(window, "__demomanVideoTold", { value: (m) => clocks.get(m)?.streams === true });
   Object.defineProperty(window, "__demomanStandVideos", { value: standVideos });
   if (typeof ownPause === "function") Object.defineProperty(window, "__demomanPause", { value: ownPause });
 })()`;
@@ -1902,11 +2004,22 @@ export function createHeldClock(deps: {
       video?: unknown;
       holding?: unknown;
       videos?: unknown;
+      unjudged?: unknown;
     } | null;
     if (!Array.isArray(pinned?.said))
       throw new Error(
         `the animation pin ${whenSaid()} answered ${JSON.stringify(failed)}, not the animations it could not pin`,
       );
+    // Held videos the capture takes with no landing judged for this frame
+    // (heldFramesScript's `unjudged`): unconfirmed, never held frames.
+    if (pinned.unjudged !== undefined && !Array.isArray(pinned.unjudged))
+      throw new Error(
+        `the animation pin ${whenSaid()} answered ${JSON.stringify(failed)}, not the held videos its frame did not judge`,
+      );
+    const unjudged = ((pinned.unjudged ?? []) as unknown[]).map(String);
+    const unproven = () => {
+      for (const k of unjudged) videoOf(k).unconfirmed++;
+    };
     for (const what of pinned.said)
       unpinned.push({ atMs: held, what: String(what) });
     holding = pinned.holding === true;
@@ -1932,7 +2045,11 @@ export function createHeldClock(deps: {
     try {
       shot = await answered(deps.capture(), SCREENSHOT, retake, spare);
     } catch (e) {
-      if (e instanceof Spared) e.videos = () => confirmed(false);
+      if (e instanceof Spared)
+        e.videos = () => {
+          confirmed(false);
+          unproven();
+        };
       // Chrome refused a capture outright on a slow runner, and the
       // run gave way at once. A refusal on a page that answers a second read
       // is taken again once, a frame of page time later, as an unanswered
@@ -1976,6 +2093,7 @@ export function createHeldClock(deps: {
     for (const listener of listeners)
       await listener({ sourceTimeMs: held, ...shot });
     confirmed(true, proven);
+    unproven();
   };
 
   /** Plays the frames a wait that is over is still owed, if any. */

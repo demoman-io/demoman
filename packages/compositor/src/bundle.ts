@@ -104,7 +104,8 @@ export const PageScreenSchema = z
 export const HeldVideoSchema = z.object({
   /** Its `src` file name, or "a video at x,y" by where it is on the page. */
   name: z.string(),
-  /** Whether it was held; a video let go says from which held time and why. */
+  /** Whether it was held; a video let go says from when, on the take's
+   *  time as every other time here (ms from its start), and why. */
   held: z.boolean(),
   why: z.string().optional(),
   fromMs: z.number().nonnegative().optional(),

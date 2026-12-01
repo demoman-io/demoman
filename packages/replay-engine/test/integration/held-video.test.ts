@@ -83,7 +83,9 @@ beforeAll(async () => {
       return;
     }
     const gate = name.startsWith("gated/");
-    const clip = gate ? name.slice(6) : name;
+    // /shut/<name>: GATE_BYTES and never the rest, whatever the gate.
+    const shut = name.startsWith("shut/");
+    const clip = gate || shut ? name.slice(5 + Number(gate)) : name;
     if (!CLIPS.includes(clip)) {
       res.writeHead(404).end();
       return;
@@ -103,12 +105,13 @@ beforeAll(async () => {
       }),
       "content-length": end - start + 1,
     });
-    if (!gate || gateOpen) {
+    if (!shut && (!gate || gateOpen)) {
       res.end(bytes.subarray(start, end + 1));
       return;
     }
     if (start < GATE_BYTES)
       res.write(bytes.subarray(start, Math.min(GATE_BYTES, end + 1)));
+    if (shut) return;
     gated.push(() =>
       res.end(bytes.subarray(Math.max(start, GATE_BYTES), end + 1)),
     );
@@ -201,6 +204,8 @@ interface Pinned {
   video: boolean;
   holding: boolean;
   videos: PageVideo[];
+  /** Held videos drawn whose picture the frame's check did not judge. */
+  unjudged: string[];
 }
 /** What the frame's last landing check answered. */
 interface Landed {
@@ -328,9 +333,17 @@ async function heldPage(name: string, html: string, before?: string) {
       `${what}: not within ${max} frames; the last pin answered ${JSON.stringify(seen.at(-1))}`,
     );
   };
+  /** A frame of page time and a capture with no pin: a sleep's last grant
+   *  and a page screen of the walk's, which the pin does not look in. */
+  const between = async () => {
+    await grant(held + F);
+    await cdp.send("Page.captureScreenshot", { format: "png" });
+  };
   await cdp.send("Page.navigate", { url: `${origin}/p/${name}` });
-  return { page, ev, frame, until };
+  return { page, ev, frame, until, between };
 }
+
+type Held = Awaited<ReturnType<typeof heldPage>>;
 
 /** A page script that logs `#v`'s media events in `events` (a test pushes
  *  its own markers there too). */
@@ -477,41 +490,216 @@ describe("a held video", () => {
     }
   });
 
-  // A video the page already plays when the hold begins is held from where
-  // it stood. Red if its clock starts elsewhere, or its first seeks do not
-  // land. The wait for Chrome's own animation frame before its first seek
-  // cannot be seen here (3 of 3 green without it: the capture runs the
-  // callbacks still pending): held-clock.test.ts's fake element covers it.
-  it("holds a video that was already playing from where the hold began", async () => {
+  /** Frames until the page's `#v` reads `js` true, a frame of real time
+   *  apart, so its data arrives. */
+  const framesUntil = async (h: Held, js: string) => {
+    for (let k = 0; k < 600 && !(await h.ev<boolean>(js)); k++) {
+      await h.frame();
+      await new Promise((r) => setTimeout(r, F));
+    }
+    expect(await h.ev<boolean>(js), js).toBe(true);
+  };
+
+  // A video the page plays with the data for a picture is held in its
+  // play(), so Chrome never plays it: the hold's own frame shows its
+  // clock's start, judged so (not unjudged), and the frames after are held
+  // from there. Red if play() goes to Chrome (played.length 1, and the
+  // hold's frame Chrome's real-time picture, unjudged), or its first seeks
+  // do not land. The wait for Chrome's own animation frame before a first
+  // seek cannot be seen here: held-clock.test.ts's fake element covers it.
+  it("holds a video the page plays in its play(), from where it stood", async () => {
     const h = await heldPage(
       "playing-first",
-      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop width="384" height="48"></video>`,
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop preload="auto" width="384" height="48"></video>`,
     );
     try {
-      const ready = () =>
-        h.ev<number>("document.getElementById('v')?.readyState ?? 0");
-      for (let k = 0; k < 600 && (await ready()) < 4; k++) {
-        await h.frame();
-        await new Promise((r) => setTimeout(r, F));
-      }
-      // It plays on Chrome's clock for a while of real time before the pin
-      // sees it: one frame of page time, granted a frame of real time apart.
+      await framesUntil(h, "document.getElementById('v')?.readyState >= 4");
+      // Off its start, so a picture left at frame 0 cannot pass.
+      await h.ev("document.getElementById('v').currentTime = 1");
+      await framesUntil(
+        h,
+        "!document.getElementById('v').seeking && document.getElementById('v').readyState >= 2",
+      );
       await h.ev("void document.getElementById('v').play()");
+      // Real time Chrome would play it in, had it the play().
       await new Promise((r) => setTimeout(r, 300));
-      await h.until((p) => p.holding, "the clip held");
+      const seen = await h.until((p) => p.holding, "the clip held");
+      const p = seen.at(-1);
       const t0 = await h.ev<number>("document.getElementById('v').currentTime");
-      // Premise: Chrome had presented frames of its own by then.
-      expect(
-        await h.ev(
-          "document.getElementById('v').getVideoPlaybackQuality().totalVideoFrames",
-        ),
-      ).toBeGreaterThan(1);
+      const shows = await readNumber(h.page);
+      const played = await h.ev<number>(
+        "document.getElementById('v').played.length",
+      );
+      const said = JSON.stringify({ t0, shows, played, p });
+      expect(t0, said).toBe(1);
+      expect(played, said).toBe(0);
+      expect(shows, said).toBe(frame30At(t0));
+      expect(p?.unjudged, said).toEqual([]);
       const nums: number[] = [];
       for (let k = 1; k < 30; k++) {
-        await h.frame();
+        expect((await h.frame()).unjudged, `frame ${k}`).toEqual([]);
         nums.push(await readNumber(h.page));
       }
       expectHeldFrom(t0, nums);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // Chrome begins a muted autoplay video only after a capture and more page
+  // time; a page screen of the walk's and a grant with no frame give it both
+  // before the pin looks, and it was held from Chrome's real-time picture.
+  // Held as its data arrives instead, Chrome never plays it. Red if the
+  // hold waits for the pin (the loadeddata hold gone): Chrome's played
+  // reads 1 and the hold's frame is unjudged.
+  it("holds a muted autoplay video before Chrome can begin it", async () => {
+    const h = await heldPage(
+      "autoplay-early",
+      loopPage("barcode-6s-gop2s.webm"),
+    );
+    try {
+      // Pinless grants until the data for a picture came in one of them.
+      const rs = () =>
+        h.ev<number>("document.getElementById('v')?.readyState ?? 0");
+      for (let k = 0; k < 600 && (await rs()) < 2; k++) {
+        await h.between();
+        await new Promise((r) => setTimeout(r, F));
+      }
+      // Premise: it has the data, and the pin has not looked at it yet.
+      expect(await rs()).toBeGreaterThanOrEqual(2);
+      // A capture and a grant: Chrome's autoplay would begin here.
+      await h.between();
+      const p = await h.frame();
+      const t0 = await h.ev<number>("document.getElementById('v').currentTime");
+      const shows = await readNumber(h.page);
+      const played = await h.ev<number>(
+        "document.getElementById('v').played.length",
+      );
+      const said = JSON.stringify({ t0, shows, played, p });
+      expect(p.holding, said).toBe(true);
+      expect(played, said).toBe(0);
+      expect(p.unjudged, said).toEqual([]);
+      expect(shows, said).toBe(frame30At(t0));
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A play() before the video has data goes to Chrome, which plays it on
+  // its own clock until the pin holds it: that frame's picture is Chrome's
+  // real-time one, not proven for its clock's start (measured: frame 0 for
+  // a clock at frame 1, 10 of 10), so the pin answers it unjudged and the
+  // clock counts it unconfirmed. Red if the hold's frame is not answered
+  // (heldFramesScript's `unjudged` dropping one Chrome played).
+  it("answers the hold's frame of a video Chrome played unjudged", async () => {
+    const h = await heldPage(
+      "played-at-load",
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop width="384" height="48"></video><script>document.getElementById("v").play();</script>`,
+    );
+    try {
+      const seen = await h.until((p) => p.holding, "the clip held");
+      const p = seen.at(-1);
+      const key = p?.videos[0]?.key;
+      const t0 = await h.ev<number>("document.getElementById('v').currentTime");
+      const shows = await readNumber(h.page);
+      const played = await h.ev<number>(
+        "document.getElementById('v').played.length",
+      );
+      const said = JSON.stringify({ t0, shows, played, p });
+      // Premise: Chrome played it before the hold (the hold reads Chrome's
+      // played ranges).
+      expect(played, said).toBeGreaterThan(0);
+      expect(key, said).toEqual(expect.any(String));
+      expect(p?.unjudged, said).toEqual([key]);
+      // From the next frame on it is sought and judged, held from t0.
+      const nums: number[] = [];
+      for (let k = 1; k < 30; k++) {
+        const q = await h.frame();
+        nums.push(await readNumber(h.page));
+        // The first seek may wait on one of Chrome's animation frames, and
+        // that frame's check then counts it unconfirmed instead.
+        if (k > 2) expect(q.unjudged, `frame ${k}`).toEqual([]);
+      }
+      expectHeldFrom(t0, nums);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A page's animation frame that reveals a held video runs in the pin,
+  // after the frame's check, which skipped it (not drawn): the capture
+  // takes the picture it was hidden on. Red if the pin does not answer it
+  // unjudged (videosLanded's judgedAt, or unjudged, gone).
+  it("answers a held video a page's animation frame reveals unjudged", async () => {
+    const h = await heldPage("revealed", loopPage("barcode-6s-gop2s.webm"));
+    try {
+      await h.until((p) => p.holding, "the clip held");
+      for (let k = 0; k < 10; k++) await h.frame();
+      const hidden = await readNumber(h.page);
+      await h.page.evaluate(() => {
+        (document.getElementById("v") as HTMLVideoElement).style.display =
+          "none";
+      });
+      for (let k = 0; k < 10; k++)
+        expect((await h.frame()).unjudged, `hidden ${k}`).toEqual([]);
+      await h.page.evaluate(() => {
+        requestAnimationFrame(() => {
+          (document.getElementById("v") as HTMLVideoElement).style.display = "";
+        });
+      });
+      const p = await h.frame();
+      const shows = await readNumber(h.page);
+      const next = await h.frame();
+      const after = await readNumber(h.page);
+      const said = JSON.stringify({ hidden, shows, after, p, next });
+      // Premise: revealed in the pin, it shows the picture it was hidden on,
+      // eleven frames of held time behind; the next frame is sought there.
+      expect(shows, said).toBe(hidden);
+      expect(after, said).toBe(hidden + 12);
+      expect(p.unjudged, said).toEqual([p.videos[0]?.key]);
+      expect(next.unjudged, said).toEqual([]);
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // The hold's own pause rejects a play() of the page's still pending (its
+  // readyState under 3: Chrome resolves it once it can play), and a player
+  // then shows its play button over the clip. Chrome did not reach 2 with
+  // a play() pending here (a load goes 0 to 4, a seek 1 to 3; measured
+  // 2026-12-01, apps/runner/compare/held-probe-video-start.mjs), so the page reads 2 by an own
+  // property while Chrome's play() is really pending (a seek past what the
+  // server sends). Red if the pin holds a played video below readyState 3.
+  it("leaves a video whose play() is pending to Chrome", async () => {
+    const h = await heldPage(
+      "pending-play",
+      `<!doctype html><body style="margin:0"><video id="v" src="/shut/barcode-6s-noisy.webm" muted loop preload="auto" width="384" height="48"></video>`,
+    );
+    try {
+      await framesUntil(h, "document.getElementById('v')?.readyState >= 3");
+      await h.ev(`(() => {
+  const v = document.getElementById('v');
+  v.currentTime = 4.5;
+  window.settled = "pending";
+  v.play().then(() => (settled = "resolved"), (e) => (settled = e.name));
+  Object.defineProperty(v, "readyState", { configurable: true, get: () => 2 });
+})()`);
+      const pins: Pinned[] = [];
+      for (let k = 0; k < 15; k++) pins.push(await h.frame());
+      const chrome = await h.ev<{ ready: number; paused: boolean }>(`(() => {
+  const v = document.getElementById('v');
+  return { ready: Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState").get.call(v), paused: v.paused };
+})()`);
+      const settled = await h.ev<string>("window.settled");
+      const said = JSON.stringify({ chrome, settled, last: pins.at(-1) });
+      // Premise: Chrome plays it (not paused) and has not the data to.
+      expect(chrome.paused, said).toBe(false);
+      expect(chrome.ready, said).toBeLessThan(3);
+      expect(settled, said).toBe("pending");
+      expect(
+        pins.every((p) => !p.holding && p.video),
+        said,
+      ).toBe(true);
     } finally {
       await h.page.close();
     }
@@ -635,6 +823,7 @@ describe("a held video", () => {
   const CONTROLS =
     "a video has the browser's own controls, which would show it paused: it was not held";
   const STREAM = "a video streams its data: it was not held";
+  const PLAYING = "a playing video runs on its own clock: it was not held";
   const LENGTH = "a video has no known length: it was not held";
 
   // Spec §1 and review focus: what the hold cannot take stays on today's
@@ -687,14 +876,12 @@ at("s").play();
       }
       expect(seen.every((p) => !p.holding)).toBe(true);
       expect(seen.at(-1)?.video).toBe(true);
-      expect(
-        said
-          .filter(
-            (w) =>
-              w !== "a playing video runs on its own clock: it was not held",
-          )
-          .sort(),
-      ).toEqual([CONTROLS, LENGTH, LENGTH, STREAM, STREAM].sort());
+      // Each said once; the pin's own line once, for the playing ones the
+      // hold said for a reason that does not say they played (a stream is
+      // not said again: held-clock.test.ts's hostile-page case).
+      expect(said.sort()).toEqual(
+        [CONTROLS, LENGTH, LENGTH, STREAM, STREAM, PLAYING].sort(),
+      );
       const videos = seen.at(-1)?.videos ?? [];
       expect(videos.map((v) => [v.held, v.why]).sort()).toEqual(
         [CONTROLS, LENGTH, LENGTH, STREAM, STREAM]
@@ -714,7 +901,7 @@ at("s").play();
       for (let k = 1; k < 30; k++) expect((await g.frame()).holding).toBe(true);
       await g.page.evaluate("document.getElementById('v').controls = true");
       const p = await g.frame();
-      const what = `a video's controls were turned on: it was let go from ${Math.round(p.to)} ms of held time`;
+      const what = "a video's controls were turned on: it was let go";
       expect(p.said).toContain(what);
       expect(p.holding).toBe(false);
       expect(p.video).toBe(true);
@@ -778,9 +965,12 @@ at("s").play();
   // A video the page inserts with a <source> child reads NO_SOURCE, no
   // error and no currentSrc until Chrome picks the source (it waits for a
   // stable state after the task): the reading of one whose every source was
-  // refused. Said it could not be played there, it was then held against
-  // that line. Red if anything says it could not be played, or it is not
-  // held.
+  // refused. Here Chrome picks the source before the pin first runs, so
+  // this case guards the real-Chrome premise (what the page read at
+  // insert) and the held result; the node cases in held-clock.test.ts
+  // ("holds a video whose <source> was picked a few frames after it came",
+  // and the one after the grace) are the ones a pin that judged the
+  // insert's reading turns red.
   it("holds a video inserted with a <source> child, unsaid", async () => {
     const h = await heldPage(
       "inserted-source",

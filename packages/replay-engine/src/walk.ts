@@ -4735,7 +4735,16 @@ export async function runWalk(
               clock: "held" as const,
               heldFrameMs: held.frameMs,
               ...(openingMs === undefined ? {} : { openingMs }),
-              ...(heldVideos.length === 0 ? {} : { heldVideos }),
+              // On the take's time, as every other time here.
+              ...(heldVideos.length === 0
+                ? {}
+                : {
+                    heldVideos: heldVideos.map((v) =>
+                      v.fromMs === undefined
+                        ? v
+                        : { ...v, fromMs: Math.max(0, v.fromMs - started) },
+                    ),
+                  }),
               // The opening load's requests began before the take did.
               networkSpans: held
                 .networkSpans()

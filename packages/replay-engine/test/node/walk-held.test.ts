@@ -1126,6 +1126,34 @@ describe("the walk on a held clock", () => {
       expect(got?.[0]?.startMs).toBe(80 - lead);
     });
 
+    // A let-go video's fromMs is the clock's held time, the opening's load
+    // included; the bundle's times are the take's. Red if the walk writes
+    // it unmapped (80 here, not 80 - lead), or lets it fall below 0.
+    it("writes a let-go video's time on the take's time", async () => {
+      const videos = [
+        {
+          ...video("clip.webm", 10),
+          held: false,
+          why: "let go",
+          fromMs: START + 80,
+        },
+        { ...video("early.webm", 10), held: false, why: "let go", fromMs: 0 },
+      ];
+      const r = await run([click("a")], {
+        network: NETWORK,
+        videos,
+        realMs: 1000,
+      });
+      const lead = leadOf(r.sleeps);
+      // Premise: the take started after the clock did, before 80 ms.
+      expect(lead).toBeGreaterThan(0);
+      expect(lead).toBeLessThan(80);
+      expect(r.result.bundle?.heldVideos?.map((v) => v.fromMs)).toEqual([
+        80 - lead,
+        0,
+      ]);
+    });
+
     // Red when a held video with unconfirmed frames reads as fully held.
     it("says a held video's unconfirmed frames", async () => {
       const videos = [{ ...video("clip.webm", 10), unconfirmed: 2 }];

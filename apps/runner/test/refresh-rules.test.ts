@@ -360,8 +360,9 @@ describe("recordWithRetry", () => {
       /^recorded with problems the page itself made/,
     );
   });
-  // Red when videoReleased joins PAGE_ONLY: a machine's let-go gets a second
-  // recording, and videoHoldSlow alone does not.
+  // Red when videoReleased joins PAGE_ONLY: a machine's let-go is recorded
+  // again, and videoHoldSlow alone is not. Red too when videoHoldSlow
+  // counts in the verdict (degraded, not clean): it is information.
   it("records a second time for a released video only", async () => {
     const withKind = (k: string) => ({
       ...clean,
@@ -374,8 +375,9 @@ describe("recordWithRetry", () => {
     await recordWithRetry(unconfirmed.run, "Flow", log);
     expect(unconfirmed.count()).toBe(2);
     const slow = runs(withKind("videoHoldSlow"), clean);
-    await recordWithRetry(slow.run, "Flow", log);
+    const got = await recordWithRetry(slow.run, "Flow", log);
     expect(slow.count()).toBe(1);
+    expect(got.verdict).toEqual({ kind: "clean" });
   });
   // Red when a step that never settled sends the flow round again: a stream
   // does not settle on the second recording either (seen in the trial).
@@ -452,17 +454,22 @@ describe("degradedNote", () => {
     return v.problems;
   };
   const MACHINE = "could not avoid on this machine";
-  // Red when videoHoldSlow leaves PAGE_ONLY (recorded again for nothing) or
-  // videoReleased joins it (a released video never gets a second try).
-  it("records again for a released video, not for a slow hold", () => {
-    expect(degradedNote(problems("videoHoldSlow"))).toContain(
-      "the page itself",
-    );
+  // Red when videoReleased joins PAGE_ONLY (a released video never gets a
+  // second try), or a slow hold is a problem: it is information, so it is
+  // neither "the page itself" nor this machine's in the note.
+  it("records again for a released video, and says no slow hold", () => {
     expect(degradedNote(problems("videoReleased"))).toContain(MACHINE);
     expect(degradedNote(problems("videoUnconfirmed"))).toContain(MACHINE);
-    expect(degradedNote(problems("videoReleased", "videoHoldSlow"))).toContain(
-      MACHINE,
-    );
+    const both = degradedNote(problems("videoReleased", "videoHoldSlow"));
+    expect(both).toContain(MACHINE);
+    expect(both).toContain("(videoReleased)");
+    expect(both).not.toContain("(videoHoldSlow)");
+    expect(
+      runVerdict({
+        ...clean,
+        frames: { spans: 2, degradations: ["videoHoldSlow"] },
+      }),
+    ).toEqual({ kind: "clean" });
   });
   // Red when an app's long poll or stream is blamed on the machine: neither
   // is, and recording again changes neither.

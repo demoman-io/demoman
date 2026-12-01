@@ -1483,7 +1483,7 @@ export function stillsOnlyTake(
  */
 function framesClause(report: RunReport): string {
   const kinds = [...new Set(report.frames.degradations)].filter(
-    (k) => !SCREENS_ONLY.has(k) && !OWN_CLOCK.has(k),
+    (k) => !SCREENS_ONLY.has(k) && !OWN_CLOCK.has(k) && !HELD_VIDEO.has(k),
   );
   const said = kinds.map((kind) =>
     kind === "pacingUnplaced" && report.frames.unplacedBeats !== undefined
@@ -1518,29 +1518,35 @@ const SCREENS_ONLY = new Set<Degradation["kind"]>([
 
 /**
  * The kinds a held recording says of what it could not hold on the video's
- * clock (a frame from another site, a playing video, a connection gone
- * quiet). Every frame was kept, so they never say one was lost
- * (`ownClockClause`). Whether refresh records again is its own set
- * (`PAGE_ONLY`): not for the page's own, yes for a video let go or drawn
- * unconfirmed on this machine.
+ * clock (a frame from another site, a playing video, a video let go, a
+ * connection gone quiet). Every frame was kept, so they never say one was
+ * lost (`ownClockClause`). Whether refresh records again is its own set
+ * (`PAGE_ONLY`): not for the page's own, yes for a video let go on this
+ * machine.
  */
 const OWN_CLOCK = new Set<Degradation["kind"]>([
   "connectionIgnored",
   "animationUnpinned",
   "answerUnpaced",
   "videoReleased",
-  "videoHoldSlow",
+]);
+/** What a held take says of a video it did hold: some frames drawn
+ *  unconfirmed, or holding was slow. On the video's clock, so said apart
+ *  from `OWN_CLOCK`; no frame was lost either. */
+const HELD_VIDEO = new Set<Degradation["kind"]>([
   "videoUnconfirmed",
+  "videoHoldSlow",
 ]);
 
 function ownClockClause(report: RunReport): string {
-  const kinds = [...new Set(report.frames.degradations)].filter((k) =>
-    OWN_CLOCK.has(k),
-  );
-  const said = kinds.map((kind) => `${DEGRADATION_WORDS[kind]} (${kind})`);
-  return said.length === 0
-    ? ""
-    : ` Every frame was kept, but not all of the page was on the video's clock: ${said.join("; ")}.`;
+  const kinds = [...new Set(report.frames.degradations)];
+  const said = (set: Set<Degradation["kind"]>) =>
+    kinds
+      .filter((k) => set.has(k))
+      .map((kind) => `${DEGRADATION_WORDS[kind]} (${kind})`);
+  const own = said(OWN_CLOCK);
+  const held = said(HELD_VIDEO);
+  return `${own.length === 0 ? "" : ` Every frame was kept, but not all of the page was on the video's clock: ${own.join("; ")}.`}${held.length === 0 ? "" : ` Every frame was kept, and the page's videos were held on the video's clock: ${held.join("; ")}.`}`;
 }
 
 /** The page screens' sentence: what refresh will not compare, or compared

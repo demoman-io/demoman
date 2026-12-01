@@ -703,12 +703,22 @@ describe("RunReport", () => {
     expect(own).toContain("(connectionIgnored)");
     expect(own).not.toContain("The video is intact");
     expect(own).toContain(" For refresh: ");
-    // Red when a video kind leaves OWN_CLOCK (read as a lost frame) or its
-    // words change.
+    // Red when a video kind is read as a lost frame, or its words change; or
+    // when a video that was held (unconfirmed frames, a slow hold) is said
+    // to be off the video's clock, beside one let go, which was.
     const videos = verdictLine(
       build(["videoReleased", "videoHoldSlow", "videoUnconfirmed"]),
     );
     expect(videos).not.toContain("not everything was kept");
+    const [, offClock = "", heldVideos = ""] =
+      /not all of the page was on the video's clock: (.*?)\. Every frame was kept, and the page's videos were held on the video's clock: (.*?)\./.exec(
+        videos,
+      ) ?? [];
+    expect(offClock, videos).toContain("(videoReleased)");
+    expect(offClock, videos).not.toContain("(videoHoldSlow)");
+    expect(offClock, videos).not.toContain("(videoUnconfirmed)");
+    expect(heldVideos, videos).toContain("(videoHoldSlow)");
+    expect(heldVideos, videos).toContain("(videoUnconfirmed)");
     expect(videos).toContain(
       "a video on the page could not be held on this machine (its frame did not show in time after a seek), so it ran on its own clock from there and may not match the video's pacing; a second run may hold it (videoReleased)",
     );
