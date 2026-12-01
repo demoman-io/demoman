@@ -788,6 +788,21 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     }, videoProto);
     for (const type of ["pause", "play", "playing", "seeking", "seeked", "waiting", "timeupdate", "canplay", "canplaythrough", "loadstart"])
       window.addEventListener(type, hush, true);
+    // A paused video's first picture, arriving while page time is paused,
+    // left the next screenshot unanswered until more page time was granted,
+    // on Linux under --run-all-compositor-stages-before-draw (a video at
+    // the default preload; none at preload auto, none on the Mac; measured
+    // 2026-12-01, apps/runner/compare/held-probe-video-first-frame.mjs):
+    // the clock's capture then waited out its whole budget and retook the
+    // frame. A frame callback asked for before the picture arrives keeps it
+    // from doing so (none after it in the same measure, a page's seeks
+    // included), so every load asks Chrome for one, which does nothing.
+    // shortcut: a video loading while out of the document is not reached
+    // (its loadstart does not come here). Upgrade if one shows the hang.
+    window.addEventListener("loadstart", (ev) => {
+      const m = ev.target;
+      if (ev.isTrusted && m && m.tagName === "VIDEO" && own.frame) own.frame.call(m, () => undefined);
+    }, true);
     // A muted autoplay video is held as the data for its first picture
     // arrives, before Chrome can begin it: Chrome begins one only after a
     // capture and more page time (measured 2026-12-01,

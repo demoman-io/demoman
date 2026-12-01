@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { GRANT_EXPIRY_TIMEOUT_MS } from "../../src/held-clock.js";
 import { HELD_FRAMES_SCRIPT, PIN_ANIMATIONS } from "../../src/index.js";
 
 const CLIPS = [
@@ -266,6 +267,27 @@ async function heldPage(name: string, html: string, before?: string) {
       );
     return r.result.value as T;
   };
+  /** The frame's capture, within the clock's budget for a read
+   *  (GRANT_EXPIRY_TIMEOUT_MS): one that goes unanswered fails the test
+   *  with the page's videos, not its timeout with nothing. */
+  const capture = async (to: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((ok) => {
+      timer = setTimeout(() => ok("late"), GRANT_EXPIRY_TIMEOUT_MS);
+    });
+    const shot = await Promise.race([
+      cdp.send("Page.captureScreenshot", { format: "png" }),
+      late,
+    ]).finally(() => clearTimeout(timer));
+    if (shot === "late")
+      throw new Error(
+        `the capture at ${to} ms went unanswered for ${GRANT_EXPIRY_TIMEOUT_MS} ms; the page's videos: ${JSON.stringify(
+          await ev(
+            "[...document.querySelectorAll('video')].map((v) => ({ readyState: v.readyState, networkState: v.networkState, preload: v.preload, paused: v.paused }))",
+          ),
+        )}`,
+      );
+  };
   /** One frame; the page before its document loads has no hold to call. */
   const frame = async (): Promise<
     Pinned & {
@@ -313,7 +335,7 @@ async function heldPage(name: string, html: string, before?: string) {
     const pinned = await ev<Pinned>(`(${PIN_ANIMATIONS})(${to})`);
     // The frame's capture, as the clock takes one: Chrome draws a frame for
     // it, and a hold that just began waits for one before its first seek.
-    await cdp.send("Page.captureScreenshot", { format: "png" });
+    await capture(to);
     // As the clock: a standing video's picture judged once captured.
     const proven =
       stood.length > 0 &&
@@ -346,7 +368,7 @@ async function heldPage(name: string, html: string, before?: string) {
    *  and a page screen of the walk's, which the pin does not look in. */
   const between = async () => {
     await grant(held + F);
-    await cdp.send("Page.captureScreenshot", { format: "png" });
+    await capture(held);
   };
   await cdp.send("Page.navigate", { url: `${origin}/p/${name}` });
   return { page, ev, frame, until, between };
@@ -729,6 +751,15 @@ document.body.append(v);
 </script>`,
     );
     try {
+      // Grants with no pin until Chrome plays it: Chrome can reach
+      // readyState 3 before it moves the clip at all (played 0 on CI
+      // ubuntu, 2026-12-01), and the pin holds it at 3.
+      const playedNow = () =>
+        h.ev<number>("document.getElementById('v')?.played.length ?? 0");
+      for (let k = 0; k < 600 && (await playedNow()) === 0; k++) {
+        await h.between();
+        await new Promise((r) => setTimeout(r, F));
+      }
       const seen = await h.until((p) => p.holding, "the clip held");
       const p = seen.at(-1);
       const key = p?.videos[0]?.key;
@@ -1313,6 +1344,47 @@ v.addEventListener("pause", () => { b.className = ""; });
         look.push(await h.ev<string>("document.getElementById('b').className"));
       }
       expect(look, JSON.stringify(look)).toEqual(Array(60).fill("playing"));
+    } finally {
+      await h.page.close();
+    }
+  });
+
+  // A paused video at the default preload, which nothing plays: its first
+  // picture, arriving while page time was paused, left the next capture
+  // unanswered until more page time came, on Linux under the held flags
+  // (measured 2026-12-01, apps/runner/compare/held-probe-video-first-frame.mjs;
+  // the custom player above and the default preload's play() above timed
+  // out on CI). Red on Linux if heldFramesScript stops asking Chrome for a
+  // frame callback on each load: the capture's budget runs out. The Mac
+  // never hung here, so it is green there either way; held-clock.test.ts's
+  // "asks Chrome for a frame callback on every load of a video" is red on
+  // both.
+  it("answers every capture as a paused video's first picture arrives", async () => {
+    const h = await heldPage(
+      "first-picture",
+      `<!doctype html><body style="margin:0"><video id="v" src="/barcode-6s-gop2s.webm" muted loop width="384" height="48"></video>`,
+    );
+    try {
+      const look = () =>
+        h.ev<{ readyState: number; preload: string; paused: boolean }>(
+          "(() => { const v = document.getElementById('v'); return v ? { readyState: v.readyState, preload: v.preload, paused: v.paused } : { readyState: 0, preload: '', paused: true }; })()",
+        );
+      const seen: unknown[] = [];
+      for (let k = 0; k < 600 && (await look()).readyState < 2; k++) {
+        seen.push(await h.frame());
+        await new Promise((r) => setTimeout(r, F));
+      }
+      // Ten frames past its first picture, each captured.
+      for (let k = 0; k < 10; k++) seen.push(await h.frame());
+      const at = await look();
+      const said = JSON.stringify({ at, last: seen.at(-1) });
+      // Premise: Chrome's own preload (no attribute, so not "auto", under
+      // which no capture hung), the picture arrived, and nothing played or
+      // held it.
+      expect(at.preload, said).not.toBe("auto");
+      expect(at.readyState, said).toBeGreaterThanOrEqual(2);
+      expect(at.paused, said).toBe(true);
+      expect((seen.at(-1) as Pinned).holding, said).toBe(false);
     } finally {
       await h.page.close();
     }

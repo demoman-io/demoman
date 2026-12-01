@@ -9,6 +9,8 @@ import { HELD_FRAME_MS } from "@demoman/replay-engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listenOnLoopback } from "../src/loopback.js";
 import { pageFrames, type Recorded, record } from "./held-record.js";
+import { keepOnFailure } from "./keep-on-failure.js";
+import { heldByLagMs } from "./lag.js";
 
 /**
  * Held videos on the picture (spec "Testing"): a page's plain-file video
@@ -182,8 +184,10 @@ afterAll(async () => {
  *  shows: the clip at 0,0, 384x48 of the 1280x800 viewport, read as 8x1,
  *  a cell over 128 a set bit. -1 where the crop is no clean barcode (a cell
  *  between 64 and 192: the clip part-scrolled, or not there). */
+/** The clip's place in a page frame, as a fraction of it. */
+const CROP: [number, number, number, number] = [0, 0, 384 / 1280, 48 / 800];
 async function numbers(r: Recorded): Promise<{ ms: number; n: number }[]> {
-  const frames = await pageFrames(r, [0, 0, 384 / 1280, 48 / 800], {
+  const frames = await pageFrames(r, CROP, {
     width: 8,
     height: 1,
   });
@@ -228,10 +232,44 @@ const said = (r: Recorded, frames: { ms: number; n: number }[], more = {}) =>
     degradations: r.bundle.degradations.map((d) => [d.kind, d.note]),
     network: r.bundle.networkSpans,
     realMs: r.realMs,
-    spans: r.bundle.motionSpans.map((s) => [s.startMs, s.endMs]),
+    // Each span's pixel size and the crop's pixels in it (decode-probe's
+    // rounding), so a crop that misses the clip says where it looked.
+    spans: r.bundle.motionSpans.map((s) => ({
+      ms: [s.startMs, s.endMs],
+      px: `${s.width}x${s.height}`,
+      crop: `${Math.round(CROP[0] * s.width)},${Math.round(CROP[1] * s.height)} ${Math.round((CROP[2] - CROP[0]) * s.width)}x${Math.round((CROP[3] - CROP[1]) * s.height)}`,
+    })),
     ...more,
     frames: frames.map((f) => [Math.round(f.ms), f.n]),
   });
+
+/** Keeps a red case's evidence in test-failures/ (CI uploads it as
+ *  runner-failure-films-<os>-<shard>): each motion span the numbers were
+ *  read from, and the take's still nearest its middle, a full frame. */
+async function keep(label: string, r: Recorded): Promise<void> {
+  const spans = await Promise.all(
+    r.bundle.motionSpans.map(async (s, i) => ({
+      name: `span-${i}-${Math.round(s.startMs)}ms-${s.width}x${s.height}.mp4`,
+      bytes: await r.store.load(s.ref),
+    })),
+  );
+  const ends = r.bundle.keyframes.map((k) => k.sourceTimeMs);
+  const middle = (Math.min(...ends) + Math.max(...ends)) / 2;
+  const still = [...r.bundle.keyframes].sort(
+    (a, b) =>
+      Math.abs(a.sourceTimeMs - middle) - Math.abs(b.sourceTimeMs - middle),
+  )[0];
+  const kept = [...spans];
+  if (still !== undefined) {
+    const bytes = await r.store.load(still.ref);
+    const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+    kept.push({
+      name: `still-${Math.round(still.sourceTimeMs)}ms-${still.width}x${still.height}.${png ? "png" : "jpg"}`,
+      bytes,
+    });
+  }
+  keepOnFailure(`held-video-${label}`, () => kept);
+}
 
 /** A held loop's take, read: every frame that shows the clip shows the one
  *  for its held time (one offset), across the loop's wrap; and the premises
@@ -277,14 +315,19 @@ const ONE_MS = 240_000;
 
 describe("a held loop", () => {
   let normal: Recorded;
+  /** Real ms lagCdp held the normal take's commands: none. */
+  let normalLagMs = Number.NaN;
   beforeAll(async () => {
+    const before = heldByLagMs();
     normal = await record(home, `${url}/gop2s`, STEPS);
+    normalLagMs = heldByLagMs() - before;
   }, ONE_MS);
 
   // Red when the clock does not seek its videos each frame (held-clock.ts
   // `grant` without SEEK_VIDEOS): the paused clip then stands on the frame
   // the hold began on, and the premise that its number moves fails.
   it("records a held loop's frames at their held time", async () => {
+    await keep("loop", normal);
     const { frames, s } = await expectHeldLoop(normal, "barcode-6s-gop2s.webm");
     // Premise, not asserted: on the Mac the run took under 2 real ms per ms
     // of take (1.8 here, 2026-12-01), so holding the video did not drag it
@@ -317,6 +360,7 @@ describe("a held loop", () => {
   it(
     "records the same loop twice, once under load",
     async () => {
+      const lagBefore = heldByLagMs();
       const lagged = await record(
         home,
         `${url}/gop2s`,
@@ -325,6 +369,9 @@ describe("a held loop", () => {
         // Every CDP command held 20 ms (`lag.ts`): a slow machine.
         20,
       );
+      await keep("lagged", lagged);
+      await keep("lagged-normal", normal);
+      const laggedMs = heldByLagMs() - lagBefore;
       const one = (await numbers(normal)).filter((f) => f.n >= 0);
       const two = (await numbers(lagged)).filter((f) => f.n >= 0);
       const index = (f: { ms: number }) => Math.round(f.ms / HELD_FRAME_MS);
@@ -333,18 +380,25 @@ describe("a held loop", () => {
       const perTake = (r: Recorded, fs: { ms: number }[]) =>
         r.realMs / takeMs(fs);
       const s = JSON.stringify({
+        lagMs: [normalLagMs, laggedMs],
         realMs: [normal.realMs, lagged.realMs],
         realPerTakeMs: [perTake(normal, one), perTake(lagged, two)],
         lagged: said(lagged, two),
         normal: said(normal, one),
       });
-      // Premise: the lag slowed the machine: the lagged take, the shorter
-      // script, took more real time than the whole normal one (a ratio per
-      // ms of take passes with no lag, the shorter script's fixed overhead
-      // weighing more). The lagged take shows the clip on most of its
+      // Premise: the lag reached the lagged take's commands, and none of
+      // the normal one's: lagCdp counts each command it held, and every
+      // frame of the take sends at least one (its grant), so the lagged
+      // take held at least 20 ms a frame it read. Not real time: the lagged
+      // run against the normal one's real time is a race of two takes on
+      // a shared machine (on CI ubuntu the lagged, shorter take finished
+      // first, 51035 against 51990 ms). Red if the lag stops reaching the
+      // clock's session (lagCdp on another prototype, or set back to 0
+      // before the run). The lagged take shows the clip on most of its
       // frames, over more than two seconds, and the normal take has a frame
       // at each of its times.
-      expect(lagged.realMs, s).toBeGreaterThan(normal.realMs);
+      expect(normalLagMs, s).toBe(0);
+      expect(laggedMs, s).toBeGreaterThanOrEqual(20 * two.length);
       expect(takeMs(two), s).toBeGreaterThan(2000);
       expect(two.length, s).toBeGreaterThan(60);
       expect(two.filter((f) => !normalAt.has(index(f))).map(index), s).toEqual(
@@ -373,6 +427,7 @@ describe("a held video", () => {
     "holds a clip with a keyframe every 5 s",
     async () => {
       const r = await record(home, `${url}/gop5s`, STEPS);
+      await keep("gop5s", r);
       await expectHeldLoop(r, "barcode-6s-gop5s.webm");
     },
     ONE_MS,
@@ -390,6 +445,7 @@ describe("a held video", () => {
         { do: "click", on: { stableId: "top" }, zoom: false },
         { do: "pause", ms: 3000 },
       ]);
+      await keep("scroll", r);
       const frames = await numbers(r);
       // Scrolled away, the page stands still (white where the clip was),
       // so its frames are stills, not in the motion spans: the longest gap
@@ -437,6 +493,7 @@ describe("a held video", () => {
     "says a controls video and a clip it cannot play, and records the rest",
     async () => {
       const r = await record(home, `${url}/mixed`, STEPS);
+      await keep("mixed", r);
       const frames = await numbers(r);
       const s = said(r, frames);
       const unpinned = r.bundle.degradations
@@ -471,6 +528,7 @@ describe("a held video", () => {
       gated = [];
       gateOpen = false;
       const r = await record(home, `${url}/slow`, STEPS);
+      await keep("slow", r);
       const frames = await numbers(r);
       const clip = frames.filter((f) => f.n >= 0 && f.n < LOOP);
       // The longest time on one number: the stand. A picture that stands

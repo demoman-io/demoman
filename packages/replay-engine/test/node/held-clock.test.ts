@@ -3104,6 +3104,7 @@ describe("PIN_ANIMATIONS", () => {
   const heldVideo = () => {
     let onFrame: ((now: number, meta: object) => void) | null = null;
     let chromePlays = 0;
+    let frameAsks = 0;
     const proto: Record<string, unknown> = {
       pause(this: { paused: boolean }) {
         this.paused = true;
@@ -3115,6 +3116,7 @@ describe("PIN_ANIMATIONS", () => {
       },
       load() {},
       requestVideoFrameCallback: (cb: (now: number, meta: object) => void) => {
+        frameAsks++;
         onFrame = cb;
       },
       dispatchEvent: (ev: { type: string }) => events.push(ev.type) > 0,
@@ -3242,6 +3244,8 @@ describe("PIN_ANIMATIONS", () => {
       events,
       /** How often the page's play() reached Chrome's. */
       chromePlays: () => chromePlays,
+      /** How often Chrome's own requestVideoFrameCallback was called. */
+      frameAsks: () => frameAsks,
       /** Chrome's own readyState for the video. */
       chromeReady: (n: number) => {
         ready = n;
@@ -3462,6 +3466,23 @@ describe("PIN_ANIMATIONS", () => {
     expect(v.chromeFires("play")).toBe(true);
     expect(v.chromeFires("playing")).toBe(false);
     expect(v.chromeFires("play")).toBe(false);
+  });
+
+  // A paused video's first picture, arriving while page time is paused,
+  // left the next screenshot unanswered on Linux until more page time came
+  // (apps/runner/compare/held-probe-video-first-frame.mjs); a frame callback
+  // asked for before it keeps it from doing so. Each load asks Chrome for
+  // one, and the page still hears its loadstart. Red if the loadstart
+  // listener in heldFramesScript goes (no ask).
+  it("asks Chrome for a frame callback on every load of a video", () => {
+    const v = heldVideo();
+    Object.assign(v.video, { paused: true, played: { length: 0 } });
+    const before = v.frameAsks();
+    expect(v.chromeFires("loadstart")).toBe(false);
+    expect(v.frameAsks()).toBe(before + 1);
+    // A reload asks again.
+    v.chromeFires("loadstart");
+    expect(v.frameAsks()).toBe(before + 2);
   });
 
   // A play() mid-seek (Chrome's seeking) is not held there: its picture is
