@@ -99,11 +99,14 @@ const FRAMED = `<!doctype html><meta charset=utf-8><link rel=icon href="data:,">
 });</script>`;
 
 /** A click starts a muted video whose server sends its headers and then
- *  nothing: playing, and never moving off its first frame. */
+ *  nothing: playing, and never moving off its first frame. With native
+ *  controls, which the held clock does not hold (they would show it
+ *  paused): this case is the unheld video's stall. */
 const STALLED = `<!doctype html><meta charset=utf-8><link rel=icon href="data:,">
 <button id=ask style="position:absolute;left:40px;top:40px;width:160px;height:40px">Ask</button>
 <script>document.getElementById("ask").addEventListener("click", () => {
   const v = document.createElement("video");
+  v.controls = true;
   v.muted = true;
   v.src = "/stall.webm";
   v.style.cssText = "position:absolute;left:40px;top:120px;width:320px;height:180px";
@@ -116,11 +119,14 @@ const STALLED = `<!doctype html><meta charset=utf-8><link rel=icon href="data:,"
  *  VP8, as this Chromium plays no H.264), sent faster than it plays,
  *  as `compare/held-push.sh`'s video page. It loops, so it still plays at
  *  the pause's end however slowly the machine captures. Made with
- *  `ffmpeg -f lavfi -i "color=c=black:s=320x180:r=30:d=4,format=yuv420p,geq=lum='20+mod(N*20\,200)':cb=128:cr=128" -c:v libvpx -b:v 400k -auto-alt-ref 0`. */
+ *  `ffmpeg -f lavfi -i "color=c=black:s=320x180:r=30:d=4,format=yuv420p,geq=lum='20+mod(N*20\,200)':cb=128:cr=128" -c:v libvpx -b:v 400k -auto-alt-ref 0`.
+ *  With native controls, which the held clock does not hold: this page and
+ *  `AHEAD` are the unheld video's real-time playback, paced. */
 const AUTOPLAY = `<!doctype html><meta charset=utf-8><link rel=icon href="data:,">
 <button id=ask style="position:absolute;left:40px;top:40px;width:160px;height:40px">Ask</button>
 <script>document.getElementById("ask").addEventListener("click", () => {
   const v = document.createElement("video");
+  v.controls = true;
   v.muted = true;
   v.autoplay = true;
   v.loop = true;
@@ -676,6 +682,7 @@ describe("a held recording that waits on its server", () => {
   // recorder froze it) showed as a still picture, unsaid. Red if it is
   // unsaid, or said without why (its data, on CI's machines). Red if it is
   // unsaid or the note leaves out the video's state.
+  // Its video has controls (STALLED): held, it would stand as a server wait.
   it("says a video that stopped on one frame", async () => {
     const r = await record(home, `${url}/stalled`, [
       { do: "click", on: { stableId: "ask" }, zoom: false },
@@ -698,6 +705,7 @@ describe("a held recording that waits on its server", () => {
   // the data to start, and stood on its first frame, unsaid. Red if the
   // clock does not pace it (held-clock.ts `grant`): the video region then
   // never moves.
+  // Its video has controls (AUTOPLAY): held, it would follow held time.
   it("plays a video whose download runs at its own pace", async () => {
     const r = await record(home, `${url}/autoplay`, [
       { do: "click", on: { stableId: "ask" }, zoom: false },
@@ -788,6 +796,7 @@ describe("a held recording that waits on its server", () => {
   // on; the loop restarts only when currentTime reaches the end. That read
   // as a still, unsaid. Red if the pin does not count the frames Chrome
   // presents (held-clock.ts PIN_ANIMATIONS).
+  // Its video has controls (AHEAD): held, its picture is the held frame's.
   it("says a video whose picture ran ahead and stopped", async () => {
     // A retry starts unslowed and unseen.
     underwayAt = null;

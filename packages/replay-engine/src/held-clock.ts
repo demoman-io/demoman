@@ -921,12 +921,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // past the write's) at a media time at or before T. No window and no frame
   // length: a variable-rate clip, a 24 fps one, a rate of 2 or a start off
   // the frame grid each hold their frames' own lengths.
-  // Measured (2026-11-30, .superpowers/held-videos/probes/
-  // held-probe-seek-evidence.mjs, 40 seeks each of a 30 fps clip with a
-  // keyframe every 2 s and every 5 s and a 25 fps one, a frame's grant then
-  // page time paused): a frame callback came after every seek, 10 ms after
-  // the grant at the median and 20 ms at most, always the seek's frame
-  // (the element's current frame read the same). The seek itself does not
+  // Measured (2026-11-30, apps/runner/compare/held-probe-seek-evidence.mjs,
+  // 40 seeks each of a 30 fps clip with a keyframe every 2 s and every 5 s
+  // and a 25 fps one, a frame's grant then page time paused): a frame
+  // callback came after every seek, 10 ms after the grant at the median and
+  // 20 ms at most, always the seek's frame (the element's current frame read
+  // the same). The seek itself does not
   // finish there: 110 of 120 were still seeking after the grant and 300 ms
   // on, and seeked waits for more page time, which no frame would show.
   // A frame presented before the write is ruled out: a held video is paused
@@ -956,7 +956,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       else if (e.landed !== null) {
         // A superseded seek's frame is presented after the next seek was
         // written, before that one's own (measured 2026-12-01,
-        // .superpowers/held-videos/probes/held-probe-video-superseded.mjs:
+        // apps/runner/compare/held-probe-video-superseded.mjs:
         // up to 6 of 30 seeks one, three or 45 frames from the next, with
         // none, 1 ms or a frame's grant between the writes; in all 33 shown,
         // before the next seek's own frame, never after). Judged from
@@ -978,7 +978,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         // ranges do not reach the seek's target, or it stands already.
         // readyState cannot tell: every seek holds it at 1 until it lands,
         // the data there or not (measured 2026-12-01,
-        // .superpowers/held-videos/probes/held-probe-video-short.mjs). A
+        // apps/runner/compare/held-probe-video-short.mjs). A
         // clip downloading ahead of where it plays has its target buffered,
         // and its seek lands as any other: neither held nor paced. buffered
         // is Chrome's estimate (bytes spread evenly over the length), so a
