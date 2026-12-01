@@ -3204,41 +3204,40 @@ describe("PIN_ANIMATIONS", () => {
     });
   });
 
-  // A grant that ends inside a held frame (a sleep's last) asks for a media
-  // time inside the frame already shown. A seek written there, superseded by
-  // the next frame's, left that frame's capture a picture behind while its
-  // frame callback said the new one (apps/runner/compare/
-  // held-probe-video-subframe.mjs). Red if that seek is written, or if one
-  // is skipped before the frame's length is known or on the frame grid.
-  it("writes no seek into the frame its confirmed picture already shows", () => {
+  // A grant off the frame grid (a sleep's last, mid-frame) is never
+  // captured. Its seek, superseded by the next frame's, left that frame's
+  // capture a picture behind while its frame callback said the new one
+  // (apps/runner/compare/held-probe-video-subframe.mjs). A skip judged by
+  // the frames the hold presented took a 60 fps clip's frame for 33 ms, the
+  // step between the frames it presented, and judged the frame one behind
+  // landed 20 ms into a held frame. Red if a seek is written off the grid,
+  // or that time reads landed; red if a frame of the grid is not sought.
+  it("writes no seek for a grant off the frame grid", () => {
     const v = heldVideo();
     v.pin(0);
     v.animationFrame();
+    // A 60 fps clip: the hold presents every other frame, one a held frame.
     expect(v.seek(F)).toBe(1);
-    v.present(1.0333, 4);
+    v.present(62 / 60, 4);
     expect(v.landed(F).landed).toEqual(["v1@0"]);
-    // One frame presented: its length is not known yet, so it is sought.
-    expect(v.seek(F + 12)).toBe(1);
-    v.present(1.0333, 5);
-    expect(v.landed(F + 12).landed).toEqual(["v1@0"]);
     expect(v.seek(2 * F)).toBe(1);
-    v.present(1.0667, 6);
+    v.present(64 / 60, 5);
     expect(v.landed(2 * F).landed).toEqual(["v1@0"]);
-    // Two frames 33.4 ms apart: 12 ms into the frame is the one shown.
+    // 20 ms into the next held frame: media 1.0867 s, the clip's frame at
+    // 65/60, past the one shown (64/60) by more than half a clip frame.
     const writes = v.writes.length;
-    expect(v.seek(2 * F + 12)).toBe(0);
+    expect(v.seek(2 * F + 20)).toBe(0);
     expect(v.writes).toHaveLength(writes);
-    // Its picture is the frame for that time: landed, confirmed.
-    expect(v.landed(2 * F + 12)).toMatchObject({
+    expect(v.landed(2 * F + 20)).toMatchObject({
       waiting: [],
-      landed: ["v1@0"],
-      unconfirmed: [],
+      landed: [],
+      unconfirmed: ["v1@0"],
     });
     // The next frame of the grid is sought, and lands as any seek.
     expect(v.seek(3 * F)).toBe(1);
     expect(v.writes.at(-1)).toBeCloseTo(1 + (3 * F) / 1000 + 0.001, 9);
     expect(v.waiting(3 * F)).toEqual(["v1@0"]);
-    v.present(1.1, 7);
+    v.present(66 / 60, 6);
     expect(v.landed(3 * F)).toMatchObject({
       landed: ["v1@0"],
       unconfirmed: [],
@@ -3266,25 +3265,71 @@ describe("PIN_ANIMATIONS", () => {
     });
   });
 
-  // Still without a source a second of page time on, it is said once, as
-  // one the hold cannot take. Red if a sourceless video goes unsaid, or is
-  // said before then.
+  const saidOf = (a: unknown) => (a as { said: string[] }).said;
+  const SOURCELESS = "a video's source is not a file (none): it was not held";
+
+  // Still without a source a second of held time on, it is said once, as
+  // one the hold cannot take. Counted in held time: a retaken frame pins
+  // its time again. Red if a sourceless video goes unsaid, is said before
+  // a second, or is said for pins at one held time.
   it("says a video that stays without a source", () => {
     const v = heldVideo();
     Object.assign(v.video, { currentSrc: "", src: "" });
-    const said = Array.from(
-      { length: 40 },
-      (_, k) => (v.pin(k * F) as unknown as { said: string[] }).said,
+    // One held time pinned 40 times, as frames taken again.
+    expect(Array.from({ length: 40 }, () => saidOf(v.pin(0))).flat()).toEqual(
+      [],
     );
+    const said = Array.from({ length: 40 }, (_, k) => saidOf(v.pin(k * F)));
     const at = said.findIndex((s) => s.length > 0);
-    expect(at).toBe(Math.round(1000 / F) - 1);
+    expect(at).toBe(30);
     // Once, and the playing one's own-clock line as for any it cannot hold.
     expect(said.flat().filter((s) => s.includes("source"))).toEqual([
-      "a video's source is not a file (none): it was not held",
+      SOURCELESS,
     ]);
     expect(v.pin(40 * F)).toMatchObject({
       videos: [{ name: "a video at 0,0", held: false }],
     });
+  });
+
+  // A lazy load: the page gives it a source after it was said to have
+  // none. That line must not stand alone against a held record. Red if the
+  // late source goes unsaid, or the record does not say it held.
+  it("says a video that got its source late, and holds it", () => {
+    const v = heldVideo();
+    const clip = v.video as unknown as { currentSrc: string; src: string };
+    Object.assign(clip, { currentSrc: "", src: "" });
+    const said = Array.from({ length: 40 }, (_, k) => saidOf(v.pin(k * F)));
+    // Premise: it was said to have no source.
+    expect(said.flat()).toContain(SOURCELESS);
+    Object.assign(clip, {
+      currentSrc: "http://x.test/clip.webm",
+      src: "http://x.test/clip.webm",
+    });
+    const late = v.pin(40 * F);
+    expect(late).toMatchObject({
+      holding: true,
+      videos: [{ name: "clip.webm", held: true }],
+    });
+    expect(saidOf(late)).toEqual([
+      `a video said to have no source got one (clip.webm) and was held from ${Math.round(40 * F)} ms of held time`,
+    ]);
+  });
+
+  // A <source> whose type Chrome refuses sets no currentSrc: NO_SOURCE, no
+  // error. Red if it is said as a source that is not a file, or not at
+  // once, rather than as one it cannot play.
+  it("says a video whose every <source> was refused as one it cannot play", () => {
+    const v = heldVideo();
+    Object.assign(v.video, {
+      currentSrc: "",
+      src: "",
+      networkState: 3,
+      querySelector: (q: string) => (q === "source" ? {} : null),
+    });
+    v.chromeReady(0);
+    expect(saidOf(v.pin(0))).toEqual([
+      "a video could not be played on this machine (no source it can play), so the video shows none of it",
+    ]);
   });
 
   // A held video the page gives a new file starts afresh, and its record

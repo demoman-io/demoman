@@ -373,8 +373,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   const all = document.querySelectorAll;
   const query = (s) => all.call(document, s);
   const FRAME = ${frameMs};
-  // Frames a video may go without a source before it is said (holdVideo).
-  const SOURCELESS_FRAMES = Math.round(1000 / FRAME);
+  // Held ms a video may go without a source before it is said (holdVideo).
+  const SOURCELESS_MS = 1000;
   const queue = new Map();
   const said = new Set();
   let last = 0;
@@ -785,12 +785,14 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     if (!e) clocks.set(m, (e = { el: m, key: "v" + ++keys + "@" + doc, state: 0, src: m.currentSrc, attr: m.src, said: new Set(), rec: null }));
     else if (e.state !== 3 && (e.src !== m.currentSrc || e.attr !== m.src || (e.state === 1 && !heldOf(m)))) {
       leave(e, 0);
-      Object.assign(e, { src: m.currentSrc, attr: m.src, said: new Set(), sourceless: 0 }); // a new source starts afresh
+      Object.assign(e, { src: m.currentSrc, attr: m.src, said: new Set(), sourcelessFrom: null }); // a new source starts afresh
       // Its record takes the new file's name.
       if (e.rec !== null) e.rec.name = nameOf(m);
     }
-    // No error, only NO_SOURCE, when every <source> child failed.
-    if ((m.error || (m.networkState === 3 && m.readyState === 0)) && m.currentSrc) {
+    // No error, only NO_SOURCE, when every <source> child failed: with a
+    // currentSrc when Chrome tried one, without when it refused each one's
+    // type.
+    if ((m.error || (m.networkState === 3 && m.readyState === 0)) && (m.currentSrc || (m.querySelector && m.querySelector("source")))) {
       const what = "a video could not be played on this machine (" + (m.error ? m.error.message || "error " + m.error.code : "no source it can play") + "), so the video shows none of it";
       if (e.state < 2) e.state = 2;
       decide(e, what, v);
@@ -813,14 +815,19 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     // No source chosen yet: Chrome picks one after the task that set it, so
     // a video the page just inserted reads "" (seen 2026-12-01: said not
     // held, then held). Nothing is decided until it has one; still without
-    // one SOURCELESS_FRAMES frames on, it is said as such. Judged on later
+    // one SOURCELESS_MS of held time on (held time, not pins: a retaken
+    // frame pins its time twice), it is said as such. Judged on later
     // frames, not at the take's end: a page navigated away before then
-    // would leave it unsaid, and a second of page time is long past any
-    // source the page set with it.
-    if (!m.currentSrc && !m.srcObject && !m.error && (e.sourceless = (e.sourceless ?? 0) + 1) < SOURCELESS_FRAMES) return "skip";
+    // would leave it unsaid. One that gets a source after that (a lazy
+    // load) and is held says so in words of its own.
+    if (!m.currentSrc && !m.srcObject && !m.error) {
+      e.sourcelessFrom ??= v;
+      if (v - e.sourcelessFrom < SOURCELESS_MS - ${EPS}) return "skip";
+    }
     const why = unholdable(m);
     if (why !== null) {
       e.state = 2;
+      if (!m.currentSrc) e.saidSourceless = true;
       decide(e, why, v);
       say(e, why, out);
       return undefined;
@@ -834,7 +841,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     else if (m.readyState < 3) later(() => fire(m, "playing"));
     // A paused one's pause fires nothing, so from here every event is ours.
     Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState });
-    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [], stood: false, shownAt: null, gap: null });
+    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [], stood: false, shownAt: null });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
     // pause whose callbacks have not run: its first seek waits for one of
@@ -845,6 +852,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     });
     byKey.set(e.key, e);
     decide(e, null, v);
+    if (e.saidSourceless) {
+      e.saidSourceless = false;
+      say(e, "a video said to have no source got one (" + nameOf(m) + ") and was held from " + Math.round(v) + " ms of held time", out);
+    }
     const loop = (e.loop = {});
     const seen = (at, meta) => {
       if (e.loop !== loop) return; // a later hold's loop counts now
@@ -866,10 +877,6 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
         }
       }
       e.pf = Math.max(e.pf, meta.presentedFrames);
-      if (e.last !== null && meta.mediaTime !== e.last) {
-        const step = Math.abs(meta.mediaTime - e.last);
-        e.gap = e.gap === null ? step : Math.min(e.gap, step);
-      }
       e.last = meta.mediaTime; // what it shows, for a seek let go
       if (e.state === 1) own.frame.call(m, seen);
     };
@@ -907,6 +914,15 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   };
   const seekVideos = (v) => {
     now = Math.max(now, v);
+    // A grant that ends off the frame grid (a sleep's last, mid-frame) is
+    // never captured: frames are taken only on the grid, and the page reads
+    // currentTime from the hold's clock, not Chrome's. Its seek, superseded
+    // by the next frame's, left that frame's capture a picture behind while
+    // its frame callback and the decoder had the new one (measured
+    // 2026-12-01, apps/runner/compare/held-probe-video-subframe.mjs: 24 of
+    // 40 frames after such a grant, none without its seek). So none is
+    // written, and nothing is judged landed for that time.
+    if (Math.abs(v - Math.round(v / FRAME) * FRAME) > ${EPS}) return 0;
     let n = 0;
     for (const m of query("video")) {
       const e = heldOf(m);
@@ -921,20 +937,6 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
       // Standing: the seek it waits on is kept.
       if (e.stood) continue;
-      // Its confirmed picture is the frame the target falls in (a grant that
-      // ends inside a held frame, as a sleep's last one does): no seek. One
-      // written there, then superseded by the next frame's, left that
-      // frame's capture a picture behind while its frame callback and the
-      // decoder showed the new one (measured 2026-12-01,
-      // apps/runner/compare/held-probe-video-subframe.mjs: 24 of 40 frames
-      // after such a grant, none without its seek). The frame's length is
-      // the least step between two frames it presented, or no skip until it
-      // has presented two; and a held frame's step of media time bounds it,
-      // so a frame of the grid, one step past the last, is always sought.
-      if (e.sure && e.last !== null && e.gap !== null && e.last <= target && target - e.last < Math.min(e.gap, (FRAME * e.rate) / 1000) - 1e-6) {
-        Object.assign(e, { target, landed: target });
-        continue;
-      }
       // Written over a seek not confirmed (never landed: a frame taken
       // again, a video drawn at its seek and not at its check, one short of
       // data; or landed where a stale frame could stand): that seek's frame

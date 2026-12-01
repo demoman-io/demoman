@@ -17,7 +17,7 @@ import { pageFrames, type Recorded, record } from "./held-record.js";
  * number in as a barcode (replay-engine's `test/fixtures/barcode-6s-*.webm`:
  * 384x48, 8 bars, bar b white when bit b of the frame number is set; the
  * replay-engine integration lane asserts that of each clip), read here off
- * the recording's decoded page frames.
+ * take's decoded page frames.
  */
 
 /** The clip's frames in one loop (6 s at 30 fps). */
@@ -270,9 +270,9 @@ async function expectHeldLoop(r: Recorded, clip: string) {
   return { frames, c, s };
 }
 
-/** One recording and its read took 14-30 s here (2026-12-01: a walk of
- *  14 s, a mux of 3 s); with every CDP command held 40 ms, 117 s. CI is about
- *  5x slower. */
+/** One take and its read took 14-30 s here (2026-12-01: a walk of 14 s, a
+ *  mux of 3 s); with every CDP command held 40 ms, 117 s. CI is about 5x
+ *  slower. */
 const ONE_MS = 240_000;
 
 describe("a held loop", () => {
@@ -285,14 +285,21 @@ describe("a held loop", () => {
   // `grant` without SEEK_VIDEOS): the paused clip then stands on the frame
   // the hold began on, and the premise that its number moves fails.
   it("records a held loop's frames at their held time", async () => {
-    const { s } = await expectHeldLoop(normal, "barcode-6s-gop2s.webm");
-    // On a fast machine holding costs less than half the recording (no cost
-    // line), and the clip is never waited on as the network.
+    const { frames, s } = await expectHeldLoop(normal, "barcode-6s-gop2s.webm");
+    // Premise, not asserted: on the Mac the run took under 2 real ms per ms
+    // of take (1.8 here, 2026-12-01), so holding the video did not drag it
+    // to real time or worse; CI is about 5x slower. In the evidence below.
+    const realPerTake = normal.realMs / Math.max(...frames.map((f) => f.ms));
+    // On a fast machine holding costs less than half the time to record
+    // (no cost line), and the clip is never waited on as the network.
     expect(
       normal.bundle.degradations.filter((d) => d.kind === "videoHoldSlow"),
-      s,
+      `${s} realPerTake ${realPerTake}`,
     ).toEqual([]);
-    expect(normal.bundle.networkSpans ?? [], s).toEqual([]);
+    expect(
+      normal.bundle.networkSpans ?? [],
+      `${s} realPerTake ${realPerTake}`,
+    ).toEqual([]);
   }, 60_000);
 
   // Spec "Same twice, and under load". Red when a held frame's picture
@@ -330,7 +337,7 @@ describe("a held loop", () => {
       ).toEqual([]);
       expect(b.length, s).toBe(a.length);
     },
-    // The lagged recording: 127 s here, so about 640 s on CI.
+    // The lagged take: 127 s here, so about 640 s on CI.
     4 * ONE_MS,
   );
 });
@@ -349,9 +356,8 @@ describe("a held video", () => {
     ONE_MS,
   );
 
-  // Red when a video off screen is still sought (the walk pays for seeks
-  // nobody sees) or, on its return, shows where it was left instead of its
-  // held media time: the offset after the return differs from before.
+  // Red when a video, on its return, shows where it was left instead of
+  // its held media time: the offset after the return differs from before.
   it(
     "holds a loop scrolled away and back",
     async () => {

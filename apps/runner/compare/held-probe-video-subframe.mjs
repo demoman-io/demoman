@@ -16,8 +16,9 @@
 // Measured 2026-12-01 (Mac), before the fix, SUB=clock: 24 of the 40 frames
 // after a sub-frame grant showed the frame before, every one judged landed
 // and confirmed, the decoder on the new frame; SUB=none and SUB=bare 0. So
-// held-clock.ts writes no seek into the frame its confirmed picture shows.
-// After the fix: clock 0 of 40; raw (the old seek) 24 of 40, the decoder on
+// held-clock.ts writes no seek for a grant off the frame grid (none is
+// captured there). After the fix (rerun the same day): clock 0 of 40; raw
+// (the old seek) 24 and 25 of 40, the decoder on
 // the new frame each time, all judged landed; none and bare 0; the 25 fps
 // clip (CLIP=barcode-6s-25fps.webm, SUB=none), whose frames repeat on the
 // held grid, every screenshot the decoder's frame.
