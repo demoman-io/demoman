@@ -4735,8 +4735,8 @@ export async function runWalk(
               clock: "held" as const,
               heldFrameMs: held.frameMs,
               ...(openingMs === undefined ? {} : { openingMs }),
-              // The opening load's requests began before the take did.
               ...(heldVideos.length === 0 ? {} : { heldVideos }),
+              // The opening load's requests began before the take did.
               networkSpans: held
                 .networkSpans()
                 .filter((s) => s.endMs > started)

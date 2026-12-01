@@ -1520,8 +1520,9 @@ const SCREENS_ONLY = new Set<Degradation["kind"]>([
  * The kinds a held recording says of what it could not hold on the video's
  * clock (a frame from another site, a playing video, a connection gone
  * quiet). Every frame was kept, so they never say one was lost
- * (`ownClockClause`), and they are the page's own: refresh does not record
- * again for them (review of 2026-11-16).
+ * (`ownClockClause`). Whether refresh records again is its own set
+ * (`PAGE_ONLY`): not for the page's own, yes for a video let go or drawn
+ * unconfirmed on this machine.
  */
 const OWN_CLOCK = new Set<Degradation["kind"]>([
   "connectionIgnored",

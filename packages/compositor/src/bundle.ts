@@ -415,11 +415,12 @@ export const FrameBundleSchema = z
      * recorded before, whose source time includes it.
      */
     openingMs: z.number().nonnegative().optional(),
+    /** A held replay only: each page video the clock saw and what holding it cost. */
+    heldVideos: z.array(HeldVideoSchema).optional(),
     /**
      * A held replay only: the stretches of source time spent waiting on the
      * network, `label` the connections that made each ("POST /api/chat").
      */
-    heldVideos: z.array(HeldVideoSchema).optional(),
     networkSpans: z
       .array(
         z

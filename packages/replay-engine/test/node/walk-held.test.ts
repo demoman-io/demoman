@@ -1119,7 +1119,11 @@ describe("the walk on a held clock", () => {
         (d) => d.kind === "videoReleased",
       );
       expect(got?.map((d) => d.note)).toEqual(["clip.webm let go at 80 ms"]);
-      expect(got?.[0]?.startMs).toBeGreaterThanOrEqual(0);
+      // On the take's time: red if the walk ignores where the take started.
+      const lead = leadOf(r.sleeps);
+      expect(lead).toBeGreaterThan(0);
+      expect(lead).toBeLessThan(80);
+      expect(got?.[0]?.startMs).toBe(80 - lead);
     });
 
     // Red when a held video with unconfirmed frames reads as fully held.
