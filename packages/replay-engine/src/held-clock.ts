@@ -93,7 +93,11 @@ const REFUSED = /Unable to capture screenshot/;
  *  past it (`answered`'s `spare`): with the first read's late picture in
  *  its place, or with no frame there. The run is not given up, and the
  *  caller says which. */
-class Spared extends Error {}
+class Spared extends Error {
+  /** Counts the held videos of the frame not confirmed, once a picture
+   *  stands in for it: the first's picture is of another held time. */
+  videos: () => void = () => undefined;
+}
 
 /** `p`'s answer or its error, or SILENT after SECOND_READ_MS. */
 const bounded = (p: Promise<unknown>): Promise<unknown> => {
@@ -830,7 +834,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     else if (m.readyState < 3) later(() => fire(m, "playing"));
     // A paused one's pause fires nothing, so from here every event is ours.
     Object.assign(e, { hush: m.paused, tu: v, wraps: 0, seekStage: 0, shown: -1, cbs: new Map(), due: 0, ready: m.readyState });
-    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null });
+    Object.assign(e, { state: 1, t0: m.currentTime, v0: v, rate: m.playbackRate, run: true, at: -1, target: null, landed: null, pf: 0, pfAt: 0, settled: false, last: null, sure: false, stale: [] });
     own.pause.call(m);
     // A video playing until now may still have frames presented before this
     // pause whose callbacks have not run: its first seek waits for one of
@@ -887,12 +891,12 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       // callback), and the picture is already the one wanted. A microsecond
       // is under what Chrome's media time resolves.
       if (e.landed !== null && Math.abs(target - e.landed) < 1e-6) continue;
-      // Written over a seek that never landed (a frame taken again, a video
-      // drawn at its seek and not at its check, one short of data): that
-      // seek's frame may still come, at or before this target, and cannot
-      // be told from this one's, so what lands is not confirmed.
-      const blind = e.target !== null && e.landed === null;
-      Object.assign(e, { target, landed: null, pfAt: e.pf, due: frameIds, blind });
+      // Written over a seek not confirmed (never landed: a frame taken
+      // again, a video drawn at its seek and not at its check, one short of
+      // data; or landed where a stale frame could stand): that seek's frame
+      // may still come (\`videosLanded\`).
+      if (e.target !== null && !e.sure) e.stale.push(e.target);
+      Object.assign(e, { target, landed: null, pfAt: e.pf, due: frameIds, sure: false });
       own.time.set.call(m, target);
       n++;
     }
@@ -919,8 +923,8 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // (\`short\` of them with too little data to show it), \`landed\` on it,
   // and \`unconfirmed\`: not sought for this frame (its hold's first seek
   // still waits on an animation frame, or it was drawn only after the
-  // seek), or landed on a seek written blind, so its picture is not
-  // confirmed (spec §7). \`seen\`: for each waiting one,
+  // seek), or landed where a stale seek's frame could stand, so its picture
+  // is not confirmed (spec §7). \`seen\`: for each waiting one,
   // the media time it shows (null: none since the hold) and the held media
   // time wanted.
   const videosLanded = (v) => {
@@ -934,7 +938,23 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
       const e = heldOf(m);
       if (!e || !drawn(m)) continue;
       if (e.at !== v) unconfirmed.push(e.key);
-      else if (e.landed !== null) (e.blind ? unconfirmed : landed).push(e.key);
+      else if (e.landed !== null) {
+        // A superseded seek's frame is presented after the next seek was
+        // written, before that one's own (measured 2026-12-01,
+        // .superpowers/held-videos/probes/held-probe-video-superseded.mjs:
+        // up to 6 of 30 seeks one, three or 45 frames from the next, with
+        // none, 1 ms or a frame's grant between the writes; in all 33 shown,
+        // before the next seek's own frame, never after). Judged from
+        // the latest frame shown (the capture's picture), at media time m:
+        // confirmed when it is at or before the target T and no stale
+        // target S has m <= S < T. A stale frame starts at or before its S,
+        // so one past every S below T is none of theirs, and a frame from m
+        // to past S >= T holds T as well: the picture wanted either way.
+        const m = e.last;
+        e.sure = m <= e.target && !e.stale.some((s) => m <= s && s < e.target);
+        if (e.sure) e.stale = [];
+        (e.sure ? landed : unconfirmed).push(e.key);
+      }
       else {
         waiting.push(e.key);
         seen[e.key] = [e.last, e.target - 0.001];
@@ -1332,14 +1352,20 @@ export function createHeldClock(deps: {
    *  none comes near `answered`'s bound, and no grant is open. Answers
    *  what the frame confirmed, counted once the frame is filed: a frame
    *  taken again is not in the video. */
-  const landVideos = async (retake: boolean): Promise<() => void> => {
+  const landVideos = async (
+    retake: boolean,
+  ): Promise<(sure: boolean) => void> => {
     const landedAt = new Map<string, number>();
     const unsure = new Set<string>();
-    const commit = () => {
+    /** `sure`: the frame filed is the one the check looked at. */
+    const commit = (sure: boolean) => {
       for (const [k, ms] of landedAt) {
         const v = videoOf(k);
-        v.frames++;
-        v.seeks.push(ms);
+        if (!sure) v.unconfirmed++;
+        else {
+          v.frames++;
+          v.seeks.push(ms);
+        }
       }
       for (const k of unsure) videoOf(k).unconfirmed++;
     };
@@ -1663,6 +1689,7 @@ export function createHeldClock(deps: {
             );
           for (const listener of listeners)
             await listener({ sourceTimeMs: stood.heldAt, ...stood.value });
+          hung.videos();
         }
       } finally {
         retaking = null;
@@ -1685,7 +1712,9 @@ export function createHeldClock(deps: {
     if (fatal !== null) throw fatal;
     // Before the pin, as a browser runs a frame's video callbacks before its
     // animation frames: a page drawing the video in one sees this frame's.
-    const confirmed = holding ? await landVideos(retake) : () => undefined;
+    const confirmed = holding
+      ? await landVideos(retake)
+      : (_: boolean) => undefined;
     let failed: unknown;
     try {
       failed = await answered(
@@ -1733,6 +1762,7 @@ export function createHeldClock(deps: {
     try {
       shot = await answered(deps.capture(), SCREENSHOT, retake, spare);
     } catch (e) {
+      if (e instanceof Spared) e.videos = () => confirmed(false);
       // Chrome refused a capture outright on a slow runner, and the
       // run gave way at once. A refusal on a page that answers a second read
       // is taken again once, a frame of page time later, as an unanswered
@@ -1762,7 +1792,7 @@ export function createHeldClock(deps: {
       throw new Error("a frame was captured with no frame listener to file it");
     for (const listener of listeners)
       await listener({ sourceTimeMs: held, ...shot });
-    confirmed();
+    confirmed(true);
   };
 
   /** Plays the frames a wait that is over is still owed, if any. */

@@ -2483,6 +2483,55 @@ describe("the held clock's videos", () => {
     ]);
   });
 
+  // A retake's screenshot that hung too, with the first's late picture
+  // standing in: that picture is of another held time than the check
+  // looked at, so the held video is counted unconfirmed for the frame, not
+  // left out. Red if a stood-in frame counts nothing.
+  it("counts a held video unconfirmed on a frame a late picture stands in for", async () => {
+    vi.useFakeTimers();
+    const pin = holds(() => ["k1"]);
+    let shots = 0;
+    let real: (ms: number) => void = () => undefined;
+    const { clock, frames, advance } = setup({
+      waits: false,
+      pin: (_, source) =>
+        source.startsWith("(v, server)")
+          ? pin()
+          : ["http://x.test/login", "complete"],
+      landed: () => answer({ landed: ["k1"] }),
+      // Frame 2's screenshot answers late; its retake's never.
+      shot: () => {
+        const k = ++shots;
+        const shot = { bytes: new Uint8Array([k]), width: 2, height: 1 };
+        if (k === 3) return new Promise<never>(() => undefined);
+        if (k !== 2) return Promise.resolve(shot);
+        return new Promise((r) =>
+          setTimeout(() => {
+            real(1.5 * GRANT_EXPIRY_TIMEOUT_MS);
+            r(shot);
+          }, 1.5 * GRANT_EXPIRY_TIMEOUT_MS),
+        );
+      },
+    });
+    real = advance;
+    await clock.hold(START);
+    let failed: unknown = null;
+    const slept = clock.sleep(3 * F).catch((e: unknown) => {
+      failed = e;
+    });
+    await vi.advanceTimersByTimeAsync(
+      2 * (GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS),
+    );
+    await slept;
+    expect(failed).toBeNull();
+    // Premise: the late first picture stood in for the retake's frame.
+    expect(clock.retaken()[0]?.what ?? "").toContain("stands for the frame");
+    expect(frames.map((f) => f.bytes[0])).toEqual([1, 2]);
+    expect(clock.videos()).toEqual([
+      expect.objectContaining({ name: "k1.webm", frames: 0, unconfirmed: 1 }),
+    ]);
+  });
+
   // Plan review focus 3 as a recording meets it: a navigation calls no
   // rehold. The new document's check finds no held video (its registry is
   // empty, or not there at all), and its pin holds none: nothing is let go,
@@ -2968,6 +3017,45 @@ describe("PIN_ANIMATIONS", () => {
     expect(v.seek(3 * F)).toBe(1);
     v.present(1.1, 5);
     expect(v.landed(3 * F)).toMatchObject({
+      landed: ["v1@0"],
+      unconfirmed: [],
+    });
+  });
+
+  // A late frame can land each seek on its predecessor's picture: A never
+  // lands in its frame, B is written over it, A's frame then lands B, C is
+  // written over B, and B's own frame then lands C. Neither is the picture
+  // wanted, and neither is confirmed; C's own frame, past every stale
+  // target, is. Red if a seek written over a landing that was not
+  // confirmed counts as clean (C confirmed on B's frame).
+  it("confirms no seek on a frame a stale seek presents late", () => {
+    const v = heldVideo();
+    v.pin(0);
+    v.animationFrame();
+    v.seek(F); // A: target 1.0343
+    expect(v.waiting(F)).toEqual(["v1@0"]); // premise: A did not land
+    v.seek(2 * F); // B: 1.0677
+    v.present(1.0333, 4); // A's frame, late
+    expect(v.landed(2 * F)).toMatchObject({
+      landed: [],
+      unconfirmed: ["v1@0"],
+    });
+    v.seek(3 * F); // C: 1.1010
+    v.present(1.0667, 5); // B's own frame, after C was written
+    expect(v.waiting(3 * F)).toEqual([]); // premise: it landed C
+    expect(v.landed(3 * F)).toMatchObject({
+      landed: [],
+      unconfirmed: ["v1@0"],
+    });
+    v.present(1.1, 6); // C's own frame
+    expect(v.landed(3 * F)).toMatchObject({
+      landed: ["v1@0"],
+      unconfirmed: [],
+    });
+    // Confirmed: the next seek is clean again.
+    v.seek(4 * F);
+    v.present(1.1333, 7);
+    expect(v.landed(4 * F)).toMatchObject({
       landed: ["v1@0"],
       unconfirmed: [],
     });
