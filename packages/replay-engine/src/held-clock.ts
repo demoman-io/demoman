@@ -1410,8 +1410,9 @@ export interface HeldClock extends Clock {
   /** Whether a document's request is open (`NetworkWatch.loading`). */
   loading(): boolean;
   /** Whether a sleep begun now would begin in the server's time: a document's
-   *  request is open, or a wait heard of since the last frame, or heard
-   *  over, is owed frames. The walk plays frames until it is not before it
+   *  request is open, a wait heard of since the last look is still open, or
+   *  one that is over is owed frames its stretch has not played (what
+   *  `owedPaid` would play, never just that it was heard of late). The walk plays frames until it is not before it
    *  asks the page a timed question: a settle's quiet window ran inside the
    *  owed frames by as much as the machine made it (246 against 248 on a
    *  slowed one, traced 2026-11-16). */
@@ -2275,8 +2276,12 @@ export function createHeldClock(deps: {
     unproven();
   };
 
-  /** Plays the frames a wait that is over is still owed, if any. */
-  const owedPaid = async (looked: { real: number; held: number }) => {
+  /** What a wait that is over is still owed, or null when none can be: the
+   *  stretch it ends (the one open up to now, or one of its own from where
+   *  the page stood when it began), the waits heard since `looked`, and the
+   *  page time owed (none unless past `EPS`). One count for `owedPaid`,
+   *  which plays it, and `owing`, which asks it. */
+  const owedSince = (looked: { real: number; held: number }) => {
     // A stretch ends having followed all the real time of its wait,
     // also what passed inside a grant or a frame: a navigation's old
     // page answers neither until the new one commits (measured
@@ -2288,35 +2293,43 @@ export function createHeldClock(deps: {
     // a stretch of its own from where the page stood when it began,
     // kept only if it is owed time.
     const last = waitsSinceLook(looked);
-    let unseen: typeof span = null;
-    if (quiet !== null && last !== null) {
-      if (span?.endMs === held) for (const l of last.labels) span.labels.add(l);
-      else {
-        stretchFrom = dated(last, looked);
-        unseen = {
-          startMs: stretchFrom.held,
-          endMs: held,
-          labels: new Set(last.labels),
-        };
-      }
+    if (quiet === null) return null;
+    const continues = span?.endMs === held;
+    let from = stretchFrom;
+    if (!continues) {
+      if (last === null) return null;
+      from = dated(last, looked);
     }
-    const open = unseen ?? (span?.endMs === held ? span : null);
-    const owed =
-      open !== null && quiet !== null
-        ? stretchFrom.held + (quiet - stretchFrom.real) - held
-        : 0;
-    if (open !== null && owed > EPS) {
-      if (open === unseen) {
-        span = open;
-        spans.push(open);
-      }
-      await grant(frameFrom(held + owed));
-      unshot = false;
-      open.endMs = held;
-      await shoot(true);
-      return true;
+    return {
+      last,
+      continues,
+      from,
+      owed: from.held + (quiet - from.real) - held,
+    };
+  };
+  /** Plays the frames a wait that is over is still owed, if any. */
+  const owedPaid = async (looked: { real: number; held: number }) => {
+    const owing = owedSince(looked);
+    if (owing === null) return false;
+    const { last, continues, from, owed } = owing;
+    if (continues && span !== null)
+      for (const l of last?.labels ?? []) span.labels.add(l);
+    if (owed <= EPS) return false;
+    // The stretch open up to now, or one of its own.
+    const open =
+      continues && span !== null
+        ? span
+        : { startMs: from.held, endMs: held, labels: new Set(last?.labels) };
+    if (open !== span) {
+      stretchFrom = from;
+      span = open;
+      spans.push(open);
     }
-    return false;
+    await grant(frameFrom(held + owed));
+    unshot = false;
+    open.endMs = held;
+    await shoot(true);
+    return true;
   };
 
   return {
@@ -2383,14 +2396,18 @@ export function createHeldClock(deps: {
     failed: () => fatal,
     loading: () => network.loading(),
     owing() {
-      if (network.loading() || network.waitsSince(lookedAt.real) !== null)
-        return true;
-      const quiet = network.quietSince();
-      return (
-        quiet !== null &&
-        span?.endMs === held &&
-        stretchFrom.held + (quiet - stretchFrom.real) - held > EPS
-      );
+      if (network.loading()) return true;
+      // A wait heard of since the last look and still open: its stretch is
+      // still to come.
+      if (network.quietSince() === null)
+        return network.waitsSince(lookedAt.real) !== null;
+      // One that is over owes what its stretch has not played, as the next
+      // sleep counts it. Heard of after the last look is not owed in itself:
+      // a page's fetch or favicon whose end fell inside frames already taken
+      // owed none, and the settle played a designed frame for it only when
+      // Chrome's word of it came after the look (CI ubuntu, 2026-11-28:
+      // 13 frames for 12).
+      return (owedSince(lookedAt)?.owed ?? 0) > EPS;
     },
     networkSpans: () =>
       spans.map((s) => ({

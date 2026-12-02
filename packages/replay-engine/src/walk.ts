@@ -2272,6 +2272,14 @@ export async function runWalk(
       // (a load no request announced, review of Task 9 round 1, finding C).
       // Both are asked between frames, never heard from a browser event, so
       // the frame the loop ends on is the same on any machine.
+      // A request the new page starts while it loads is the navigation's
+      // wait (the author's ruling, 2026-11-30): "while it loads" is until
+      // its load event, the readyState "complete" asked here. Which side of
+      // that edge a request lands on is the page's own order (a script that
+      // runs before load runs before it on any machine), never when Chrome's
+      // word of it arrives; and a request over by a look is owed only the
+      // real time its stretch has not played (`HeldClock.owing`), so its
+      // frames do not follow which side of a look it was heard on.
       if (held !== undefined) {
         const loadBy = at() + STEP_SETTLE_CAP_MS;
         while ((held.owing() || (await documentLoading())) && at() < loadBy)
