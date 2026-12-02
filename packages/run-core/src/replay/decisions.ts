@@ -10,6 +10,7 @@ export interface TargetIdentity {
   accessibleName: string | null;
   textContent: string | null;
   treePath: string | null;
+  dataKey: string | null;
 }
 
 /** An anchor id the scene holds no anchor for. */
@@ -103,6 +104,7 @@ export function decisionRecord(
           accessibleName: f.accessibleName,
           textContent: f.textContent,
           treePath: f.treePath,
+          dataKey: f.dataKey,
         };
   };
   const stepOf = (actionId: string) => indexOf.get(actionId) ?? "unplaced";
@@ -231,6 +233,17 @@ export function decisionDifferences(
   const refBy = new Map(reference.steps.map((s) => [s.index, s]));
   // The run report's own sentences count steps from 1; the record keeps its index.
   const name = (s: DecisionStep) => `step ${s.index + 1} "${s.do}"`;
+  for (const [who, rec] of [
+    ["reference", reference],
+    ["this run", run],
+  ] as const) {
+    const seen = new Set<number>();
+    for (const s of rec.steps) {
+      if (seen.has(s.index))
+        lines.push(`steps: ${who} has step ${s.index + 1} twice`);
+      seen.add(s.index);
+    }
+  }
   for (const s of reference.steps)
     if (!runBy.has(s.index)) lines.push(`${name(s)}: missing from this run`);
   for (const s of run.steps)

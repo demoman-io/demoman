@@ -103,13 +103,13 @@ const was = process.env.DEMOMAN_HELD_CLOCK;
  *
  *  The camera pans to the second and returns to the third. `room.ts`'s
  *  `fullReturn` (2 * minPlateauMs + zoomOutMs + zoomInMs, 2725 ms at the
- *  default smoothness) is the time a return needs from what the zoom before
- *  holds until; the camera returns when the click is at least
- *  `fullReturn` + 350 (`leadInMs`) - 300 (`PAN_MARGIN_MS`) = 2775 ms past
- *  it. A zoom holds until at or after its own click, so the 1.7 s gap is
- *  at least 1075 ms short of that and pans. The 5 s gap is not derived here,
- *  since `heldUntil` is not: the test asserts both arrivals, and both gaps in
- *  held frames, below. */
+ *  default smoothness) is what a return needs from `heldUntil`, which for a
+ *  zoomed click is its marker + `leadInMs` (-350: 350 ms before the click;
+ *  `walk.ts` `designedHeldUntil`). The camera returns when the next arrival
+ *  (click + `leadInMs` + `PAN_MARGIN_MS` 300 = click - 50) is `fullReturn`
+ *  past it: a click-to-click gap of at least 2725 + 50 - 350 = 2425 ms. The
+ *  1.7 s gap is 725 ms short of that, so pans, and 700 ms above
+ *  `MIN_ZOOM_GAP_MS`; the 5 s gap is 2575 ms past it, so returns. */
 const STEPS = [
   ...SCRIPT_STEPS,
   { do: "click", on: { stableId: "one" } },

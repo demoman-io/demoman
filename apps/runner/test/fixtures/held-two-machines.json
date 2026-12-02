@@ -37,7 +37,8 @@
           "role": "button",
           "accessibleName": "Open",
           "textContent": "Open",
-          "treePath": "body:1/button:1"
+          "treePath": "body:1/button:1",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -60,7 +61,8 @@
           "role": "textbox",
           "accessibleName": "Name",
           "textContent": null,
-          "treePath": "body:1/input:1"
+          "treePath": "body:1/input:1",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -78,7 +80,8 @@
           "role": "button",
           "accessibleName": "Far",
           "textContent": "Far",
-          "treePath": "body:1/button:2"
+          "treePath": "body:1/button:2",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -101,7 +104,8 @@
           "role": "button",
           "accessibleName": "One",
           "textContent": "One",
-          "treePath": "body:1/button:3"
+          "treePath": "body:1/button:3",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -115,7 +119,8 @@
                 "role": "button",
                 "accessibleName": "One",
                 "textContent": "One",
-                "treePath": "body:1/button:3"
+                "treePath": "body:1/button:3",
+                "dataKey": null
               }
             },
             "scale": 1.2,
@@ -136,7 +141,8 @@
           "role": "button",
           "accessibleName": "Two",
           "textContent": "Two",
-          "treePath": "body:1/button:4"
+          "treePath": "body:1/button:4",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -150,7 +156,8 @@
                 "role": "button",
                 "accessibleName": "Two",
                 "textContent": "Two",
-                "treePath": "body:1/button:4"
+                "treePath": "body:1/button:4",
+                "dataKey": null
               }
             },
             "scale": 1.2,
@@ -171,7 +178,8 @@
           "role": "button",
           "accessibleName": "Three",
           "textContent": "Three",
-          "treePath": "body:1/button:5"
+          "treePath": "body:1/button:5",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -185,7 +193,8 @@
                 "role": "button",
                 "accessibleName": "Three",
                 "textContent": "Three",
-                "treePath": "body:1/button:5"
+                "treePath": "body:1/button:5",
+                "dataKey": null
               }
             },
             "scale": 1.2,
@@ -206,7 +215,8 @@
           "role": "link",
           "accessibleName": "Away",
           "textContent": "Away",
-          "treePath": "body:1/a:1"
+          "treePath": "body:1/a:1",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/",
@@ -229,7 +239,8 @@
           "role": null,
           "accessibleName": null,
           "textContent": "there",
-          "treePath": "body:1/p:1"
+          "treePath": "body:1/p:1",
+          "dataKey": null
         },
         "candidates": 1,
         "page": "/there",

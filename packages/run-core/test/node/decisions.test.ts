@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { takeOf } from "../../../replay-engine/test/helpers/film";
 import {
   type DecisionRecord,
+  type DecisionStep,
   decisionDifferences,
   decisionRecord,
 } from "../../src/replay/decisions.js";
@@ -16,6 +17,7 @@ const ID = (n: number) => ({
   accessibleName: `a${n}`,
   textContent: null,
   treePath: "button:1",
+  dataKey: null,
 });
 function scene(over: Partial<SceneDocument> = {}): SceneDocument {
   const base = takeOf(["click", "click"]);
@@ -381,6 +383,17 @@ describe("decisionDifferences", () => {
     ]);
     expect(decisionDifferences(run, ref())[0]).toBe(
       'step 1 "click": extra in this run',
+    );
+  });
+
+  it("a step index that repeats is named", () => {
+    const run = ref();
+    run.steps.push({ ...(run.steps[0] as DecisionStep) });
+    expect(decisionDifferences(ref(), run)).toContain(
+      "steps: this run has step 1 twice",
+    );
+    expect(decisionDifferences(run, ref())).toContain(
+      "steps: reference has step 1 twice",
     );
   });
 
