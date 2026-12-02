@@ -96,10 +96,10 @@ const requests: string[] = [];
 const was = process.env.DEMOMAN_HELD_CLOCK;
 
 /** The fixture, then three zoomed clicks on targets beside the Far button
- *  (`one`, `two`, `three`): the second follows the first after 0.7 s, past the
- *  least gap between two zooms and short of a full return, so the camera
- *  pans to it; a longer pause leaves time before the third, so the camera
- *  returns through full frame. Then a click to another site whose server
+ *  (`one`, `two`, `three`): the second follows the first 1.7 s later
+ *  (designed time, 0.7 s of it a pause), past the least gap between two
+ *  zooms and short of a full return, so the camera pans to it; the third
+ *  follows 5 s later, so the camera returns through full frame. Then a click to another site whose server
  *  answers 200 ms late, mid-flow: the path whose held frames once varied
  *  (Task 9). */
 const STEPS = [
@@ -196,15 +196,19 @@ describe("a held recording", () => {
       expect(slow.realMs, said).toBeGreaterThan(fast.realMs + 10_000);
       // Premises of the decisions below: each run stamped its camera
       // records final (a held take carries no beat plan: it plays it as
-      // page time, so `scene.pacing` is absent and every `beat` null), the camera reached a click both
-      // ways (a pan from the zoom before it, a return through full frame),
-      // and the click to the other site is on a page of its own.
+      // page time, so `scene.pacing` is absent and every `beat` null).
+      // The camera reached the three zoomed clicks as return (the first
+      // zoom has none before it), pan and return. Both gaps are designed
+      // time, which the real clock cannot move: click one to two is
+      // 52 held frames (1.7 s), between `MIN_ZOOM_GAP_MS` (1.0 s) and a
+      // full return (about 2.3 s, `room.ts`); click two to three is 151
+      // frames (5.0 s), well past it. The frames are the reference's
+      // stepFrames at HELD_FRAME_MS (1000 / 30) each.
       for (const [i, r] of [fast, slow].entries()) {
         expect(r.scene.arrivesFinal, `run ${i}: ${said}`).toBe(true);
       }
       const arrivals = d1.steps.flatMap((s) => s.camera.map((c) => c.arrives));
-      expect(arrivals, said).toContain("pan");
-      expect(arrivals, said).toContain("return");
+      expect(arrivals, said).toEqual(["return", "pan", "return"]);
       // (a step's page is where it ran: the click leaves "/", and the wait
       // after it runs on the other site's)
       const [leaves, arrived] = d1.steps.slice(-2);
