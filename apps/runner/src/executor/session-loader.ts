@@ -1,5 +1,6 @@
 import { messageOf } from "@demoman/run-core";
 import type { BrowserContext } from "playwright";
+import { restoreSessionStorage } from "./session-storage.js";
 import {
   filesFor,
   mergeStates,
@@ -22,7 +23,8 @@ export type SessionsLoaded =
  * file changed since that context last took them (a `signin` in another
  * terminal, another session's write-back), or when `forget` was called
  * since. `setStorageState` clears what the context held first, so each load
- * starts from the saved state. An IndexedDB database the browser would
+ * starts from the saved state; saved sessionStorage replaces the last load's
+ * restore (`restoreSessionStorage`). An IndexedDB database the browser would
  * refuse is left out and named through `log`, rather than refusing them all.
  */
 export function createSessionLoader(
@@ -30,6 +32,7 @@ export function createSessionLoader(
   log: (line: string) => void,
 ) {
   let loaded = new WeakMap<BrowserContext, string>();
+  const restores = new WeakMap<BrowserContext, { dispose(): Promise<void> }>();
   return {
     /**
      * Every context loads the saved state again on its next call. Called
@@ -69,6 +72,10 @@ export function createSessionLoader(
           await context.setStorageState(
             state as Parameters<BrowserContext["setStorageState"]>[0],
           );
+          await restores.get(context)?.dispose();
+          restores.delete(context);
+          const restore = await restoreSessionStorage(context, state);
+          if (restore !== null) restores.set(context, restore);
         } catch (error) {
           return {
             ok: false,

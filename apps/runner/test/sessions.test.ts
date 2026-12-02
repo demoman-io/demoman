@@ -264,6 +264,39 @@ describe("states", () => {
     expect(back.cookies.map((c) => c.name)).toEqual(["sid"]);
     expect(back.origins).toEqual([signedIn]);
   });
+
+  it("writes back a fresh sessionStorage read, and keeps the saved one of an origin the run could not read", () => {
+    const read = {
+      origin: "http://localhost:4000",
+      localStorage: [],
+      sessionStorage: [{ name: "token", value: "fresh" }],
+    };
+    const unread = { origin: "http://localhost:4001", localStorage: [] };
+    const saved = [
+      {
+        origin: "http://localhost:4000",
+        localStorage: [],
+        sessionStorage: [{ name: "token", value: "old" }],
+      },
+      {
+        origin: "http://localhost:4001",
+        localStorage: [],
+        sessionStorage: [{ name: "token", value: "kept" }],
+      },
+      // Keeps only sessionStorage, and the run ended elsewhere: the browser
+      // lists no storage for it at all.
+      {
+        origin: "http://localhost:4002",
+        localStorage: [],
+        sessionStorage: [{ name: "token", value: "unlisted" }],
+      },
+    ];
+    const back = writeBackOf(
+      { cookies: [], origins: [read, unread] },
+      fileFor("localhost", { state: { cookies: [], origins: saved } }),
+    );
+    expect(back.origins).toEqual([read, saved[1], saved[2]]);
+  });
 });
 
 describe("account sessions (launch C2)", () => {

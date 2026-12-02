@@ -17,6 +17,10 @@ import {
 } from "./executor/landing.js";
 import { createSecretSweep } from "./executor/secrets-env.js";
 import {
+  restoreSessionStorage,
+  withSessionStorage,
+} from "./executor/session-storage.js";
+import {
   createSessionStore,
   filesFor,
   mergeStates,
@@ -110,9 +114,9 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
   let inPlace = false;
   try {
     try {
-      await window.context.setStorageState(
-        mergeStates(filesFor(saved, null)) as StateArg,
-      );
+      const merged = mergeStates(filesFor(saved, null));
+      await window.context.setStorageState(merged as StateArg);
+      await restoreSessionStorage(window.context, merged);
     } catch (error) {
       // Signing in again is the repair for a saved state that cannot load,
       // so carry on with an empty context, and say so.
@@ -172,7 +176,17 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
     enter.cancel();
     let state: Awaited<ReturnType<BrowserContext["storageState"]>>;
     try {
-      state = await window.context.storageState({ indexedDB: true });
+      const read = await withSessionStorage(
+        await window.context.storageState({ indexedDB: true }),
+        window.context.pages(),
+      );
+      state = read.state;
+      // The rest is saved: the check below says whether it signs in.
+      for (const page of read.unread) {
+        say(
+          `the sessionStorage of ${page} could not be read, so it is not saved`,
+        );
+      }
     } catch (error) {
       say(
         `the session could not be read from the browser (${messageOf(error)}) — run this again, and press Enter here instead of quitting the browser`,
@@ -258,6 +272,7 @@ async function check(
       signedOut = `${url} could not be read in a signed-out browser (${messageOf(error)}), so there was nothing to tell its signed-in page from; run signin again once it loads`;
     }
     await browser.context.setStorageState(file.state as StateArg);
+    await restoreSessionStorage(browser.context, file.state);
     const facts = await read();
     const onSignIn =
       file.signInUrl !== null && samePage(facts.landedUrl, file.signInUrl);

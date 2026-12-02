@@ -50,6 +50,7 @@ import { pageEndPage } from "./page-ops.js";
 import type { RegionPlan } from "./pins.js";
 import { playOnStage, prepareStage, stopDetail, walkedReason } from "./play.js";
 import type { SessionsLoaded } from "./session-loader.js";
+import { withSessionStorage } from "./session-storage.js";
 import {
   type SessionChoice,
   type SessionFile,
@@ -853,9 +854,19 @@ async function writeSessionBack(
     // a `signin` that lands meanwhile is seen and not overwritten.
     // A held page answers no storage read while its clock is paused (it
     // hung every signed-in held recording, 2026-11-15): it is let run.
-    const reading = context.storageState({ indexedDB: true });
-    const state = await (held === undefined ? reading : held.through(reading));
-    const slice = writeBackOf(state, loaded);
+    const reading = (async () =>
+      withSessionStorage(
+        await context.storageState({ indexedDB: true }),
+        context.pages(),
+      ))();
+    const read = await (held === undefined ? reading : held.through(reading));
+    // An origin left unread keeps its saved sessionStorage (`writeBackOf`).
+    for (const unread of read.unread) {
+      log(
+        `the sessionStorage of ${unread} could not be read, so the saved one for ${site} was kept`,
+      );
+    }
+    const slice = writeBackOf(read.state, loaded);
     // A cookie past its own expiry is gone by the browser's clock, not by a
     // sign-out: counting it would stop every later write-back for good once
     // one short-lived cookie (OAuth state, CSRF) lapsed in the file.

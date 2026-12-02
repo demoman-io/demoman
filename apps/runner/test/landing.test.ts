@@ -84,6 +84,31 @@ describe("landingVerdict", () => {
     expect(v.detail).not.toContain("q3Xv9");
   });
 
+  it("says the saved sessionStorage was refused, when the page would not take it", () => {
+    const facts = {
+      askedUrl: "https://app.kitchenlink.com/orders",
+      landedUrl: "https://app.kitchenlink.com/users/log-in?return_to=%2Forders",
+      passwordFieldVisible: false,
+      protectionPage: false,
+      features: [],
+    };
+    const refused = landingVerdict(
+      { ...facts, sessionStorageRefused: "QuotaExceededError: full" },
+      [kl()],
+      CMD,
+    );
+    if (refused.kind !== "signedOut")
+      throw new Error(`expected signedOut, got ${refused.kind}`);
+    expect(refused.detail).toContain(
+      "the page refused its saved sessionStorage (QuotaExceededError: full), so the session may not have expired",
+    );
+    // Without a refusal the detail is the plain expired one.
+    const plain = landingVerdict(facts, [kl()], CMD);
+    if (plain.kind !== "signedOut")
+      throw new Error(`expected signedOut, got ${plain.kind}`);
+    expect(plain.detail).not.toContain("sessionStorage");
+  });
+
   it("counts an identity provider's recorded sign-in page, on another site, as an expired session", () => {
     const v = landingVerdict(
       {
