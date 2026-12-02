@@ -187,6 +187,8 @@ writeFileSync(
   `${JSON.stringify(
     {
       name: "demoman",
+      // The MCP Registry lists a server only if its npm package names it (apps/cli/server.json).
+      mcpName: "io.demoman/demoman",
       version,
       description:
         "Polished demo videos of web apps, made by your coding agent.",

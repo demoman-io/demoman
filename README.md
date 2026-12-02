@@ -40,7 +40,8 @@ and OpenCode, whichever it finds. Restart the agent, then ask it for a demo.
 For another MCP client, see
 [Connect your agent](https://demoman.io/docs/get-started/connect). On Linux,
 setup names the one `sudo` command that installs Chromium's system libraries.
-Demoman is in public beta.
+Demoman is in public beta, and is also listed on
+[Glama](https://glama.ai/mcp/servers/demoman-io/demoman).
 
 ## Agent-native recorder
 

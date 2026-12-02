@@ -18,6 +18,7 @@ import { changelogEntries } from "./changelog.mjs";
 const ROOT = new URL("../", import.meta.url);
 const FILES = {
   pkg: "apps/cli/package.json",
+  registry: "apps/cli/server.json",
   version: "apps/cli/src/version.ts",
   license: "apps/docs/resources/license.mdx",
   changelog: "apps/docs/resources/changelog.mdx",
@@ -64,6 +65,8 @@ export function bump(version, texts) {
   };
   return {
     pkg: swap("pkg", texts.pkg, /"version": "[^"]+"/, `"version": "${version}"`),
+    // The MCP Registry's entry: the server's version and the npm package's, which it installs.
+    registry: swap("registry", texts.registry, /"version": "[^"]+"/g, `"version": "${version}"`),
     version: swap("version", texts.version, /VERSION = "[^"]+"/, `VERSION = "${version}"`),
     license: swap("license", texts.license, /demoman@[^/\s)]+\//g, `demoman@${version}/`),
     shipped: shippedEntries(version, texts.changelog, texts.shipped),
