@@ -13,6 +13,7 @@ const current = JSON.parse(read("apps/cli/package.json")).version;
 const at = (v) => new RegExp(`v${v.replace(/\./g, "\\.")}<`, "g");
 const texts = {
   pkg: read("apps/cli/package.json"),
+  registry: read("apps/cli/server.json"),
   version: read("apps/cli/src/version.ts"),
   license: read("apps/docs/resources/license.mdx"),
   changelog: read("apps/docs/resources/changelog.mdx"),
@@ -32,6 +33,10 @@ test("bump sets the version in every file that carries it", () => {
   assert.ok(current !== "9.9.9", "premise: the tree is not already at the test's version");
   const next = bump("9.9.9", texts);
   assert.equal(JSON.parse(next.pkg).version, "9.9.9");
+  const registry = JSON.parse(texts.registry);
+  assert.deepEqual([registry.version, registry.packages[0].version], [current, current], "premise: server.json names the current version twice");
+  assert.match(read("apps/cli/scripts/build.mjs"), new RegExp(`mcpName: "${registry.name}"`), "the registry checks the package's mcpName against server.json's name");
+  assert.deepEqual([JSON.parse(next.registry).version, JSON.parse(next.registry).packages[0].version], ["9.9.9", "9.9.9"]);
   assert.match(next.version, /VERSION = "9\.9\.9"/);
   assert.deepEqual(next.license.match(/demoman@[^/\s)]+\//g), ["demoman@9.9.9/", "demoman@9.9.9/"]);
   assert.match(next.site, /<div class="class-line label"><b>v9\.9\.9<\/b>/);
