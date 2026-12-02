@@ -298,8 +298,18 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name != "CI gate" and (.name | ascii_downcase | contains("macos") | not)) | "\(.name)\t\(.conclusion)"')
-          [ -n "$jobs" ] || { echo "::error::the run's job list came back empty"; exit 1; }
+          # Every job left in the list is in `needs`, so it has finished; one
+          # read as null is the API not having caught up (seen 3 s after a
+          # shard ended), and is asked again rather than failed.
+          for try in $(seq 12); do
+            jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name != "CI gate" and (.name | ascii_downcase | contains("macos") | not)) | "\(.name)\t\(.conclusion)"')
+            [ -n "$jobs" ] || { echo "::error::the run's job list came back empty"; exit 1; }
+            pending=$(printf '%s\n' "$jobs" | awk -F'\t' '$2 == "null" { printf "%s%s", s, $1; s = ", " }')
+            [ -n "$pending" ] || break
+            [ "$try" -lt 12 ] || { echo "$jobs"; echo "::error::no conclusion after 60 s: $pending"; exit 1; }
+            echo "no conclusion yet: $pending (read $try of 12)"
+            sleep 5
+          done
           echo "$jobs"
           bad=$(printf '%s\n' "$jobs" | awk -F'\t' '$2 != "success" && $2 != "skipped" { printf "%s%s", s, $1; s = ", " }')
           [ -z "$bad" ] || { echo "::error::not success or skipped: $bad"; exit 1; }
