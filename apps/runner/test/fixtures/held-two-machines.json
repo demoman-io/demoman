@@ -1,20 +1,254 @@
 {
-  "frames": 251,
-  "stepFrames": [
-    [45, 12, 46, null],
-    [82, 58, 97, null],
-    [171, 136, 172, 127],
-    [208, 184, 208, null],
-    [220, 220, 220, null]
-  ],
-  "changeFrames": [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-    21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
-    40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58,
-    59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77,
-    78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96,
-    97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
-    113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 171,
-    208, 220, 250
-  ]
+  "timing": {
+    "frames": 526,
+    "stepFrames": [
+      [45, 12, 46, null],
+      [82, 58, 97, null],
+      [171, 136, 172, 127],
+      [236, 208, 237, null],
+      [288, 264, 289, null],
+      [439, 415, 440, null],
+      [483, 452, 483, null],
+      [495, 495, 495, null]
+    ],
+    "changeFrames": [
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+      39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56,
+      57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92,
+      93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108,
+      109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123,
+      124, 125, 126, 171, 236, 288, 439, 483, 495, 525
+    ]
+  },
+  "decisions": {
+    "arrivesFinal": true,
+    "tailMs": null,
+    "zoomDefault": { "scale": 1.2, "stillScale": 2 },
+    "unplaced": { "camera": [], "zoomsSkipped": [], "dialogs": [] },
+    "steps": [
+      {
+        "index": 0,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "open",
+          "role": "button",
+          "accessibleName": "Open",
+          "textContent": "Open",
+          "treePath": "body:1/button:1",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [],
+        "zoomSkipped": {
+          "reason": "off",
+          "afterIndex": null,
+          "askedScale": null,
+          "scale": null
+        },
+        "dialogs": []
+      },
+      {
+        "index": 1,
+        "do": "type",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "name",
+          "role": "textbox",
+          "accessibleName": "Name",
+          "textContent": null,
+          "treePath": "body:1/input:1",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 2,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "far",
+          "role": "button",
+          "accessibleName": "Far",
+          "textContent": "Far",
+          "treePath": "body:1/button:2",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [],
+        "zoomSkipped": {
+          "reason": "off",
+          "afterIndex": null,
+          "askedScale": null,
+          "scale": null
+        },
+        "dialogs": []
+      },
+      {
+        "index": 3,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "one",
+          "role": "button",
+          "accessibleName": "One",
+          "textContent": "One",
+          "treePath": "body:1/button:3",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "one",
+                "role": "button",
+                "accessibleName": "One",
+                "textContent": "One",
+                "treePath": "body:1/button:3",
+                "dataKey": null
+              }
+            },
+            "scale": 1.2,
+            "arrives": "return",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 5,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "two",
+          "role": "button",
+          "accessibleName": "Two",
+          "textContent": "Two",
+          "treePath": "body:1/button:4",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "two",
+                "role": "button",
+                "accessibleName": "Two",
+                "textContent": "Two",
+                "treePath": "body:1/button:4",
+                "dataKey": null
+              }
+            },
+            "scale": 1.2,
+            "arrives": "pan",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 7,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "three",
+          "role": "button",
+          "accessibleName": "Three",
+          "textContent": "Three",
+          "treePath": "body:1/button:5",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "three",
+                "role": "button",
+                "accessibleName": "Three",
+                "textContent": "Three",
+                "treePath": "body:1/button:5",
+                "dataKey": null
+              }
+            },
+            "scale": 1.2,
+            "arrives": "return",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 8,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "away",
+          "role": "link",
+          "accessibleName": "Away",
+          "textContent": "Away",
+          "treePath": "body:1/a:1",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [],
+        "zoomSkipped": {
+          "reason": "off",
+          "afterIndex": null,
+          "askedScale": null,
+          "scale": null
+        },
+        "dialogs": []
+      },
+      {
+        "index": 9,
+        "do": "waitFor",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "there",
+          "role": null,
+          "accessibleName": null,
+          "textContent": "there",
+          "treePath": "body:1/p:1",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/there",
+        "beat": null,
+        "camera": [],
+        "zoomSkipped": null,
+        "dialogs": []
+      }
+    ]
+  }
 }

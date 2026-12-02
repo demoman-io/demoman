@@ -23,6 +23,7 @@ export * from "./refilm/edited.js";
 export * from "./refilm/merge.js";
 export * from "./refilm/skeleton.js";
 export * from "./refresh-list.js";
+export * from "./replay/decisions.js";
 export * from "./replay/fidelity.js";
 export * from "./replay/film.js";
 export * from "./replay/recording.js";

@@ -5,6 +5,11 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HELD_FRAME_MS } from "@demoman/replay-engine";
+import {
+  type DecisionRecord,
+  decisionDifferences,
+  decisionRecord,
+} from "@demoman/run-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listenOnLoopback } from "../src/loopback.js";
 import {
@@ -22,8 +27,8 @@ import {
  * Spec test 2: one script, the same timing on any machine. CI runs this
  * file on ubuntu and on macOS, and both are held to one golden written on
  * a Mac (`fixtures/held-two-machines.json`, rewritten by a run with
- * `WRITE_GOLDEN=1`). Timing only, never pixels
- * across operating systems: the frame count, the frames every step's
+ * `WRITE_GOLDEN=1`). The take's decisions (`decisionRecord`) and its timing,
+ * never pixels across operating systems: the frame count, the frames every step's
  * moments land on, and the frames the picture changes on, in held frames
  * from the first frame, network stretches left out.
  */
@@ -90,10 +95,28 @@ let away: string;
 const requests: string[] = [];
 const was = process.env.DEMOMAN_HELD_CLOCK;
 
-/** The fixture, then a click to another site whose server answers 200 ms
- *  late, mid-flow: the path whose held frames once varied (Task 9). */
+/** The fixture, then three zoomed clicks on targets beside the Far button
+ *  (`one`, `two`, `three`): the second follows the first 1.7 s later
+ *  (designed time, 0.7 s of it a pause); the third follows 5 s later. Then
+ *  a click to another site whose server answers 200 ms late, mid-flow: the
+ *  path whose held frames once varied (Task 9).
+ *
+ *  The camera pans to the second and returns to the third. `room.ts`'s
+ *  `fullReturn` (2 * minPlateauMs + zoomOutMs + zoomInMs, 2725 ms at the
+ *  default smoothness) is what a return needs from `heldUntil`, which for a
+ *  zoomed click is its marker + `leadInMs` (-350: 350 ms before the click;
+ *  `walk.ts` `designedHeldUntil`). The camera returns when the next arrival
+ *  (click + `leadInMs` + `PAN_MARGIN_MS` 300 = click - 50) is `fullReturn`
+ *  past it: a click-to-click gap of at least 2725 + 50 - 350 = 2425 ms. The
+ *  1.7 s gap is 725 ms short of that, so pans, and 700 ms above
+ *  `MIN_ZOOM_GAP_MS`; the 5 s gap is 2575 ms past it, so returns. */
 const STEPS = [
   ...SCRIPT_STEPS,
+  { do: "click", on: { stableId: "one" } },
+  { do: "pause", ms: 700 },
+  { do: "click", on: { stableId: "two" } },
+  { do: "pause", ms: 4000 },
+  { do: "click", on: { stableId: "three" } },
   { do: "click", on: { stableId: "away" }, zoom: false },
   { do: "waitFor", on: { stableId: "there" }, until: "visible" },
 ];
@@ -117,7 +140,7 @@ beforeAll(async () => {
     res.writeHead(200, { "content-type": "text/html" });
     // Beside the Far button, where the walk has scrolled by then.
     res.end(
-      `${PAGE}<a id=away href="${away.replace(/\/$/, "")}/there" style="position:absolute;left:240px;top:2600px;width:160px;height:40px;display:block;background:#eee">Away</a>`,
+      `${PAGE}<button id=one style="left:440px;top:2600px">One</button><button id=two style="left:620px;top:2600px">Two</button><button id=three style="left:800px;top:2600px">Three</button><a id=away href="${away.replace(/\/$/, "")}/there" style="position:absolute;left:240px;top:2600px;width:160px;height:40px;display:block;background:#eee">Away</a>`,
     );
   });
   url = await listenOnLoopback(a);
@@ -148,6 +171,10 @@ describe("a held recording", () => {
       requests.length = 0;
       const slow = await record(home, url, STEPS, {}, LAG_MS);
       const [one, two] = [await timingOf(fast), await timingOf(slow)];
+      const [d1, d2] = [
+        decisionRecord(fast.scene, fast.report),
+        decisionRecord(slow.scene, slow.report),
+      ];
       const measured = {
         platform: process.platform,
         realMs: [fast.realMs, slow.realMs],
@@ -156,6 +183,7 @@ describe("a held recording", () => {
         originMs: [one.originMs, two.originMs],
         fast: one.timing,
         slow: two.timing,
+        decisions: [d1, d2],
       };
       const said = JSON.stringify(measured);
       // Premise: two requests, the document's and the other site's after
@@ -174,8 +202,50 @@ describe("a held recording", () => {
         ).toEqual([["GET /there", true]]);
       // The slowed recording really was slower.
       expect(slow.realMs, said).toBeGreaterThan(fast.realMs + 10_000);
-      if (process.env.WRITE_GOLDEN === "1")
-        writeFileSync(GOLDEN, `${JSON.stringify(one.timing)}\n`);
+      // Premises of the decisions below: each run stamped its camera
+      // records final and carries no beat plan (a held take plays its
+      // pauses as page time, so `scene.pacing` is absent and every `beat`
+      // null).
+      for (const [i, r] of [fast, slow].entries()) {
+        expect(r.scene.arrivesFinal, `run ${i}: ${said}`).toBe(true);
+        expect(r.scene.pacing, `run ${i}: ${said}`).toBeUndefined();
+      }
+      // The camera reached the three zoomed clicks as return (the first
+      // zoom has none before it), pan and return.
+      const arrivals = d1.steps.flatMap((s) => s.camera.map((c) => c.arrives));
+      expect(arrivals, said).toEqual(["return", "pan", "return"]);
+      // The click-to-click gaps, in held frames (HELD_FRAME_MS each) from
+      // the step markers; pauses have none. 1.7 s is 51 frames and 5 s is
+      // 150, the click's own approach adding a few.
+      const marked = d1.steps.filter((s) => s.do !== "pause");
+      expect(marked.length, said).toBe(one.timing.stepFrames.length);
+      const clickAt = (stableId: string, t: typeof one.timing) => {
+        const at = marked.findIndex(
+          (s) =>
+            typeof s.target === "object" &&
+            s.target !== null &&
+            s.target.stableId === stableId,
+        );
+        return t.stepFrames[at]?.[0] ?? Number.NaN;
+      };
+      for (const t of [one.timing, two.timing]) {
+        const gap1 = clickAt("two", t) - clickAt("one", t);
+        const gap2 = clickAt("three", t) - clickAt("two", t);
+        expect(gap1, said).toBeGreaterThanOrEqual(49);
+        expect(gap1, said).toBeLessThanOrEqual(55);
+        expect(gap2, said).toBeGreaterThanOrEqual(148);
+        expect(gap2, said).toBeLessThanOrEqual(154);
+      }
+      // (a step's page is where it ran: the click leaves "/", and the wait
+      // after it runs on the other site's)
+      const [leaves, arrived] = d1.steps.slice(-2);
+      expect(leaves?.do, said).toBe("click");
+      expect(arrived?.page, said).not.toBe(leaves?.page);
+      // The decisions between the machines: the differences first, each line
+      // says what parted.
+      const parted = (x: DecisionRecord, y: DecisionRecord) =>
+        `${decisionDifferences(x, y).join("\n")}\n${said}`;
+      expect(decisionDifferences(d1, d2), parted(d1, d2)).toEqual([]);
       // Exact, also after each page load: a load is the server's time until
       // the page says it has loaded, asked between frames (it was 8 frames
       // loose while loops ended on the browser's load events; 2026-11-16).
@@ -193,9 +263,23 @@ describe("a held recording", () => {
       const boxes = [await box(fast), await box(slow)];
       expect(boxes[0]?.length, said).toBeGreaterThan(100);
       expect(apartFrames(boxes[1] ?? [], boxes[0] ?? []), said).toEqual([]);
-      expect(one.timing, said).toEqual(
-        JSON.parse(readFileSync(GOLDEN, "utf8")),
-      );
+      // Last, so a reference is never written from a run that failed above.
+      if (process.env.WRITE_GOLDEN === "1")
+        writeFileSync(
+          GOLDEN,
+          `${JSON.stringify({ timing: one.timing, decisions: d1 })}\n`,
+        );
+      else {
+        const golden = JSON.parse(readFileSync(GOLDEN, "utf8")) as {
+          timing: typeof one.timing;
+          decisions: DecisionRecord;
+        };
+        expect(
+          decisionDifferences(golden.decisions, d1),
+          parted(golden.decisions, d1),
+        ).toEqual([]);
+        expect(one.timing, said).toEqual(golden.timing);
+      }
     },
     BOTH_MS,
   );
