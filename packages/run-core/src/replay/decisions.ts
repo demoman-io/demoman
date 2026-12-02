@@ -23,7 +23,21 @@ export interface DecisionStep {
 export interface DecisionRecord {
   arrivesFinal: boolean;
   tailMs: number | null;
+  /** Camera events and skipped zooms whose action is no step of the report:
+   *  kept so a difference there is said, not dropped. */
+  unplaced: {
+    camera: DecisionStep["camera"];
+    zoomsSkipped: { reason: string }[];
+  };
   steps: DecisionStep[];
+}
+
+function cameraOf(c: SceneDocument["camera"][number]) {
+  return {
+    kind: c.kind,
+    scale: c.scale ?? null,
+    arrives: c.arrives ?? null,
+  };
 }
 
 function pageOf(url: string | null): string | null {
@@ -48,6 +62,14 @@ export function decisionRecord(
   return {
     arrivesFinal: scene.arrivesFinal === true,
     tailMs: scene.pacing?.tailMs ?? null,
+    unplaced: {
+      camera: scene.camera
+        .filter((c) => !indexOf.has(c.marker.actionId))
+        .map(cameraOf),
+      zoomsSkipped: (scene.zoomsSkipped ?? [])
+        .filter((z) => !indexOf.has(z.actionId))
+        .map((z) => ({ reason: z.reason })),
+    },
     steps: report.steps.map((s) => {
       const id = s.actionId;
       const beat =
@@ -72,11 +94,7 @@ export function decisionRecord(
           : null,
         camera: scene.camera
           .filter((c) => id !== null && c.marker.actionId === id)
-          .map((c) => ({
-            kind: c.kind,
-            scale: c.scale ?? null,
-            arrives: c.arrives ?? null,
-          })),
+          .map(cameraOf),
         zoomSkipped: skip
           ? {
               reason: skip.reason,
@@ -97,7 +115,7 @@ export function decisionRecord(
 const json = (v: unknown) => JSON.stringify(v);
 
 /** Leaf paths of a step, with `camera` and `beat`/`zoomSkipped` fields split. */
-function leaves(s: DecisionStep): [string, unknown][] {
+function leaves(s: DecisionStep, other: DecisionStep): [string, unknown][] {
   const out: [string, unknown][] = [
     ["do", s.do],
     ["strategy", s.strategy],
@@ -108,7 +126,10 @@ function leaves(s: DecisionStep): [string, unknown][] {
     v: Record<string, unknown> | null,
     keys: string[],
   ) => {
-    if (v === null) out.push([name, null]);
+    // Split per field only when both sides have the object; a null on one
+    // side is one difference, printed whole.
+    if (v === null || other[name as "beat" | "zoomSkipped"] === null)
+      out.push([name, v]);
     else for (const k of keys) out.push([`${name}.${k}`, v[k]]);
   };
   obj("beat", s.beat, ["restMs", "arriveMs", "afterScrollMs"]);
@@ -131,13 +152,15 @@ export function decisionDifferences(
   };
   top("arrivesFinal", reference.arrivesFinal, run.arrivesFinal);
   top("tailMs", reference.tailMs, run.tailMs);
+  top("unplaced", reference.unplaced, run.unplaced);
   const shared = Math.min(reference.steps.length, run.steps.length);
   for (let i = 0; i < shared; i++) {
     const a = reference.steps[i] as DecisionStep;
     const b = run.steps[i] as DecisionStep;
-    const prefix = `step ${a.index} "${a.do}": `;
-    const bl = new Map(leaves(b));
-    for (const [path, av] of leaves(a)) {
+    // The run report's own sentences count steps from 1; the record keeps its index.
+    const prefix = `step ${a.index + 1} "${a.do}": `;
+    const bl = new Map(leaves(b, a));
+    for (const [path, av] of leaves(a, b)) {
       // Camera lists of equal length compare per event; otherwise as one field.
       if (path === "camera" && a.camera.length === b.camera.length) {
         a.camera.forEach((ev, k) => {
@@ -159,7 +182,7 @@ export function decisionDifferences(
     const longer = reference.steps.length > run.steps.length ? reference : run;
     const first = longer.steps[shared] as DecisionStep;
     lines.push(
-      `steps: reference has ${reference.steps.length}, this run ${run.steps.length}; first ${longer === reference ? "missing" : "extra"}: step ${first.index} "${first.do}"`,
+      `steps: reference has ${reference.steps.length}, this run ${run.steps.length}; first ${longer === reference ? "missing" : "extra"}: step ${first.index + 1} "${first.do}"`,
     );
   }
   return lines;
