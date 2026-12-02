@@ -10,6 +10,13 @@ import type { RunReport } from "../../src/replay/report.js";
 
 // Two clicks (steps 0 and 1 of the report, actions a1 and a2), a beat plan,
 // a skipped zoom on a1 (reason off: no earlier click to measure from), a return zoom on a2.
+const ID = (n: number) => ({
+  stableId: `a${n}`,
+  role: "button",
+  accessibleName: `a${n}`,
+  textContent: null,
+  treePath: "button:1",
+});
 function scene(over: Partial<SceneDocument> = {}): SceneDocument {
   const base = takeOf(["click", "click"]);
   const doc = {
@@ -48,12 +55,14 @@ function report(pageUrl = "http://127.0.0.1:41234/a?q=1"): RunReport {
     index,
     intent: { do: "click" },
     actionId,
+    anchorId: actionId === null ? null : `a${index + 1}`,
+    candidates: actionId === null ? null : 1,
     strategy: actionId === null ? null : "role",
     pageUrl,
   });
   return {
     steps: [step(0, "act-1"), step(1, "act-2")],
-    dialogs: [{ step: 2 }],
+    dialogs: [{ step: 2, kind: "alert", answer: "accept", by: "default" }],
   } as unknown as RunReport;
 }
 
@@ -68,27 +77,46 @@ describe("decisionRecord", () => {
     expect(decisionRecord(scene(), report())).toEqual({
       arrivesFinal: true,
       tailMs: 900,
-      unplaced: { camera: [], zoomsSkipped: [] },
+      zoomDefault: null,
+      unplaced: { camera: [], zoomsSkipped: [], dialogs: [] },
       steps: [
         {
           index: 0,
           do: "click",
           strategy: "role",
+          target: ID(1),
+          candidates: 1,
           page: "/a?q=1",
           beat: { restMs: 500, arriveMs: 300, afterScrollMs: null },
           camera: [],
-          zoomSkipped: { reason: "off", afterIndex: null },
-          dialogs: 0,
+          zoomSkipped: {
+            reason: "off",
+            afterIndex: null,
+            askedScale: null,
+            scale: null,
+          },
+          dialogs: [],
         },
         {
           index: 1,
           do: "click",
           strategy: "role",
+          target: ID(2),
+          candidates: 1,
           page: "/a?q=1",
           beat: { restMs: 700, arriveMs: 400, afterScrollMs: 120 },
-          camera: [{ kind: "zoom", scale: 1.4, arrives: "return" }],
+          camera: [
+            {
+              kind: "zoom",
+              aim: { anchor: ID(2) },
+              scale: 1.4,
+              arrives: "return",
+              note: null,
+              end: null,
+            },
+          ],
           zoomSkipped: null,
-          dialogs: 1,
+          dialogs: [{ kind: "alert", answer: "accept", by: "default" }],
         },
       ],
     });
@@ -102,12 +130,15 @@ describe("decisionRecord", () => {
           reason: "tooClose",
           afterActionId: "act-1",
           gapMs: 5,
+          askedScale: 2,
         },
       ],
     });
     expect(decisionRecord(s, report()).steps[1]?.zoomSkipped).toEqual({
       reason: "tooClose",
       afterIndex: 0,
+      askedScale: 2,
+      scale: null,
     });
   });
 
@@ -161,7 +192,132 @@ describe("decisionRecord", () => {
       ],
     });
     expect(decisionRecord(s, report()).steps[1]?.camera).toEqual([
-      { kind: "zoom", scale: null, arrives: null },
+      {
+        kind: "zoom",
+        aim: { point: true },
+        scale: null,
+        arrives: null,
+        note: null,
+        end: null,
+      },
+    ]);
+  });
+
+  it("page keeps the hash and drops the origin", () => {
+    const r = decisionRecord(scene(), report("http://x.test:1/a?q=1#sec"));
+    expect(r.steps[0]?.page).toBe("/a?q=1#sec");
+  });
+
+  it("a target's identity ignores the anchor id and the measured fields", () => {
+    const s = scene();
+    const renamed = {
+      ...s,
+      anchors: s.anchors.map((a) => ({
+        ...a,
+        id: `run2-${a.id}`,
+        fingerprint: {
+          ...a.fingerprint,
+          boundingRect: { x: 9, y: 9, width: 1, height: 1 },
+          imagePatchRef: "patch-other",
+        },
+      })),
+      camera: s.camera.map((c) => ({ ...c, anchorId: "run2-a2" })),
+    };
+    const r2 = report();
+    r2.steps.forEach((x, i) => {
+      x.anchorId = `run2-a${i + 1}`;
+    });
+    // premise: the two documents share no anchor id
+    expect(renamed.anchors.map((a) => a.id)).toEqual(["run2-a1", "run2-a2"]);
+    expect(
+      decisionDifferences(
+        decisionRecord(s, report()),
+        decisionRecord(renamed, r2),
+      ),
+    ).toEqual([]);
+  });
+
+  it("an anchor the scene does not hold is said, not null", () => {
+    const r = report();
+    (r.steps[0] as { anchorId: string }).anchorId = "gone";
+    expect(decisionRecord(scene(), r).steps[0]?.target).toBe("notInScene");
+  });
+
+  it("an end names its step, a missing one 'unplaced'", () => {
+    const s = scene();
+    const withEnd = (actionId: string) =>
+      decisionRecord(
+        {
+          ...s,
+          camera: s.camera.map((c) => ({
+            ...c,
+            end: { actionId, offsetMs: 0 },
+            note: "aimed at the nearest",
+          })),
+        },
+        report(),
+      ).steps[1]?.camera[0];
+    expect(withEnd("act-1")).toMatchObject({
+      end: 0,
+      note: "aimed at the nearest",
+    });
+    expect(withEnd("act-9")?.end).toBe("unplaced");
+  });
+
+  it("skips keep askedScale and targetTooWide's scale, the zoom default is kept", () => {
+    const s = scene({
+      zoomsSkipped: [
+        { actionId: "act-1", reason: "targetTooWide", scale: 0.5 },
+        {
+          actionId: "act-2",
+          reason: "sameTarget",
+          afterActionId: "act-9",
+          gapMs: 1,
+        },
+      ],
+      zoomDefault: { scale: 1.2, stillScale: 1 },
+    });
+    const r = decisionRecord(s, report());
+    expect(r.steps[0]?.zoomSkipped).toEqual({
+      reason: "targetTooWide",
+      afterIndex: null,
+      askedScale: null,
+      scale: 0.5,
+    });
+    // afterActionId that maps to no step is not the same null as none
+    expect(r.steps[1]?.zoomSkipped?.afterIndex).toBe("unplaced");
+    expect(r.zoomDefault).toEqual({ scale: 1.2, stillScale: 1 });
+  });
+
+  it("a dialog with no step is unplaced, not dropped", () => {
+    const r = report();
+    r.dialogs = [
+      { step: null, kind: "confirm", answer: "dismiss", by: "script" },
+    ] as never;
+    const rec = decisionRecord(scene(), r);
+    expect(rec.unplaced.dialogs).toEqual([
+      { kind: "confirm", answer: "dismiss", by: "script" },
+    ]);
+    expect(rec.steps.map((x) => x.dialogs)).toEqual([[], []]);
+  });
+
+  it("a skipped zoom on an action with no step is kept as unplaced", () => {
+    const r = report();
+    r.steps.pop();
+    // premise: act-2 is no step of this report, and the scene skips it
+    expect(r.steps.map((x) => x.actionId)).toEqual(["act-1"]);
+    const s = scene({
+      zoomsSkipped: [
+        { actionId: "act-2", reason: "targetTooWide", scale: 0.7 },
+      ],
+    });
+    expect(decisionRecord(s, r).unplaced.zoomsSkipped).toEqual([
+      {
+        reason: "targetTooWide",
+        afterIndex: null,
+        askedScale: null,
+        scale: 0.7,
+      },
     ]);
   });
 });
@@ -176,6 +332,23 @@ describe("decisionDifferences", () => {
     event.arrives = "pan";
     expect(decisionDifferences(ref(), run)).toEqual([
       'step 2 "click": camera[0].arrives reference="return" this run="pan"',
+    ]);
+  });
+
+  it("a changed aim, end and note are named per field", () => {
+    const run = ref();
+    const event = run.steps[1]?.camera[0] as {
+      aim: unknown;
+      end: unknown;
+      note: unknown;
+    };
+    event.aim = { point: true };
+    event.end = 0;
+    event.note = "x";
+    expect(decisionDifferences(ref(), run)).toEqual([
+      `step 2 "click": camera[0].aim reference=${JSON.stringify({ anchor: ID(2) })} this run={"point":true}`,
+      'step 2 "click": camera[0].note reference=null this run="x"',
+      'step 2 "click": camera[0].end reference=null this run=0',
     ]);
   });
 
@@ -194,8 +367,29 @@ describe("decisionDifferences", () => {
     const run = ref();
     run.steps.pop();
     expect(decisionDifferences(ref(), run).at(-1)).toBe(
-      'steps: reference has 2, this run 1; first missing: step 2 "click"',
+      'step 2 "click": missing from this run',
     );
+  });
+
+  it("steps pair by index, and a step set that differs is named first", () => {
+    const run = ref();
+    run.steps.shift(); // the run lacks step 1 and its second step is the reference's
+    (run.steps[0] as { strategy: string }).strategy = "text";
+    expect(decisionDifferences(ref(), run)).toEqual([
+      'step 1 "click": missing from this run',
+      'step 2 "click": strategy reference="role" this run="text"',
+    ]);
+    expect(decisionDifferences(run, ref())[0]).toBe(
+      'step 1 "click": extra in this run',
+    );
+  });
+
+  it("a changed target is named with both identities", () => {
+    const run = ref();
+    (run.steps[1]?.target as { treePath: string }).treePath = "button:2";
+    expect(decisionDifferences(ref(), run)).toEqual([
+      `step 2 "click": target reference=${JSON.stringify(ID(2))} this run=${JSON.stringify({ ...ID(2), treePath: "button:2" })}`,
+    ]);
   });
 
   it("a beat null on one side is printed whole, not as undefined", () => {
@@ -214,7 +408,7 @@ describe("decisionDifferences", () => {
     const run = ref();
     (run.steps[0] as { zoomSkipped: unknown }).zoomSkipped = null;
     expect(decisionDifferences(ref(), run)).toEqual([
-      'step 1 "click": zoomSkipped reference={"reason":"off","afterIndex":null} this run=null',
+      'step 1 "click": zoomSkipped reference={"reason":"off","afterIndex":null,"askedScale":null,"scale":null} this run=null',
     ]);
   });
 
@@ -222,7 +416,7 @@ describe("decisionDifferences", () => {
     const run = ref();
     (run.steps[1] as { camera: unknown[] }).camera = [];
     expect(decisionDifferences(ref(), run)).toEqual([
-      'step 2 "click": camera reference=[{"kind":"zoom","scale":1.4,"arrives":"return"}] this run=[]',
+      `step 2 "click": camera reference=${JSON.stringify(ref().steps[1]?.camera)} this run=[]`,
     ]);
   });
 
@@ -249,12 +443,17 @@ describe("decisionDifferences", () => {
     // premise: the fixture has the step it keeps and lacks the one it drops
     expect(r.steps.map((x) => x.actionId)).toEqual(["act-1"]);
     const record = decisionRecord(s, r);
-    expect(record.unplaced.camera).toEqual([
-      { kind: "zoom", scale: null, arrives: null },
-    ]);
-    const other = { ...record, unplaced: { camera: [], zoomsSkipped: [] } };
+    expect(record.unplaced.camera).toHaveLength(1);
+    expect(record.unplaced.camera[0]).toMatchObject({
+      kind: "zoom",
+      scale: null,
+    });
+    const other = {
+      ...record,
+      unplaced: { camera: [], zoomsSkipped: [], dialogs: [] },
+    };
     expect(decisionDifferences(record, other)).toEqual([
-      'unplaced reference={"camera":[{"kind":"zoom","scale":null,"arrives":null}],"zoomsSkipped":[]} this run={"camera":[],"zoomsSkipped":[]}',
+      `unplaced reference=${JSON.stringify(record.unplaced)} this run={"camera":[],"zoomsSkipped":[],"dialogs":[]}`,
     ]);
   });
 });

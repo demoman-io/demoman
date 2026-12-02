@@ -25,87 +25,218 @@
   "decisions": {
     "arrivesFinal": true,
     "tailMs": null,
-    "unplaced": { "camera": [], "zoomsSkipped": [] },
+    "zoomDefault": { "scale": 1.2, "stillScale": 2 },
+    "unplaced": { "camera": [], "zoomsSkipped": [], "dialogs": [] },
     "steps": [
       {
         "index": 0,
         "do": "click",
         "strategy": "stableId",
+        "target": {
+          "stableId": "open",
+          "role": "button",
+          "accessibleName": "Open",
+          "textContent": "Open",
+          "treePath": "body:1/button:1"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
         "camera": [],
-        "zoomSkipped": { "reason": "off", "afterIndex": null },
-        "dialogs": 0
+        "zoomSkipped": {
+          "reason": "off",
+          "afterIndex": null,
+          "askedScale": null,
+          "scale": null
+        },
+        "dialogs": []
       },
       {
         "index": 1,
         "do": "type",
         "strategy": "stableId",
+        "target": {
+          "stableId": "name",
+          "role": "textbox",
+          "accessibleName": "Name",
+          "textContent": null,
+          "treePath": "body:1/input:1"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
         "camera": [],
         "zoomSkipped": null,
-        "dialogs": 0
+        "dialogs": []
       },
       {
         "index": 2,
         "do": "click",
         "strategy": "stableId",
+        "target": {
+          "stableId": "far",
+          "role": "button",
+          "accessibleName": "Far",
+          "textContent": "Far",
+          "treePath": "body:1/button:2"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
         "camera": [],
-        "zoomSkipped": { "reason": "off", "afterIndex": null },
-        "dialogs": 0
+        "zoomSkipped": {
+          "reason": "off",
+          "afterIndex": null,
+          "askedScale": null,
+          "scale": null
+        },
+        "dialogs": []
       },
       {
         "index": 3,
         "do": "click",
         "strategy": "stableId",
+        "target": {
+          "stableId": "one",
+          "role": "button",
+          "accessibleName": "One",
+          "textContent": "One",
+          "treePath": "body:1/button:3"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
-        "camera": [{ "kind": "zoom", "scale": 1.2, "arrives": "return" }],
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "one",
+                "role": "button",
+                "accessibleName": "One",
+                "textContent": "One",
+                "treePath": "body:1/button:3"
+              }
+            },
+            "scale": 1.2,
+            "arrives": "return",
+            "note": null,
+            "end": null
+          }
+        ],
         "zoomSkipped": null,
-        "dialogs": 0
+        "dialogs": []
       },
       {
         "index": 5,
         "do": "click",
         "strategy": "stableId",
+        "target": {
+          "stableId": "two",
+          "role": "button",
+          "accessibleName": "Two",
+          "textContent": "Two",
+          "treePath": "body:1/button:4"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
-        "camera": [{ "kind": "zoom", "scale": 1.2, "arrives": "pan" }],
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "two",
+                "role": "button",
+                "accessibleName": "Two",
+                "textContent": "Two",
+                "treePath": "body:1/button:4"
+              }
+            },
+            "scale": 1.2,
+            "arrives": "pan",
+            "note": null,
+            "end": null
+          }
+        ],
         "zoomSkipped": null,
-        "dialogs": 0
+        "dialogs": []
       },
       {
         "index": 7,
         "do": "click",
         "strategy": "stableId",
+        "target": {
+          "stableId": "three",
+          "role": "button",
+          "accessibleName": "Three",
+          "textContent": "Three",
+          "treePath": "body:1/button:5"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
-        "camera": [{ "kind": "zoom", "scale": 1.2, "arrives": "return" }],
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "three",
+                "role": "button",
+                "accessibleName": "Three",
+                "textContent": "Three",
+                "treePath": "body:1/button:5"
+              }
+            },
+            "scale": 1.2,
+            "arrives": "return",
+            "note": null,
+            "end": null
+          }
+        ],
         "zoomSkipped": null,
-        "dialogs": 0
+        "dialogs": []
       },
       {
         "index": 8,
         "do": "click",
         "strategy": "stableId",
+        "target": {
+          "stableId": "away",
+          "role": "link",
+          "accessibleName": "Away",
+          "textContent": "Away",
+          "treePath": "body:1/a:1"
+        },
+        "candidates": 1,
         "page": "/",
         "beat": null,
         "camera": [],
-        "zoomSkipped": { "reason": "off", "afterIndex": null },
-        "dialogs": 0
+        "zoomSkipped": {
+          "reason": "off",
+          "afterIndex": null,
+          "askedScale": null,
+          "scale": null
+        },
+        "dialogs": []
       },
       {
         "index": 9,
         "do": "waitFor",
         "strategy": "stableId",
+        "target": {
+          "stableId": "there",
+          "role": null,
+          "accessibleName": null,
+          "textContent": "there",
+          "treePath": "body:1/p:1"
+        },
+        "candidates": 1,
         "page": "/there",
         "beat": null,
         "camera": [],
         "zoomSkipped": null,
-        "dialogs": 0
+        "dialogs": []
       }
     ]
   }

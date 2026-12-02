@@ -97,11 +97,19 @@ const was = process.env.DEMOMAN_HELD_CLOCK;
 
 /** The fixture, then three zoomed clicks on targets beside the Far button
  *  (`one`, `two`, `three`): the second follows the first 1.7 s later
- *  (designed time, 0.7 s of it a pause), past the least gap between two
- *  zooms and short of a full return, so the camera pans to it; the third
- *  follows 5 s later, so the camera returns through full frame. Then a click to another site whose server
- *  answers 200 ms late, mid-flow: the path whose held frames once varied
- *  (Task 9). */
+ *  (designed time, 0.7 s of it a pause); the third follows 5 s later. Then
+ *  a click to another site whose server answers 200 ms late, mid-flow: the
+ *  path whose held frames once varied (Task 9).
+ *
+ *  The camera pans to the second and returns to the third. `room.ts`'s
+ *  `fullReturn` (2 * minPlateauMs + zoomOutMs + zoomInMs, 2725 ms at the
+ *  default smoothness) is the time a return needs from what the zoom before
+ *  holds until; the camera returns when the click is at least
+ *  `fullReturn` + 350 (`leadInMs`) - 300 (`PAN_MARGIN_MS`) = 2775 ms past
+ *  it. A zoom holds until at or after its own click, so the 1.7 s gap is
+ *  at least 1075 ms short of that and pans. The 5 s gap is not derived here,
+ *  since `heldUntil` is not: the test asserts both arrivals, and both gaps in
+ *  held frames, below. */
 const STEPS = [
   ...SCRIPT_STEPS,
   { do: "click", on: { stableId: "one" } },
@@ -195,36 +203,46 @@ describe("a held recording", () => {
       // The slowed recording really was slower.
       expect(slow.realMs, said).toBeGreaterThan(fast.realMs + 10_000);
       // Premises of the decisions below: each run stamped its camera
-      // records final (a held take carries no beat plan: it plays it as
-      // page time, so `scene.pacing` is absent and every `beat` null).
-      // The camera reached the three zoomed clicks as return (the first
-      // zoom has none before it), pan and return. Both gaps are designed
-      // time, which the real clock cannot move: click one to two is
-      // 52 held frames (1.7 s), between `MIN_ZOOM_GAP_MS` (1.0 s) and a
-      // full return (about 2.3 s, `room.ts`); click two to three is 151
-      // frames (5.0 s), well past it. The frames are the reference's
-      // stepFrames at HELD_FRAME_MS (1000 / 30) each.
+      // records final and carries no beat plan (a held take plays its
+      // pauses as page time, so `scene.pacing` is absent and every `beat`
+      // null).
       for (const [i, r] of [fast, slow].entries()) {
         expect(r.scene.arrivesFinal, `run ${i}: ${said}`).toBe(true);
+        expect(r.scene.pacing, `run ${i}: ${said}`).toBeUndefined();
       }
+      // The camera reached the three zoomed clicks as return (the first
+      // zoom has none before it), pan and return.
       const arrivals = d1.steps.flatMap((s) => s.camera.map((c) => c.arrives));
       expect(arrivals, said).toEqual(["return", "pan", "return"]);
+      // The click-to-click gaps, in held frames (HELD_FRAME_MS each) from
+      // the step markers; pauses have none. 1.7 s is 51 frames and 5 s is
+      // 150, the click's own approach adding a few.
+      const marked = d1.steps.filter((s) => s.do !== "pause");
+      expect(marked.length, said).toBe(one.timing.stepFrames.length);
+      const clickAt = (stableId: string, t: typeof one.timing) => {
+        const at = marked.findIndex(
+          (s) =>
+            typeof s.target === "object" &&
+            s.target !== null &&
+            s.target.stableId === stableId,
+        );
+        return t.stepFrames[at]?.[0] ?? Number.NaN;
+      };
+      for (const t of [one.timing, two.timing]) {
+        const gap1 = clickAt("two", t) - clickAt("one", t);
+        const gap2 = clickAt("three", t) - clickAt("two", t);
+        expect(gap1, said).toBeGreaterThanOrEqual(49);
+        expect(gap1, said).toBeLessThanOrEqual(55);
+        expect(gap2, said).toBeGreaterThanOrEqual(148);
+        expect(gap2, said).toBeLessThanOrEqual(154);
+      }
       // (a step's page is where it ran: the click leaves "/", and the wait
       // after it runs on the other site's)
       const [leaves, arrived] = d1.steps.slice(-2);
       expect(leaves?.do, said).toBe("click");
       expect(arrived?.page, said).not.toBe(leaves?.page);
-      const golden = JSON.parse(readFileSync(GOLDEN, "utf8")) as {
-        timing: typeof one.timing;
-        decisions: DecisionRecord;
-      };
-      if (process.env.WRITE_GOLDEN === "1")
-        writeFileSync(
-          GOLDEN,
-          `${JSON.stringify({ timing: one.timing, decisions: d1 })}\n`,
-        );
-      // The decisions, between the machines and against the reference: the
-      // differences first, each line says what parted.
+      // The decisions between the machines: the differences first, each line
+      // says what parted.
       const parted = (x: DecisionRecord, y: DecisionRecord) =>
         `${decisionDifferences(x, y).join("\n")}\n${said}`;
       expect(decisionDifferences(d1, d2), parted(d1, d2)).toEqual([]);
@@ -245,7 +263,17 @@ describe("a held recording", () => {
       const boxes = [await box(fast), await box(slow)];
       expect(boxes[0]?.length, said).toBeGreaterThan(100);
       expect(apartFrames(boxes[1] ?? [], boxes[0] ?? []), said).toEqual([]);
-      if (process.env.WRITE_GOLDEN !== "1") {
+      // Last, so a reference is never written from a run that failed above.
+      if (process.env.WRITE_GOLDEN === "1")
+        writeFileSync(
+          GOLDEN,
+          `${JSON.stringify({ timing: one.timing, decisions: d1 })}\n`,
+        );
+      else {
+        const golden = JSON.parse(readFileSync(GOLDEN, "utf8")) as {
+          timing: typeof one.timing;
+          decisions: DecisionRecord;
+        };
         expect(
           decisionDifferences(golden.decisions, d1),
           parted(golden.decisions, d1),
