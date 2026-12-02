@@ -9,7 +9,7 @@ somewhere none of them owns.
 | --- | --- |
 | `logomark.svg` | the mark: the mascot folded into a square, ▶ and a record dot over ❚❚ and ■ (the author, 2026-11-22; two slashes and a slanted D from 2026-11-14 until then), filled `currentColor`, centred on a square. Copied into the Studio (below) |
 | `icon.svg` | the same mark, asking for 32px where nothing sizes it. Copied into the Studio (below) |
-| `banner_light.svg`, `banner_dark.svg` | the README's header: the mark alone, centred on a wide banner, dark for GitHub's light theme and light for its dark one |
+| `banner_light.svg`, `banner_dark.svg` | the README's header: the mascot alone, centred on a wide banner, dark for GitHub's light theme and light for its dark one (the folded mark until 2026-12-02) |
 | `logo.svg` | the app tile: the white mark on the near-black `#0a0a0a`, with a hairline ring. demoman.io's icon at 512 |
 | `lockup_light.svg`, `lockup_dark.svg` | the lockup (below) centred on a 4:1 banner, for a place that wants the name beside the mark. Copied into the Studio (below) |
 | `wordmark.svg` | "Demoman" in Outfit 500 as outlines, filled `currentColor`: demoman.io's header wordmark, for places that cannot load the font. Written by the author's `internal/tools/make-wordmark.py`, which reads the site's copy of Outfit. Set into the lockups |
