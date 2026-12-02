@@ -124,7 +124,9 @@ const withToken = (
   sessionStorage: { name: string; value: string }[],
 ): SessionFile => {
   const f = file(name, "s3");
-  f.state.origins = [{ origin: APP, localStorage: [], sessionStorage }];
+  // A variable, since Playwright's types leave sessionStorage out.
+  const origin = { origin: APP, localStorage: [], sessionStorage };
+  f.state.origins = [origin];
   return f;
 };
 
@@ -174,11 +176,15 @@ it("restores an origin's saved sessionStorage before the page's scripts, once pe
     },
     unread: [],
   });
-  // Another choice holds none: the earlier restore is gone with its load.
+  // Another choice holds none: a new tab gets nothing, and the tab kept
+  // from the last load (as a run's stage tab is) is cleared, not left
+  // signed in as the last choice.
   await loader.load(browser.context, { ...site, name: "customer" });
   const fresh = await browser.context.newPage();
   await fresh.goto(`${APP}/d`);
   expect(await fresh.title()).toBe("none");
+  await page.goto(`${APP}/e`);
+  expect(await page.title()).toBe("none");
   await page.close();
   await fresh.close();
   await browser.context.unroute(`${APP}/**`);

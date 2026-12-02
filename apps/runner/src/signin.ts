@@ -113,15 +113,21 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
   // away, since there is no other page to recognise (final review 3).
   let inPlace = false;
   try {
+    const merged = mergeStates(filesFor(saved, null));
     try {
-      const merged = mergeStates(filesFor(saved, null));
       await window.context.setStorageState(merged as StateArg);
-      await restoreSessionStorage(window.context, merged);
     } catch (error) {
       // Signing in again is the repair for a saved state that cannot load,
       // so carry on with an empty context, and say so.
       say(
         `the sessions already saved in ${store.dir} could not be loaded (${messageOf(error)}); signing in from a fresh browser instead`,
+      );
+    }
+    try {
+      await restoreSessionStorage(window.context, merged);
+    } catch (error) {
+      say(
+        `the sessionStorage already saved in ${store.dir} could not be put back (${messageOf(error)}); sign in again in the window if it asks`,
       );
     }
     try {
@@ -290,6 +296,10 @@ async function check(
           stillInPlace
             ? " — give signin a page behind the login (the app's home, say), not the sign-in page itself"
             : ""
+        }${
+          facts.sessionStorageRefused === undefined
+            ? ""
+            : `, and the page refused the sessionStorage it saved (${facts.sessionStorageRefused})`
         }`,
       };
     }

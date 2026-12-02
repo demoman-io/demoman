@@ -6,6 +6,7 @@
 // saved origin carries it beside its localStorage (`sessionStorage`), read
 // from the open pages; a run puts it back with an init script.
 import { randomBytes } from "node:crypto";
+import { scrubUrl } from "@demoman/run-core";
 import type { BrowserContext, Page } from "playwright";
 import { messageOf } from "../report.js";
 import type { StorageState } from "./sessions.js";
@@ -26,11 +27,28 @@ export const sessionStorageOf = (state: StorageState): [string, Item[]][] =>
     o.sessionStorage === undefined ? [] : [[o.origin, o.sessionStorage]],
   );
 
+/** Each sessionStorage key `saved` holds that `now` lacks, as
+ *  `name (origin)`: what a sign-out takes away. */
+export const sessionKeysGone = (
+  saved: StorageState,
+  now: StorageState,
+): string[] => {
+  const kept = new Map(sessionStorageOf(now));
+  return sessionStorageOf(saved).flatMap(([origin, items]) =>
+    items
+      .filter((i) => !kept.get(origin)?.some((n) => n.name === i.name))
+      .map((i) => `${i.name} (${origin})`),
+  );
+};
+
 /**
  * `state` with each open page's sessionStorage on its origin (an origin with
  * none saved yet is added). A page that cannot be read is named in `unread`,
  * so its caller can say so; its origin keeps whatever `state` held.
- * Top frames only: a tab's sessionStorage is its top-level page's.
+ * Top frames only: a tab's sessionStorage is its top-level page's. Of two
+ * tabs on one origin the first opened speaks for it: a later one (a
+ * `target=_blank` link) was filled from the save, and can hold a token the
+ * first has since rotated.
  */
 export async function withSessionStorage(
   state: StorageState,
@@ -38,6 +56,7 @@ export async function withSessionStorage(
 ): Promise<{ state: StorageState; unread: string[] }> {
   const origins = (state.origins as WithItems[]).map((o) => ({ ...o }));
   const unread: string[] = [];
+  const seen = new Set<string>();
   for (const page of pages) {
     if (page.isClosed() || !/^https?:/.test(page.url())) continue;
     let read: { origin: string; items: [string, string][] };
@@ -46,9 +65,14 @@ export async function withSessionStorage(
         `({ origin: location.origin, items: Object.entries(sessionStorage) })`,
       );
     } catch (error) {
-      unread.push(`${page.url()} (${messageOf(error)})`);
+      // Scrubbed: the address and Playwright's error can carry a token.
+      unread.push(
+        `${scrubUrl(page.url())} (${messageOf(error).replace(/https?:\/\/\S+/g, (u) => scrubUrl(u))})`,
+      );
       continue;
     }
+    if (seen.has(read.origin)) continue;
+    seen.add(read.origin);
     const items = read.items
       .filter(([name]) => name !== MARK)
       .map(([name, value]) => ({ name, value }));
@@ -68,22 +92,24 @@ export async function withSessionStorage(
  * Puts `state`'s saved sessionStorage back in every tab of `context`, before
  * the page's own scripts, on the first page of each saved origin the tab
  * shows after this call: that origin's store is cleared and filled from the
- * save. Answers the script, to dispose before the next restore, or null when
- * `state` holds none. A page that refuses it (a full quota) keeps the error
- * on `window[REFUSED_GLOBAL]`. Throws what `addInitScript` throws.
+ * save. `cleared` names origins an earlier restore in this context filled
+ * and this one has nothing for: a tab kept between runs still holds what it
+ * was given, so they are cleared the same way. Answers the script, to dispose
+ * before the next restore, or null when there is nothing to put back or
+ * clear. A page that refuses it (a full quota) keeps the error on
+ * `window[REFUSED_GLOBAL]`. Throws what `addInitScript` throws.
  */
 export async function restoreSessionStorage(
   context: BrowserContext,
   state: StorageState,
+  cleared: Iterable<string> = [],
 ): Promise<{ dispose(): Promise<void> } | null> {
-  const saved = sessionStorageOf(state);
-  if (saved.length === 0) return null;
-  const byOrigin = Object.fromEntries(
-    saved.map(([origin, items]) => [
-      origin,
-      items.map((i) => [i.name, i.value]),
-    ]),
-  );
+  const byOrigin: Record<string, [string, string][]> = {};
+  for (const origin of cleared) byOrigin[origin] = [];
+  for (const [origin, items] of sessionStorageOf(state)) {
+    byOrigin[origin] = items.map((i) => [i.name, i.value]);
+  }
+  if (Object.keys(byOrigin).length === 0) return null;
   const load = randomBytes(8).toString("hex");
   return context.addInitScript({
     content: `(() => {

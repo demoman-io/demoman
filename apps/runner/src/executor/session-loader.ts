@@ -1,6 +1,6 @@
 import { messageOf } from "@demoman/run-core";
 import type { BrowserContext } from "playwright";
-import { restoreSessionStorage } from "./session-storage.js";
+import { restoreSessionStorage, sessionStorageOf } from "./session-storage.js";
 import {
   filesFor,
   mergeStates,
@@ -33,6 +33,9 @@ export function createSessionLoader(
 ) {
   let loaded = new WeakMap<BrowserContext, string>();
   const restores = new WeakMap<BrowserContext, { dispose(): Promise<void> }>();
+  /** Every origin a restore in this context has filled: a later load with
+   *  nothing for one still clears what its tabs kept. */
+  const filled = new WeakMap<BrowserContext, Set<string>>();
   return {
     /**
      * Every context loads the saved state again on its next call. Called
@@ -74,8 +77,11 @@ export function createSessionLoader(
           );
           await restores.get(context)?.dispose();
           restores.delete(context);
-          const restore = await restoreSessionStorage(context, state);
+          const origins = filled.get(context) ?? new Set<string>();
+          const restore = await restoreSessionStorage(context, state, origins);
           if (restore !== null) restores.set(context, restore);
+          for (const [origin] of sessionStorageOf(state)) origins.add(origin);
+          filled.set(context, origins);
         } catch (error) {
           return {
             ok: false,

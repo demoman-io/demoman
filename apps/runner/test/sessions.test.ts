@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { sessionKeysGone } from "../src/executor/session-storage.js";
 import {
   createSessionStore,
   filesFor,
@@ -287,7 +288,7 @@ describe("states", () => {
       // lists no storage for it at all.
       {
         origin: "http://localhost:4002",
-        localStorage: [],
+        localStorage: [{ name: "cleared", value: "by the run" }],
         sessionStorage: [{ name: "token", value: "unlisted" }],
       },
     ];
@@ -295,7 +296,38 @@ describe("states", () => {
       { cookies: [], origins: [read, unread] },
       fileFor("localhost", { state: { cookies: [], origins: saved } }),
     );
-    expect(back.origins).toEqual([read, saved[1], saved[2]]);
+    expect(back.origins).toEqual([
+      read,
+      saved[1],
+      { ...saved[2], localStorage: [] },
+    ]);
+  });
+});
+
+describe("sessionKeysGone", () => {
+  const at = (origin: string, names: string[]) => ({
+    cookies: [],
+    origins: [
+      {
+        origin,
+        localStorage: [],
+        sessionStorage: names.map((name) => ({ name, value: "v" })),
+      },
+    ],
+  });
+  it("names a saved key the run took away, and nothing for one it kept or added", () => {
+    const saved = at("http://localhost:4000", ["msal.token", "msal.account"]);
+    expect(
+      sessionKeysGone(
+        saved,
+        at("http://localhost:4000", ["msal.account", "x"]),
+      ),
+    ).toEqual(["msal.token (http://localhost:4000)"]);
+    expect(sessionKeysGone(saved, saved)).toEqual([]);
+    // Another origin's keys are not this one's.
+    expect(
+      sessionKeysGone(saved, at("http://localhost:4001", ["msal.token"])),
+    ).toHaveLength(2);
   });
 });
 

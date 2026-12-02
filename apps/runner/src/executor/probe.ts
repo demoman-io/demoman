@@ -256,7 +256,10 @@ export async function probeOp(
     } else {
       session = arrival.verdict.saved ? "saved" : "none";
       sessionDetail =
-        arrival.verdict.unmarked ?? arrival.verdict.markerMissed ?? null;
+        arrival.verdict.unmarked ??
+        arrival.verdict.markerMissed ??
+        arrival.verdict.sessionStorageRefused ??
+        null;
     }
   }
 

@@ -59,6 +59,9 @@ export type LandingVerdict =
       /** `startVerdict` only: a page other than the one the marker was
        *  taken on showed none of it, so it was let go and said. */
       markerMissed?: string;
+      /** The page refused the session's saved sessionStorage, said: it
+       *  went on, and may be signed in only in part. */
+      sessionStorageRefused?: string;
     }
   | {
       kind: "signedOut";
@@ -323,6 +326,14 @@ const protectionDetail = (facts: LandingFacts, bypass: BypassSent): string => {
   return `${what}: the request that sends ${BYPASS_ENV} failed (${bypass.failed}).`;
 };
 
+/** Said after a signed-out detail when the page refused the saved
+ *  sessionStorage: signing in again saves the same, and it may be refused
+ *  the same way. */
+const refusedNote = (facts: LandingFacts): string =>
+  facts.sessionStorageRefused === undefined
+    ? ""
+    : ` But the page refused its saved sessionStorage (${facts.sessionStorageRefused}), so the session may not have expired.`;
+
 /**
  * Signed out when the app sent the browser somewhere other than where it was
  * asked (a page asked for directly is never a sign-in wall) AND that
@@ -335,14 +346,6 @@ const protectionDetail = (facts: LandingFacts, bypass: BypassSent): string => {
  * password field again. `signin` checked that page showed none once signed
  * in, so the form means that session no longer signs it in.
  */
-/** Said after a signed-out detail when the page refused the saved
- *  sessionStorage: signing in again saves the same, and it may be refused
- *  the same way. */
-const refusedNote = (facts: LandingFacts): string =>
-  facts.sessionStorageRefused === undefined
-    ? ""
-    : ` But the page refused its saved sessionStorage (${facts.sessionStorageRefused}), so the session may not have expired.`;
-
 export function landingVerdict(
   facts: LandingFacts,
   files: readonly SessionFile[],
@@ -398,6 +401,11 @@ export function landingVerdict(
     site,
     saved: file !== undefined && fileIsForLanding(facts, file),
     startedElsewhere: elsewhere,
+    ...(facts.sessionStorageRefused === undefined
+      ? {}
+      : {
+          sessionStorageRefused: `the page refused the saved sessionStorage (${facts.sessionStorageRefused}), so it may be signed in only in part`,
+        }),
   };
 }
 
@@ -472,7 +480,7 @@ export function startVerdict(
     kind: "signedOut",
     site: verdict.site,
     byMarker: true,
-    detail: `${page} shows none of the ${marker.length} headings, links and buttons it showed signed in when the session for ${own.site} was saved ${saved}, so it reads as signed out. Run ${run}, then run again.`,
+    detail: `${page} shows none of the ${marker.length} headings, links and buttons it showed signed in when the session for ${own.site} was saved ${saved}, so it reads as signed out. Run ${run}, then run again.${refusedNote(facts)}`,
   };
 }
 

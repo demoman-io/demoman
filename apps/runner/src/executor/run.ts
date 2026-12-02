@@ -50,7 +50,7 @@ import { pageEndPage } from "./page-ops.js";
 import type { RegionPlan } from "./pins.js";
 import { playOnStage, prepareStage, stopDetail, walkedReason } from "./play.js";
 import type { SessionsLoaded } from "./session-loader.js";
-import { withSessionStorage } from "./session-storage.js";
+import { sessionKeysGone, withSessionStorage } from "./session-storage.js";
 import {
   type SessionChoice,
   type SessionFile,
@@ -863,7 +863,7 @@ async function writeSessionBack(
     // An origin left unread keeps its saved sessionStorage (`writeBackOf`).
     for (const unread of read.unread) {
       log(
-        `the sessionStorage of ${unread} could not be read, so the saved one for ${site} was kept`,
+        `the sessionStorage of ${unread} could not be read; whatever a saved session held for its origin is kept`,
       );
     }
     const slice = writeBackOf(read.state, loaded);
@@ -882,6 +882,16 @@ async function writeSessionBack(
     if (gone.length > 0) {
       log(
         `the run ended without ${gone.map((c) => c.name).join(", ")}, a cookie the saved session for ${site} holds (signed out?), so that session was kept as it was`,
+      );
+      return;
+    }
+    // The same rule for an app that signs in through sessionStorage (MSAL.js)
+    // and sets no cookie: a key the run took away is a sign-out until shown
+    // otherwise. An origin left unread kept the saved keys, so none are gone.
+    const goneKeys = sessionKeysGone(loaded.state, slice);
+    if (goneKeys.length > 0) {
+      log(
+        `the run ended without ${goneKeys.join(", ")}, a sessionStorage key the saved session for ${site} holds (signed out?), so that session was kept as it was`,
       );
       return;
     }

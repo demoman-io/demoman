@@ -102,6 +102,21 @@ describe("landingVerdict", () => {
     expect(refused.detail).toContain(
       "the page refused its saved sessionStorage (QuotaExceededError: full), so the session may not have expired",
     );
+    // A page that let the run go still says it.
+    const went = landingVerdict(
+      {
+        ...facts,
+        landedUrl: facts.askedUrl,
+        sessionStorageRefused: "QuotaExceededError: full",
+      },
+      [kl()],
+      CMD,
+    );
+    expect(went).toMatchObject({
+      kind: "go",
+      sessionStorageRefused:
+        "the page refused the saved sessionStorage (QuotaExceededError: full), so it may be signed in only in part",
+    });
     // Without a refusal the detail is the plain expired one.
     const plain = landingVerdict(facts, [kl()], CMD);
     if (plain.kind !== "signedOut")
