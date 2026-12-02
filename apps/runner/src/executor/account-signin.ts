@@ -38,6 +38,7 @@ import {
   SecretError,
   type SecretSweep,
 } from "./secrets-env.js";
+import { sessionStorageOf, withSessionStorage } from "./session-storage.js";
 import {
   SESSION_VERSION,
   SessionError,
@@ -303,6 +304,13 @@ export function secretIn(
       const n = named(item.value);
       if (n !== null)
         return `${n} in its localStorage key ${item.name} (${o.origin})`;
+    }
+  }
+  for (const [origin, items] of sessionStorageOf(state)) {
+    for (const item of items) {
+      const n = named(item.value);
+      if (n !== null)
+        return `${n} in its sessionStorage key ${item.name} (${origin})`;
     }
   }
   const whole = JSON.stringify(state);
@@ -671,13 +679,23 @@ export async function signInAccount(
       try {
         // Never saved: a credential the secret bought (`clearBypassCookies`).
         await clearBypassCookies(launched.context, bypass);
-        const state = sliceForSite(
-          await bounded(
-            launched.context.storageState({ indexedDB: true }),
-            "the browser's storage to be read",
-          ),
-          site.site,
+        const read = await bounded(
+          (async () =>
+            withSessionStorage(
+              await launched.context.storageState({ indexedDB: true }),
+              launched.context.pages(),
+            ))(),
+          "the browser's storage to be read",
         );
+        // The rest is saved, and this said: checkUrl already signed in.
+        for (const page of read.unread) {
+          deps.log(
+            deps.sweep.scrub(
+              `signing in as ${name} on ${origin}: the sessionStorage of ${page} could not be read, so it is not saved`,
+            ),
+          );
+        }
+        const state = sliceForSite(read.state, site.site);
         // A secret the app stored after signing in must not reach the file.
         const where = secretIn(state, deps.sweep.scrub);
         if (where !== null) {

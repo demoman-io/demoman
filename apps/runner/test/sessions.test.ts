@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { sessionKeysGone } from "../src/executor/session-storage.js";
 import {
   createSessionStore,
   filesFor,
@@ -263,6 +264,70 @@ describe("states", () => {
     });
     expect(back.cookies.map((c) => c.name)).toEqual(["sid"]);
     expect(back.origins).toEqual([signedIn]);
+  });
+
+  it("writes back a fresh sessionStorage read, and keeps the saved one of an origin the run could not read", () => {
+    const read = {
+      origin: "http://localhost:4000",
+      localStorage: [],
+      sessionStorage: [{ name: "token", value: "fresh" }],
+    };
+    const unread = { origin: "http://localhost:4001", localStorage: [] };
+    const saved = [
+      {
+        origin: "http://localhost:4000",
+        localStorage: [],
+        sessionStorage: [{ name: "token", value: "old" }],
+      },
+      {
+        origin: "http://localhost:4001",
+        localStorage: [],
+        sessionStorage: [{ name: "token", value: "kept" }],
+      },
+      // Keeps only sessionStorage, and the run ended elsewhere: the browser
+      // lists no storage for it at all.
+      {
+        origin: "http://localhost:4002",
+        localStorage: [{ name: "cleared", value: "by the run" }],
+        sessionStorage: [{ name: "token", value: "unlisted" }],
+      },
+    ];
+    const back = writeBackOf(
+      { cookies: [], origins: [read, unread] },
+      fileFor("localhost", { state: { cookies: [], origins: saved } }),
+    );
+    expect(back.origins).toEqual([
+      read,
+      saved[1],
+      { ...saved[2], localStorage: [] },
+    ]);
+  });
+});
+
+describe("sessionKeysGone", () => {
+  const at = (origin: string, names: string[]) => ({
+    cookies: [],
+    origins: [
+      {
+        origin,
+        localStorage: [],
+        sessionStorage: names.map((name) => ({ name, value: "v" })),
+      },
+    ],
+  });
+  it("names a saved key the run took away, and nothing for one it kept or added", () => {
+    const saved = at("http://localhost:4000", ["msal.token", "msal.account"]);
+    expect(
+      sessionKeysGone(
+        saved,
+        at("http://localhost:4000", ["msal.account", "x"]),
+      ),
+    ).toEqual(["msal.token (http://localhost:4000)"]);
+    expect(sessionKeysGone(saved, saved)).toEqual([]);
+    // Another origin's keys are not this one's.
+    expect(
+      sessionKeysGone(saved, at("http://localhost:4001", ["msal.token"])),
+    ).toHaveLength(2);
   });
 });
 

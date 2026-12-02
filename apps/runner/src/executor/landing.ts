@@ -5,6 +5,7 @@ import { seenNow } from "@demoman/replay-engine/page";
 import { landedElsewhere, messageOf, scrubUrl } from "@demoman/run-core";
 import type { BrowserContext, Page } from "playwright";
 import { withinDeadline } from "../page-deadline.js";
+import { REFUSED_GLOBAL } from "./session-storage.js";
 import { type SessionFile, samePage, siteOf } from "./sessions.js";
 
 /** How long a read waits for the page to stop loading first. */
@@ -41,6 +42,9 @@ export interface LandingFacts {
    *  for in. Seen or not, and with no limit on how many: a phone's folded
    *  nav or a footer after 400 rows still counts, at any viewport. */
   features: string[];
+  /** The page refused the session's saved sessionStorage, and why
+   *  (`restoreSessionStorage`); absent when it took it or there was none. */
+  sessionStorageRefused?: string;
 }
 
 export type LandingVerdict =
@@ -55,6 +59,9 @@ export type LandingVerdict =
       /** `startVerdict` only: a page other than the one the marker was
        *  taken on showed none of it, so it was let go and said. */
       markerMissed?: string;
+      /** The page refused the session's saved sessionStorage, said: it
+       *  went on, and may be signed in only in part. */
+      sessionStorageRefused?: string;
     }
   | {
       kind: "signedOut";
@@ -154,17 +161,23 @@ export async function readLandingFacts(
 ): Promise<LandingFacts> {
   // The URL is read in the same evaluate as the field, so both describe one
   // document: `page.url()` after it could already name the next page.
-  const { landedUrl, passwordFieldVisible, protectionPage, features } =
-    await withinDeadline(
-      // A string, not a function: `seenNow` is sent as source (it is
-      // self-contained for that), and a string runs where a page's CSP would
-      // refuse an `eval` of it.
-      page.evaluate<{
-        landedUrl: string;
-        passwordFieldVisible: boolean;
-        protectionPage: boolean;
-        features: string[];
-      }>(`(() => {
+  const {
+    landedUrl,
+    passwordFieldVisible,
+    protectionPage,
+    features,
+    sessionStorageRefused,
+  } = await withinDeadline(
+    // A string, not a function: `seenNow` is sent as source (it is
+    // self-contained for that), and a string runs where a page's CSP would
+    // refuse an `eval` of it.
+    page.evaluate<{
+      landedUrl: string;
+      passwordFieldVisible: boolean;
+      protectionPage: boolean;
+      features: string[];
+      sessionStorageRefused: string | null;
+    }>(`(() => {
       const seenNow = ${seenNow.toString()};
       const features = new Set();
       for (const el of document.querySelectorAll(
@@ -181,6 +194,7 @@ export async function readLandingFacts(
         landedUrl: location.href,
         protectionPage: document.querySelector(${JSON.stringify(PROTECTION_MARKERS)}) !== null,
         features: [...features],
+        sessionStorageRefused: typeof window[${JSON.stringify(REFUSED_GLOBAL)}] === "string" ? window[${JSON.stringify(REFUSED_GLOBAL)}] : null,
         passwordFieldVisible: [
           ...document.querySelectorAll('input[type="password" i]'),
         ].some((el) => {
@@ -195,14 +209,15 @@ export async function readLandingFacts(
         }),
       };
     })()`),
-      "checking the page for a sign-in form",
-    );
+    "checking the page for a sign-in form",
+  );
   return {
     askedUrl,
     landedUrl,
     passwordFieldVisible,
     protectionPage,
     features,
+    ...(sessionStorageRefused === null ? {} : { sessionStorageRefused }),
   };
 }
 
@@ -311,6 +326,14 @@ const protectionDetail = (facts: LandingFacts, bypass: BypassSent): string => {
   return `${what}: the request that sends ${BYPASS_ENV} failed (${bypass.failed}).`;
 };
 
+/** Said after a signed-out detail when the page refused the saved
+ *  sessionStorage: signing in again saves the same, and it may be refused
+ *  the same way. */
+const refusedNote = (facts: LandingFacts): string =>
+  facts.sessionStorageRefused === undefined
+    ? ""
+    : ` But the page refused its saved sessionStorage (${facts.sessionStorageRefused}), so the session may not have expired.`;
+
 /**
  * Signed out when the app sent the browser somewhere other than where it was
  * asked (a page asked for directly is never a sign-in wall) AND that
@@ -356,7 +379,7 @@ export function landingVerdict(
     return {
       kind: "signedOut",
       site,
-      detail: `${host} shows its sign-in form at ${path}: the session saved ${file.savedAt.slice(0, 10)} for ${file.site} has expired. Run \`${signinCommand} ${forShell(facts.askedUrl)}\`, then run again.`,
+      detail: `${host} shows its sign-in form at ${path}: the session saved ${file.savedAt.slice(0, 10)} for ${file.site} has expired. Run \`${signinCommand} ${forShell(facts.askedUrl)}\`, then run again.${refusedNote(facts)}`,
     };
   }
   if (elsewhere && (onRecorded || facts.passwordFieldVisible)) {
@@ -371,13 +394,18 @@ export function landingVerdict(
       : onRecorded
         ? `${host} sent this browser to ${path}, its sign-in page: the session saved ${saved} for ${file.site} has expired. ${run}`
         : `${host} sent this browser to ${path}, a sign-in page, and the session saved ${saved} for ${file.site} (at ${file.startUrl}) does not sign it in. ${run}`;
-    return { kind: "signedOut", site, detail };
+    return { kind: "signedOut", site, detail: detail + refusedNote(facts) };
   }
   return {
     kind: "go",
     site,
     saved: file !== undefined && fileIsForLanding(facts, file),
     startedElsewhere: elsewhere,
+    ...(facts.sessionStorageRefused === undefined
+      ? {}
+      : {
+          sessionStorageRefused: `the page refused the saved sessionStorage (${facts.sessionStorageRefused}), so it may be signed in only in part`,
+        }),
   };
 }
 
@@ -452,7 +480,7 @@ export function startVerdict(
     kind: "signedOut",
     site: verdict.site,
     byMarker: true,
-    detail: `${page} shows none of the ${marker.length} headings, links and buttons it showed signed in when the session for ${own.site} was saved ${saved}, so it reads as signed out. Run ${run}, then run again.`,
+    detail: `${page} shows none of the ${marker.length} headings, links and buttons it showed signed in when the session for ${own.site} was saved ${saved}, so it reads as signed out. Run ${run}, then run again.${refusedNote(facts)}`,
   };
 }
 

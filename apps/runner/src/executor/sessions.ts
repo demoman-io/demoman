@@ -362,8 +362,40 @@ export function writeBackOf(
   saved: SessionFile,
 ): StorageState {
   const slice = sliceForSite(state, saved.site);
-  const held = new Set(saved.state.origins.map((o) => o.origin));
-  return { ...slice, origins: slice.origins.filter((o) => held.has(o.origin)) };
+  type Origin = StorageState["origins"][number] & { sessionStorage?: unknown };
+  const held = new Map(
+    (saved.state.origins as Origin[]).map((o) => [o.origin, o]),
+  );
+  // An origin no open page showed at the end has no sessionStorage read:
+  // the saved one is kept, not lost, and so is that of an origin the browser
+  // listed no storage for at all (one that keeps only sessionStorage). Its
+  // localStorage is not: an unlisted origin's was emptied.
+  const fresh = slice.origins as Origin[];
+  const listed = new Set(fresh.map((o) => o.origin));
+  return {
+    ...slice,
+    origins: [
+      ...fresh.flatMap((o) => {
+        const was = held.get(o.origin);
+        if (was === undefined) return [];
+        return o.sessionStorage === undefined &&
+          was.sessionStorage !== undefined
+          ? [{ ...o, sessionStorage: was.sessionStorage }]
+          : [o];
+      }),
+      ...[...held.values()].flatMap((o) =>
+        listed.has(o.origin) || o.sessionStorage === undefined
+          ? []
+          : [
+              {
+                origin: o.origin,
+                localStorage: [],
+                sessionStorage: o.sessionStorage,
+              },
+            ],
+      ),
+    ],
+  };
 }
 
 // Playwright's public types leave IndexedDB out of the state it saves.

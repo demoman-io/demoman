@@ -623,6 +623,12 @@ export async function playOnStage(
     if (verdict.markerMissed !== undefined) {
       landingNote = { ...landingNote, markerMissed: verdict.markerMissed };
     }
+    if (verdict.sessionStorageRefused !== undefined) {
+      landingNote = {
+        ...landingNote,
+        sessionStorageRefused: verdict.sessionStorageRefused,
+      };
+    }
     return null;
   };
   let authored: AuthoredResult;

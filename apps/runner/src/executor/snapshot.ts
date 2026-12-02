@@ -123,7 +123,11 @@ export async function snapshotOp(
       if (verdict.protection === true) protection = "vercel";
     } else {
       session = verdict.saved ? "saved" : "none";
-      sessionDetail = verdict.unmarked ?? verdict.markerMissed ?? null;
+      sessionDetail =
+        verdict.unmarked ??
+        verdict.markerMissed ??
+        verdict.sessionStorageRefused ??
+        null;
     }
   } catch (error) {
     session = "unchecked";

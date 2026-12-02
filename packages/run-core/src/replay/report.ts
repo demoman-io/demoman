@@ -331,7 +331,9 @@ export interface RunReport {
    *  signed-in marker (saved before markers, or by a signin that could not
    *  take one), so a sign-in wall shown in place was not checked for.
    *  `markerMissed`: a start page other than the one the marker was taken
-   *  on showed none of it, and was recorded on. `protected`: it stopped on
+   *  on showed none of it, and was recorded on. `sessionStorageRefused`:
+   *  the page refused the session's saved sessionStorage, and was recorded
+   *  on, maybe signed in only in part. `protected`: it stopped on
    *  Vercel's deployment protection, which no sign-in passes:
    *  `stopped.detail` says what to set. Each is present only when it
    *  applies; at least one is. */
@@ -339,6 +341,7 @@ export interface RunReport {
     startedElsewhere?: string;
     unmarked?: string;
     markerMissed?: string;
+    sessionStorageRefused?: string;
     unchecked?: string;
     protected?: "vercel";
   };

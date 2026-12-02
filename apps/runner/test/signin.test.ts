@@ -1,5 +1,7 @@
 // apps/runner/test/signin.test.ts
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
@@ -74,6 +76,74 @@ it("records the sign-in page, saves the session, verifies it, and exits 0", asyn
     app.validCookie(),
   );
   expect(lines.at(-1)).toBe(`Signed in to localhost; saved ${path}`);
+}, 120_000);
+
+it("saves and checks a sign-in an app keeps only in sessionStorage", async () => {
+  // MSAL.js's default: the token lives in sessionStorage, and no cookie
+  // says signed in. The sign-in page submits once signin has read it.
+  let released = false;
+  let shown = 0;
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/may") {
+      res.end(released ? "yes" : "no");
+      released = false;
+      return;
+    }
+    if (path === "/shown") {
+      shown += 1;
+      res.end();
+      return;
+    }
+    res.setHeader("content-type", "text/html");
+    res.end(
+      path === "/login"
+        ? `<!doctype html><title>Sign in</title><main><h1>Sign in</h1><input type="password"><button>Sign in</button></main><script>
+            const poll = async () => {
+              if ((await (await fetch("/may")).text()) !== "yes") return setTimeout(poll, 50);
+              sessionStorage.setItem("msal.token", "t");
+              location.replace("/app");
+            };
+            poll();
+          </script>`
+        : `<!doctype html><title>App</title><body><script>
+            if (sessionStorage.getItem("msal.token") !== "t") location.replace("/login");
+            else { document.body.innerHTML = "<h1>Dashboard</h1><button>Sign out</button>"; fetch("/shown"); }
+          </script></body>`,
+    );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const lines: string[] = [];
+    const code = await signin(`${url}/app`, {
+      home,
+      headless: true,
+      out: (l) => {
+        lines.push(l);
+        if (l.includes("press Enter here")) released = true;
+      },
+      enter: enterWhen(() => shown > 0),
+    });
+    expect(code, lines.join("\n")).toBe(0);
+    const file = JSON.parse(
+      await readFile(createSessionStore(home).pathOf("localhost"), "utf8"),
+    );
+    // The premise: nothing but sessionStorage could have signed it in.
+    expect(file.state.cookies).toEqual([]);
+    expect(file.state.origins).toEqual([
+      {
+        origin: url,
+        localStorage: [],
+        sessionStorage: [{ name: "msal.token", value: "t" }],
+      },
+    ]);
+    expect(file.signedInMarker).toEqual(
+      expect.arrayContaining(["Dashboard", "Sign out"]),
+    );
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 }, 120_000);
 
 it("saves on the window closing, as on Enter", async () => {

@@ -1,5 +1,6 @@
 import { messageOf } from "@demoman/run-core";
 import type { BrowserContext } from "playwright";
+import { restoreSessionStorage, sessionStorageOf } from "./session-storage.js";
 import {
   filesFor,
   mergeStates,
@@ -22,7 +23,8 @@ export type SessionsLoaded =
  * file changed since that context last took them (a `signin` in another
  * terminal, another session's write-back), or when `forget` was called
  * since. `setStorageState` clears what the context held first, so each load
- * starts from the saved state. An IndexedDB database the browser would
+ * starts from the saved state; saved sessionStorage replaces the last load's
+ * restore (`restoreSessionStorage`). An IndexedDB database the browser would
  * refuse is left out and named through `log`, rather than refusing them all.
  */
 export function createSessionLoader(
@@ -30,6 +32,10 @@ export function createSessionLoader(
   log: (line: string) => void,
 ) {
   let loaded = new WeakMap<BrowserContext, string>();
+  const restores = new WeakMap<BrowserContext, { dispose(): Promise<void> }>();
+  /** Every origin a restore in this context has filled: a later load with
+   *  nothing for one still clears what its tabs kept. */
+  const filled = new WeakMap<BrowserContext, Set<string>>();
   return {
     /**
      * Every context loads the saved state again on its next call. Called
@@ -69,6 +75,13 @@ export function createSessionLoader(
           await context.setStorageState(
             state as Parameters<BrowserContext["setStorageState"]>[0],
           );
+          await restores.get(context)?.dispose();
+          restores.delete(context);
+          const origins = filled.get(context) ?? new Set<string>();
+          const restore = await restoreSessionStorage(context, state, origins);
+          if (restore !== null) restores.set(context, restore);
+          for (const [origin] of sessionStorageOf(state)) origins.add(origin);
+          filled.set(context, origins);
         } catch (error) {
           return {
             ok: false,
