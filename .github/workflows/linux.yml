@@ -26,8 +26,9 @@ on:
       - ".github/actions/**"
   pull_request:
   # The merge queue tests each PR merged onto main before it lands; its run
-  # reports the same required gates. changes.sh reads it as not a pull
-  # request, so every product job runs.
+  # reports the same required gates. changes.sh asks it the PR's question
+  # of the queue's own diff, so a change outside product paths skips the
+  # product jobs there too.
   merge_group:
   workflow_dispatch:
 
@@ -58,6 +59,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: bash .github/actions/changes.sh .github/workflows/linux.yml
 
   # The packed-install lane (`pnpm test:package`), as it runs before a
