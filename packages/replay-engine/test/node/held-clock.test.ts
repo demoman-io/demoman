@@ -1118,6 +1118,51 @@ describe("createHeldClock", () => {
     ).toEqual([[0, 13, "POST /api/chat, GET /refetch"]]);
   });
 
+  // CI ubuntu, 2026-11-28: a navigation's whole wait, the new page's
+  // favicon with it, ended inside the click's last stretch frame, and
+  // Chrome's word of the favicon came after that frame's look. The settle
+  // asked `owing`, heard "a wait since the look", and played a designed
+  // frame for time the stretch had already followed: 13 frames where a
+  // favicon heard a moment sooner gave 12. Red if being heard late is
+  // owed in itself, or (the control) if a late wait's unplayed time is not.
+  it("owes a wait heard after the last look only the time its stretch has not played", async () => {
+    // The POST is open until real 300; the refetch runs 310 to `end`.
+    const twoLooks = (end: number) =>
+      setup({
+        waiting: (real) => real < 300 || (real >= 310 && real < end),
+        quietSince: (real) =>
+          real >= end ? end : real >= 300 && real < 310 ? 300 : null,
+        waitsSince: waitsOf(
+          { from: 0, labels: ["POST /api/chat"] },
+          { from: 310, labels: ["GET /refetch"] },
+        ),
+        captureMs: 200,
+      });
+    const played = twoLooks(320);
+    await played.clock.hold(START);
+    // Two frames, as the walk sleeps: the second follows real time.
+    await played.clock.sleep(HELD_FRAME_MS);
+    await played.clock.sleep(HELD_FRAME_MS);
+    // Premise: no look has seen the refetch, and its end (real 320) is
+    // inside the stretch's frames already (it began at held 0, real 0).
+    const [only] = played.clock.networkSpans();
+    expect(only?.label).toBe("POST /api/chat");
+    expect(only?.endMs).toBeGreaterThan(320);
+    expect(played.clock.owing()).toBe(false);
+    // Control: a refetch heard as late, ending past the frames taken,
+    // owes the rest.
+    const owed = twoLooks(650);
+    await owed.clock.hold(START);
+    await owed.clock.sleep(HELD_FRAME_MS);
+    await owed.clock.sleep(HELD_FRAME_MS);
+    owed.advance(1000);
+    // Premise: the same frames, ending short of the refetch's end (real
+    // 650, the stretch having begun at held 0, real 0), over a second ago.
+    expect(owed.clock.networkSpans()).toEqual(played.clock.networkSpans());
+    expect(owed.clock.networkSpans()[0]?.endMs).toBeLessThan(650);
+    expect(owed.clock.owing()).toBe(true);
+  });
+
   // CI ubuntu, 2026-11-15 (fix round 1): a cross-site click's whole wait
   // fell inside one grant, and the next look saw the new page's favicon
   // already loading: a wait of its own, which hid the first.
