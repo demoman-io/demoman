@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 17
+      "const": 18
     },
     "meta": {
       "type": "object",
@@ -1309,6 +1309,82 @@
               "marker",
               "kind",
               "key"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "anchorId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "timestamp": {
+                "type": "number",
+                "minimum": 0
+              },
+              "marker": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rect": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "height": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "kind": {
+                "type": "string",
+                "const": "select"
+              },
+              "option": {
+                "type": "string"
+              },
+              "options": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "beatMs": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "anchorId",
+              "timestamp",
+              "marker",
+              "kind",
+              "option",
+              "options",
+              "beatMs"
             ],
             "additionalProperties": false
           }

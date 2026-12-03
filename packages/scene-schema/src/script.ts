@@ -124,6 +124,14 @@ export const SCRIPT_VERSION_INPUTS = 9;
 export const SCRIPT_VERSION_KEYS = 10;
 
 /**
+ * The first version with a `select` step (2026-12-03): pick an option from a
+ * native select. Step members are strict, so a build from before refuses the
+ * verb by name; the bump gives it the version sentence instead, by
+ * `SCRIPT_VERSION_KIT`'s reasoning.
+ */
+export const SCRIPT_VERSION_SELECT = 11;
+
+/**
  * The largest zoom a script may ask a click for. The camera clamps to
  * `CAMERA_DEFAULTS.maxScale` (2.5, in `@demoman/compositor`, which depends on
  * this package and so cannot be imported here); a higher ask would be clamped
@@ -419,6 +427,18 @@ export const ScriptStepSchema = z.discriminatedUnion("do", [
     .describe("Press a key"),
   z
     .object({
+      do: z.literal("select"),
+      on: ScriptTargetSchema.describe("The select to pick from"),
+      option: z
+        .string()
+        .min(1)
+        .describe("The option to pick, by its visible label"),
+      recorded: RecordedSchema,
+    })
+    .strict()
+    .describe("Pick an option from a native select"),
+  z
+    .object({
       do: z.literal("waitForLoad"),
       recorded: RecordedSchema,
     })
@@ -453,6 +473,7 @@ const ACTS_ON_THE_PAGE: Record<ScriptStep["do"], boolean> = {
   waitFor: true,
   drag: true,
   press: true,
+  select: true,
   waitForLoad: true,
   pause: false,
 };
@@ -471,6 +492,7 @@ export const SHOWN_STEP: Record<ScriptStep["do"], boolean> = {
   waitFor: false,
   drag: true,
   press: true,
+  select: true,
   waitForLoad: false,
   pause: false,
 };
@@ -542,6 +564,7 @@ const ScriptVersionSchema = z.literal([
   SCRIPT_VERSION_EDITS,
   SCRIPT_VERSION_INPUTS,
   SCRIPT_VERSION_KEYS,
+  SCRIPT_VERSION_SELECT,
 ]);
 export type ScriptVersion = z.infer<typeof ScriptVersionSchema>;
 
@@ -837,6 +860,7 @@ export function minimumScriptVersion(script: DemoScriptInput): ScriptVersion {
       ),
       SCRIPT_VERSION_KEYS,
     ],
+    [script.steps.some((step) => step.do === "select"), SCRIPT_VERSION_SELECT],
   ];
   return rules
     .filter(([on]) => on)

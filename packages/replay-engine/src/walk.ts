@@ -5055,6 +5055,10 @@ async function performVerb(
     case "press":
       // Never reaches here: the loop presses a key before it locates anything.
       throw new Error("performVerb: a press is performed by pressCombo");
+    case "select":
+      // Not yet: the run stops on a select (`unperformableStep`) before it
+      // reaches the walk.
+      throw new Error("performVerb: a select is not performable yet");
     default: {
       const unknown: never = action;
       throw new Error(`performVerb: no verb for ${JSON.stringify(unknown)}`);

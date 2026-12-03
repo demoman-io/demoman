@@ -124,7 +124,15 @@ describe("trim and zoom", () => {
         .filter(([, v]) => v)
         .map(([k]) => k)
         .sort(),
-    ).toEqual(["click", "drag", "hover", "press", "scrollTo", "type"]);
+    ).toEqual([
+      "click",
+      "drag",
+      "hover",
+      "press",
+      "scrollTo",
+      "select",
+      "type",
+    ]);
   });
 
   it("trimStepIndex reads a named step 0-based, and absent as the first or last shown", () => {

@@ -329,6 +329,10 @@ const steps: Record<number, MigrationStep> = {
   // (a press without `modifiers` draws as it did); the bump makes an older
   // build refuse a take whose keys it would not know.
   16: (doc) => ({ ...doc, schemaVersion: 17 }),
+  // v17 -> v18 (2026-12-03): a take may carry a `select` action. Nothing in a
+  // v17 document changes; the bump makes an older build refuse a take whose
+  // select it would not know.
+  17: (doc) => ({ ...doc, schemaVersion: 18 }),
 };
 
 /**

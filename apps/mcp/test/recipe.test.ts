@@ -89,6 +89,9 @@ describe("the recipe's examples and snapshot reading", () => {
       waitFor: false,
       drag: false,
       press: false,
+      // Not performable yet, so the recipe does not teach it; the task that
+      // teaches it sets this to false and the test then demands it be shown.
+      select: true,
       waitForLoad: false,
       pause: false,
     };

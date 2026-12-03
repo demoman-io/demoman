@@ -53,6 +53,8 @@ export function stepWords(step: ScriptStep): string {
       return `drag ${nameOf(step.from.on)} to ${"on" in step.to ? nameOf(step.to.on) : "a point"}`;
     case "press":
       return `press ${step.key}`;
+    case "select":
+      return `pick an option in ${nameOf(step.on)}`;
     case "waitForLoad":
       return "wait for the page to load";
     case "pause":

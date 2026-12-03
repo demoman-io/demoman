@@ -190,7 +190,7 @@ describe("the current schema version", () => {
   // nothing about what it guards and the next bump would have read it as
   // part of that block's subject.
   it("is 16", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+    expect(CURRENT_SCHEMA_VERSION).toBe(18);
   });
 });
 
@@ -674,7 +674,7 @@ describe("schema v7 — authored capture mode", () => {
     const doc = validDocument();
     (doc.meta.capture as { mode: string }).mode = "synthesised";
     expect(SceneDocumentSchema.safeParse(doc).success).toBe(false);
-    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+    expect(CURRENT_SCHEMA_VERSION).toBe(18);
   });
 });
 
@@ -690,7 +690,7 @@ describe("meta.capture.browser", () => {
     expect(SceneDocumentSchema.parse(doc).meta.capture.browser).toBe(
       "151.0.7922.34",
     );
-    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+    expect(CURRENT_SCHEMA_VERSION).toBe(18);
   });
 
   it("refuses an empty browser version", () => {
@@ -710,7 +710,7 @@ describe("meta.capture.timeZone and locale", () => {
       timeZone: "Asia/Tokyo",
       locale: "de-DE",
     });
-    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+    expect(CURRENT_SCHEMA_VERSION).toBe(18);
   });
 
   // Red when the both-or-neither check is removed: half a pin would
@@ -741,7 +741,7 @@ describe("meta.capture.displayScale", () => {
     doc.meta.capture.displayScale = 2;
     const parsed = SceneDocumentSchema.parse(doc);
     expect(parsed.meta.capture.displayScale).toBe(2);
-    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+    expect(CURRENT_SCHEMA_VERSION).toBe(18);
   });
 
   it("refuses a display scale that is not positive", () => {

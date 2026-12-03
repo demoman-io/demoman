@@ -24,6 +24,7 @@ import {
   SCRIPT_VERSION_KEYS,
   SCRIPT_VERSION_MOTION,
   SCRIPT_VERSION_PRESS,
+  SCRIPT_VERSION_SELECT,
   type ScriptTarget,
 } from "./script.js";
 
@@ -57,6 +58,7 @@ export type DraftStep =
       recorded?: string;
     }
   | { do: "press"; key: string; recorded?: string }
+  | { do: "select"; on?: ScriptTarget; option: string; recorded?: string }
   | {
       do: "type";
       into?: ScriptTarget;
@@ -100,7 +102,8 @@ export interface ScriptDraft {
     | typeof SCRIPT_VERSION_DRAG
     | typeof SCRIPT_VERSION_PRESS
     | typeof SCRIPT_VERSION_INPUTS
-    | typeof SCRIPT_VERSION_KEYS;
+    | typeof SCRIPT_VERSION_KEYS
+    | typeof SCRIPT_VERSION_SELECT;
   name: string;
   /** Absent when capture scrubbed the origin — a `scrubbedTarget` hole. */
   target?: string;
@@ -489,6 +492,14 @@ export function scriptFromTake(doc: SceneDocument): Derivation {
         steps.push(step);
         return;
       }
+      case "select":
+        steps.push({
+          do: "select",
+          ...on,
+          option: action.option,
+          recorded: action.id,
+        });
+        return;
       case "moveTo":
         steps.push({ do: "hover", ...on, recorded: action.id });
         return;
@@ -604,32 +615,34 @@ export function scriptFromTake(doc: SceneDocument): Derivation {
       // the same version (`cursorPolishNamed`), motion block or not.
       // A phone take declares the device version, which is past motion's,
       // so it may carry the take's motion too.
-      scriptVersion: doc.actions.some(
-        (a) =>
-          (a.kind === "press" &&
-            ((a.modifiers?.length ?? 0) > 0 ||
-              !(PRESS_KEYS as readonly string[]).includes(a.key))) ||
-          (a.kind === "click" &&
-            (a.button === "right" ||
-              a.clicks !== undefined ||
-              a.modifiers !== undefined)),
-      )
-        ? SCRIPT_VERSION_KEYS
+      scriptVersion: doc.actions.some((a) => a.kind === "select")
+        ? SCRIPT_VERSION_SELECT
         : doc.actions.some(
-              (a) => a.kind === "click" && dialogIntent(a) !== undefined,
+              (a) =>
+                (a.kind === "press" &&
+                  ((a.modifiers?.length ?? 0) > 0 ||
+                    !(PRESS_KEYS as readonly string[]).includes(a.key))) ||
+                (a.kind === "click" &&
+                  (a.button === "right" ||
+                    a.clicks !== undefined ||
+                    a.modifiers !== undefined)),
             )
-          ? SCRIPT_VERSION_INPUTS
+          ? SCRIPT_VERSION_KEYS
           : doc.actions.some(
-                (a) => a.kind === "press" || (a.kind === "click" && a.at),
+                (a) => a.kind === "click" && dialogIntent(a) !== undefined,
               )
-            ? SCRIPT_VERSION_PRESS
-            : doc.actions.some((a) => a.kind === "drag")
-              ? SCRIPT_VERSION_DRAG
-              : doc.meta.capture.device !== undefined
-                ? SCRIPT_VERSION_DEVICE
-                : doc.motion === undefined && !cursorPolishNamed(doc.cursor)
-                  ? SCRIPT_VERSION
-                  : SCRIPT_VERSION_MOTION,
+            ? SCRIPT_VERSION_INPUTS
+            : doc.actions.some(
+                  (a) => a.kind === "press" || (a.kind === "click" && a.at),
+                )
+              ? SCRIPT_VERSION_PRESS
+              : doc.actions.some((a) => a.kind === "drag")
+                ? SCRIPT_VERSION_DRAG
+                : doc.meta.capture.device !== undefined
+                  ? SCRIPT_VERSION_DEVICE
+                  : doc.motion === undefined && !cursorPolishNamed(doc.cursor)
+                    ? SCRIPT_VERSION
+                    : SCRIPT_VERSION_MOTION,
       name,
       ...(scrubbed ? {} : { target: origin }),
       ...(doc.meta.capture.device === undefined

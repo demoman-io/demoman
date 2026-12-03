@@ -524,6 +524,9 @@ function kindOf(step: ElementStep | PressStep): SceneAction["kind"] {
       return "drag";
     case "press":
       return "press";
+    case "select":
+      // Not yet: the run stops on a select (`unperformableStep`) before this.
+      throw new Error("kindOf: a select is not performable yet");
     default: {
       // Exhaustive: a verb added to the script and not here must not film
       // as a wait.
@@ -606,6 +609,9 @@ function synthesize(
         ...(step.from.at === undefined ? {} : { fromAt: step.from.at }),
         to: "by" in step.to ? { by: step.to.by } : { at: step.to.at },
       };
+    case "select":
+      // Not yet: the run stops on a select (`unperformableStep`) before this.
+      throw new Error("synthesize: a select is not performable yet");
     default: {
       const unknown: never = step;
       throw new Error(`synthesize: no action for ${JSON.stringify(unknown)}`);
@@ -854,6 +860,13 @@ export function createAuthoredRun(
           };
           commit(action, null, record, null);
           continue;
+        }
+
+        // Not yet: a later change walks a select. Until it does the run says
+        // so rather than recording a select it did not perform.
+        if (step.do === "select") {
+          stop = "unperformableStep";
+          return;
         }
 
         // The script door parses a press's key; a caller that skipped it

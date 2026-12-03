@@ -8,7 +8,7 @@ import { DEFAULT_WALLPAPER_ID } from "./wallpapers.js";
  *  this version a key the parse drops reads as a newer build's
  *  (`unknownFields`), and the Studio will not save the take, so a removed
  *  field needs a bump and a step that drops it. */
-export const CURRENT_SCHEMA_VERSION = 17;
+export const CURRENT_SCHEMA_VERSION = 18;
 
 const Rect = z.object({
   x: z.number(),
@@ -309,6 +309,20 @@ const Drag = z.object({
   ]),
 });
 
+/**
+ * An option picked from a native select (v18). `option` is the label chosen;
+ * `options` are the labels the popup listed, in order, capped at 50: a longer
+ * list is the walk's to trim to 50; this schema only refuses more. `beatMs` is the
+ * beat the walk allotted the card, so the render needs no measurement.
+ */
+const Select = z.object({
+  ...actionBase,
+  kind: z.literal("select"),
+  option: z.string(),
+  options: z.array(z.string()).max(50),
+  beatMs: z.number().positive(),
+});
+
 const Action = z.discriminatedUnion("kind", [
   MoveTo,
   Click,
@@ -317,6 +331,7 @@ const Action = z.discriminatedUnion("kind", [
   WaitFor,
   Drag,
   Press,
+  Select,
 ]);
 
 /**

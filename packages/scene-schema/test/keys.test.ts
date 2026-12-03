@@ -191,7 +191,7 @@ const fixture = (): Record<string, unknown> =>
 
 describe("the take", () => {
   it("validates a press with modifiers and a multi, held, right click", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+    expect(CURRENT_SCHEMA_VERSION).toBe(18);
     const doc = SceneDocumentSchema.parse(fixture());
     const c = doc.actions.find((a) => a.kind === "click");
     if (c?.kind !== "click") throw new Error("fixture has no click");
@@ -220,7 +220,7 @@ describe("the take", () => {
 
   it("migrates a schema-16 take to 17 with nothing else changed", () => {
     const old = { ...fixture(), schemaVersion: 16 };
-    expect(migrateToCurrent(old)).toEqual({ ...old, schemaVersion: 17 });
+    expect(migrateToCurrent(old)).toEqual({ ...old, schemaVersion: 18 });
   });
 });
 

@@ -42,7 +42,7 @@ snapshot of the page and never makes one up.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `scriptVersion` | `1` \| `2` \| `3` \| `4` \| `5` \| `6` \| `7` \| `8` \| `9` \| `10` | no | The format's number. Demoman sets it; leave it out |
+| `scriptVersion` | `1` \| `2` \| `3` \| `4` \| `5` \| `6` \| `7` \| `8` \| `9` \| `10` \| `11` | no | The format's number. Demoman sets it; leave it out |
 | `name` | string | yes | The video's name |
 | `target` | string | yes | The page the run opens first, http or https |
 | `viewport` | object | no | The window size in CSS px, `{ width, height }`. Absent: Demoman's own window |
@@ -129,6 +129,16 @@ Press a key.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `key` | string | yes | The key, after any modifiers joined by +: "Enter", "Mod+K", "Shift+Tab" |
+| `recorded` | string | no | Written by Demoman when the script was derived from a video; pairs the step with the action it came from. Leave it as it is |
+
+### `select`
+
+Pick an option from a native select.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `on` | [target](#targets) | yes | The select to pick from |
+| `option` | string | yes | The option to pick, by its visible label |
 | `recorded` | string | no | Written by Demoman when the script was derived from a video; pairs the step with the action it came from. Leave it as it is |
 
 ### `waitForLoad`
