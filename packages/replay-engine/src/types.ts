@@ -400,6 +400,26 @@ export type ReplayStopReason =
    * report it as done, so it was not begun.
    */
   | "dragNoDistance"
+  /**
+   * A click on a dropdown `<select>`, or on an `<option>` in one. The click
+   * would open an OS popup no frame shows, and an option has no box to
+   * click; the `select` step picks instead (`select.ts`).
+   */
+  | "useSelect"
+  /**
+   * A `select` step that set the option and fired `change`, and the select
+   * read back afterwards does not show it: the page put it back, or the
+   * select could not be found again to read.
+   */
+  | "selectNotChanged"
+  /** A `select` step's label is no option of the select. */
+  | "optionMissing"
+  /** A `select` step's option is disabled, so a person could not pick it. */
+  | "optionDisabled"
+  /** A `select` step's label names more than one option. */
+  | "optionAmbiguous"
+  /** A `select` step on a multi-select, which it cannot pick one option of. */
+  | "selectMultiple"
   | "waitTimeout"
   | "occlusionTimeout"
   | "debuggerUnavailable"

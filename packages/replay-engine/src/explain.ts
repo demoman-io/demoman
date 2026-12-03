@@ -102,6 +102,20 @@ export const REASON_TEXT: Record<ReplayStopReason, string> = {
     "a drag's start or end was off the page once its start was in view, and a drag cannot scroll while it moves, so it was not begun; drag to a target on the same screen, or scroll first",
   dragNoDistance:
     "a drag's two ends landed on the same point once measured, which is a click, not a drag, so it was not begun; give the drag's end another target, spot or offset",
+  useSelect:
+    'This is a native dropdown, which a click can\'t open in a recording. Pick from it with `{ "do": "select", "on": …, "option": "<label>" }`.',
+  // The five below name the label and the select in the run's own note
+  // (`stopped.detail`, from `select.ts`); these say what to do about it.
+  selectNotChanged:
+    "the select step set its option and the select did not keep it — the page put its old value back, or the select could not be found again to read — so the step did not happen; check what the page needs before it takes that option",
+  optionMissing:
+    "the select has no option with the label the step names — use the label exactly as the page shows it in the list",
+  optionDisabled:
+    "the option the step names is disabled in the select, so a person could not pick it — do what enables it first, or pick another option",
+  optionAmbiguous:
+    "more than one option in the select has the label the step names, so the run would be guessing which to pick — the detail names both values; the page's labels need telling apart",
+  selectMultiple:
+    "the select step's target is a multi-select, and a select step picks one option — click each option instead",
   waitTimeout: `what the step waited for (an element to show or hide, or the page to load) did not happen within ${WAIT_TIMEOUT_MS / 1000} s — check the target, or what the step before it does`,
   occlusionTimeout:
     "the render window stayed covered, so the frames would not have been usable — leave the window uncovered while it runs, then run it again",

@@ -856,6 +856,18 @@ const notFound = (result: AuthoredResult): boolean =>
   (result.reason === "waitTimeout" &&
     result.steps.at(-1)?.waitSaw === "absent");
 
+/** A `select` step's stops, whose walk note names the label, the select
+ *  and the move (`select.ts`); `unperformableStep` only with a note, which
+ *  the walk writes for a select on something that is not one. */
+const PICK_STOPS = new Set([
+  "selectNotChanged",
+  "optionMissing",
+  "optionDisabled",
+  "optionAmbiguous",
+  "selectMultiple",
+  "unperformableStep",
+]);
+
 /**
  * `stopped.detail` is printed in place of the reason's sentence, so it is
  * set only where it IS that reason's explanation (as the extension's):
@@ -863,7 +875,8 @@ const notFound = (result: AuthoredResult): boolean =>
  * words, under `clickNotDelivered` where the click went, and — the
  * runner's own — a target that did not load, which the reason alone would
  * call a step that could not be found; and, when the target's words are
- * inside a closed shadow root, that no run can reach it.
+ * inside a closed shadow root, that no run can reach it; and under a
+ * `select` step's stops, the walk's note (`PICK_STOPS`).
  */
 export function stopDetail(target: string, played: Played): string | undefined {
   const {
@@ -890,17 +903,21 @@ export function stopDetail(target: string, played: Played): string | undefined {
             ? failedNote
             : result.reason === "clickNotDelivered" && failedNote !== undefined
               ? clickNotDeliveredDetail(failedNote)
-              : waitSaw === "notVisible"
-                ? "the step waited for an element that was found but not visible (transparent, hidden or a sliver), so it could never show — wait for something that does show, or act on the element that reveals it"
-                : waitSaw === "ambiguous"
-                  ? "the step waited for an element whose target matched more than one element on the page, so the wait could not tell which to watch — name a more precise target (a stableId, or a role with a fuller name, from a snapshot of the page)"
-                  : waitSaw === "pageSilent" || waitSaw === "pageFaulted"
-                    ? reasonSentence(waitSaw)
-                    : navigationError !== null && result.outcome !== "complete"
-                      ? `${target} did not load (${navigationError}) — check that the app is running at that address`
-                      : closedShadowRoot && notFound(result) && result.reason
-                        ? `${reasonSentence(result.reason)}. ${CLOSED_SHADOW_ROOT}`
-                        : undefined;
+              : PICK_STOPS.has(String(result.reason)) &&
+                  failedNote !== undefined
+                ? failedNote
+                : waitSaw === "notVisible"
+                  ? "the step waited for an element that was found but not visible (transparent, hidden or a sliver), so it could never show — wait for something that does show, or act on the element that reveals it"
+                  : waitSaw === "ambiguous"
+                    ? "the step waited for an element whose target matched more than one element on the page, so the wait could not tell which to watch — name a more precise target (a stableId, or a role with a fuller name, from a snapshot of the page)"
+                    : waitSaw === "pageSilent" || waitSaw === "pageFaulted"
+                      ? reasonSentence(waitSaw)
+                      : navigationError !== null &&
+                          result.outcome !== "complete"
+                        ? `${target} did not load (${navigationError}) — check that the app is running at that address`
+                        : closedShadowRoot && notFound(result) && result.reason
+                          ? `${reasonSentence(result.reason)}. ${CLOSED_SHADOW_ROOT}`
+                          : undefined;
   return signedOutAfter !== null && result.reason !== null
     ? `${signedOutAfter} The video was not kept: it would end on the sign-in page. ${ownStop(result, ownDetail ?? reasonSentence(result.reason))}`
     : walkedReason(played) === "signedOut" && failedNote !== undefined

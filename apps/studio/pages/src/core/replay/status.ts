@@ -135,6 +135,14 @@ const RECOVERABLE: Record<ReplayStopReason, boolean> = {
   dialogNotOpened: false,
   dialogAnswerUnfit: false,
   dragNoDistance: false,
+  // The script's to fix: the same pick, or click on a dropdown, stops the
+  // same way again.
+  useSelect: false,
+  selectNotChanged: false,
+  optionMissing: false,
+  optionDisabled: false,
+  optionAmbiguous: false,
+  selectMultiple: false,
   redactedWithoutReplacement: false,
   unresolvedAnchor: false,
   ambiguousAnchor: false,

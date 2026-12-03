@@ -35,6 +35,7 @@ import {
   planCursorSegment,
   planScene,
   resolvePlan,
+  SELECT_BEAT_MS,
   sourceDurationOf,
   toOutputMs,
   transformAt,
@@ -525,8 +526,7 @@ function kindOf(step: ElementStep | PressStep): SceneAction["kind"] {
     case "press":
       return "press";
     case "select":
-      // Not yet: the run stops on a select (`unperformableStep`) before this.
-      throw new Error("kindOf: a select is not performable yet");
+      return "select";
     default: {
       // Exhaustive: a verb added to the script and not here must not film
       // as a wait.
@@ -610,8 +610,15 @@ function synthesize(
         to: "by" in step.to ? { by: step.to.by } : { at: step.to.at },
       };
     case "select":
-      // Not yet: the run stops on a select (`unperformableStep`) before this.
-      throw new Error("synthesize: a select is not performable yet");
+      // The label as the script asks for it, and the beat decided here, once;
+      // `options` are the walk's to read off the page (`onPicked`).
+      return {
+        ...base,
+        kind: "select",
+        option: step.option,
+        options: [],
+        beatMs: SELECT_BEAT_MS,
+      };
     default: {
       const unknown: never = step;
       throw new Error(`synthesize: no action for ${JSON.stringify(unknown)}`);
@@ -860,13 +867,6 @@ export function createAuthoredRun(
           };
           commit(action, null, record, null);
           continue;
-        }
-
-        // Not yet: a later change walks a select. Until it does the run says
-        // so rather than recording a select it did not perform.
-        if (step.do === "select") {
-          stop = "unperformableStep";
-          return;
         }
 
         // The script door parses a press's key; a caller that skipped it
@@ -1287,6 +1287,14 @@ export function createAuthoredRun(
                     measuredEnd = rect;
                     pressedAt = spot;
                   },
+                },
+              }
+            : {}),
+          // The labels the select listed, read off the page by the walk.
+          ...(action.kind === "select"
+            ? {
+                onPicked: (options: string[]) => {
+                  action.options = options;
                 },
               }
             : {}),

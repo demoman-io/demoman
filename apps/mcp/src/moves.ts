@@ -275,6 +275,18 @@ export const MOVES: Readonly<Record<string, string>> = {
     "dragNoDistance",
   ),
   ...move(
+    'A click on a native dropdown or its option, whose open list no video shows. Use `{ "do": "select", "on": <the select>, "option": "<label>" }`.',
+    "useSelect",
+  ),
+  ...move(
+    "The `select` step did not pick: `detail` names the label and the select (no such option, a disabled or repeated one, a multi-select, or a page that put the old value back). Fix the step.",
+    "selectNotChanged",
+    "optionMissing",
+    "optionDisabled",
+    "optionAmbiguous",
+    "selectMultiple",
+  ),
+  ...move(
     "The click's `dialog` opened none, or its answer did not fit (an alert has only OK, only a prompt gets text; for `dialogAnswerUnfit` the run answered OK). Click what asks, or drop `dialog`.",
     "dialogNotOpened",
     "dialogAnswerUnfit",

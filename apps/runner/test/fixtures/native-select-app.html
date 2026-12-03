@@ -22,12 +22,52 @@
     </label>
     <p id="chosen">Plan: Free</p>
     <button type="button" id="continue" hidden>Continue with Team</button>
+
+    <!-- The rest is for the select step's refusals
+         (packages/replay-engine/test/integration/select.test.ts); #plan
+         above behaves as it always has. -->
+    <label>Seats <select id="rerender"><option>Free</option><option>Team</option></select></label>
+    <label>Region <select id="refuses"><option>Free</option><option>Team</option></select></label>
+    <label>Tier
+      <select id="tier">
+        <option value="basic">Basic</option>
+        <option value="legacy" disabled>Legacy</option>
+        <option value="pro-monthly">Pro</option>
+        <option value="pro-yearly">Pro</option>
+      </select>
+    </label>
+    <label>Add-ons
+      <select id="addons" multiple><option>Backups</option><option>Support</option></select>
+    </label>
+    <label>Colour
+      <select id="colour" size="3"><option>Red</option><option>Green</option><option>Blue</option></select>
+    </label>
+    <pre id="log"></pre>
     <script>
       const plan = document.getElementById("plan");
       plan.addEventListener("change", () => {
         document.getElementById("chosen").textContent = `Plan: ${plan.value}`;
         document.getElementById("continue").hidden = plan.value !== "Team";
       });
+      // Every input and change any select fires, from the document, so a
+      // select rebuilt below is still heard.
+      const log = document.getElementById("log");
+      for (const type of ["input", "change"])
+        document.addEventListener(type, (e) => {
+          log.textContent += `${type} ${e.target.id} ${e.target.value}\n`;
+        }, true);
+      // A framework re-render: the select is replaced on change, by one that
+      // keeps the value (#rerender) or that puts the old one back (#refuses).
+      const rebuild = (id, keep) => {
+        document.getElementById(id).addEventListener("change", (e) => {
+          const fresh = e.target.cloneNode(true);
+          fresh.value = keep ? e.target.value : "Free";
+          e.target.replaceWith(fresh);
+          rebuild(id, keep);
+        });
+      };
+      rebuild("rerender", true);
+      rebuild("refuses", false);
     </script>
   </body>
 </html>

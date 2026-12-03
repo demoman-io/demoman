@@ -110,6 +110,7 @@ export {
   sampleCursor,
 } from "./plan/resolve.js";
 export { inScreenSpace, transformAt } from "./plan/screen-space.js";
+export { SELECT_BEAT_MS } from "./plan/select-cards.js";
 export {
   buildTimeline,
   insideCutClosed,

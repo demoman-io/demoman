@@ -126,6 +126,12 @@ import {
   scrollIntoViewFunction,
   scrollWillMove,
 } from "./scroll.js";
+import {
+  isNativeDropdown,
+  optionsWindow,
+  pickOption,
+  type SelectOutcome,
+} from "./select.js";
 import { type SettleReport, settlePaintExpression } from "./settle.js";
 import { degradation } from "./span.js";
 import {
@@ -271,6 +277,12 @@ export interface WalkStep {
    *  is disarmed: a dialog can open after the verb. */
   onDialog?(records: DialogRecord[]): void;
   /**
+   * After a `select` whose pick the select kept: the labels it listed, at
+   * most `OPTIONS_KEPT` around the pick (`optionsWindow`), for the take's
+   * card. Not called for a pick that stopped the run.
+   */
+  onPicked?(options: string[]): void;
+  /**
    * A re-shoot's recorded interval from the previous step's marker to this
    * one's, in ms — `to.timestamp - from.timestamp`, the number `planScene`
    * uses for a recorded pace. In continuous recording the walk waits it out
@@ -308,6 +320,12 @@ export interface WalkStep {
     end: AnchorIntent | null;
     onEnd?(rect: Rect, pressedAt?: DragSpot): void;
   };
+}
+
+/** A `select`'s way back to the walk: see `pickFor`. */
+interface PickPort {
+  relocate(): Promise<string | null>;
+  done(outcome: SelectOutcome): void;
 }
 
 /** A drag, measured and ready: both points in CSS px, and the end's box (a
@@ -707,6 +725,9 @@ interface Located {
    * at it.
    */
   report: ResolveReport | null;
+  /** The step's own stop, where the element was found and is one the verb
+   *  cannot act on: a click on a native dropdown (`useSelect`). */
+  stop?: ReplayStopReason;
 }
 
 const LOST: Located = { handle: null, failureReason: null, report: null };
@@ -2655,6 +2676,9 @@ export async function runWalk(
   const locate = async (
     target: AnchorIntent | null,
     ask: "rendered" | "seen" = "rendered",
+    /** A click's: refuse a native dropdown before measuring, since its
+     *  options have no box and would otherwise read as lost. */
+    refuseDropdown = false,
   ): Promise<Located> => {
     if (target === null) return LOST;
 
@@ -2697,6 +2721,14 @@ export async function runWalk(
       | { objectId?: string }
       | undefined;
     if (result?.objectId === undefined) return UNREACHABLE;
+
+    if (refuseDropdown && (await isNativeDropdown(cdp, result.objectId)))
+      return {
+        handle: null,
+        failureReason: null,
+        report: null,
+        stop: "useSelect",
+      };
 
     const rect = await measure(result.objectId, ask);
     return rect === null
@@ -3570,6 +3602,41 @@ export async function runWalk(
     unmarkInFlight();
     return true;
   };
+  /** The pick a `select` step's verb came to; null until it has one. */
+  let picked: SelectOutcome | null = null;
+  /** What `performVerb` needs for a `select`: the select found afresh for
+   *  the read-back, and where to leave the outcome. */
+  const pickFor = (step: WalkStep): PickPort | undefined => {
+    picked = null;
+    if (step.action.kind !== "select") return undefined;
+    return {
+      relocate: async () =>
+        (await locate(step.target)).handle?.objectId ?? null,
+      done: (outcome) => {
+        picked = outcome;
+      },
+    };
+  };
+  /**
+   * A `select`'s pick, acted on: the labels to the source when the select
+   * kept it, else the run stops with the refusal and its note, which names
+   * the label and the select. True when the run stops here. A select step
+   * whose verb left no outcome is a broken contract, said by a throw.
+   */
+  const pickStopped = (step: WalkStep): boolean => {
+    if (step.action.kind !== "select") return false;
+    const outcome = picked as SelectOutcome | null;
+    picked = null;
+    if (outcome === null) throw new Error("the walk's select left no pick");
+    if (outcome.ok) {
+      step.onPicked?.(optionsWindow(outcome.options, outcome.index));
+      return false;
+    }
+    reason = outcome.reason;
+    failureNote = outcome.note;
+    unmarkInFlight();
+    return true;
+  };
   /**
    * Hands a step's dialogs to it, and stops the run when an answer could not
    * be sent, the script's answer did not fit the dialog, or (once the step
@@ -3963,7 +4030,11 @@ export async function runWalk(
         continue;
       }
 
-      const located = await locate(step.target);
+      const located = await locate(
+        step.target,
+        "rendered",
+        step.action.kind === "click",
+      );
       // The approach is part of the take, so it is recorded. The span opens
       // BEFORE the scroll and closes after it, and it is a span of its own
       // rather than the one the verb runs in: that keeps the beat's marker
@@ -4037,7 +4108,7 @@ export async function runWalk(
           : await bringIntoView(located.handle, aim);
       if (record) await recorder?.close();
       if (handle === null) {
-        reason = stopForResolveFailure(located.failureReason);
+        reason = located.stop ?? stopForResolveFailure(located.failureReason);
         break;
       }
       // Where the approach scroll ended, for the marker: the renderer plays
@@ -4362,6 +4433,7 @@ export async function runWalk(
                 step.onFieldRead,
                 step.onLastKeyUnpainted,
                 step.onFieldNotCleared,
+                pickFor(step),
               ),
         );
         const seen = dialogsOf(step);
@@ -4371,6 +4443,7 @@ export async function runWalk(
         verbs++;
         if (seen !== null && dialogStopped(step, seen, false)) break;
         if (clickStopped(step.action.kind, clicked)) break;
+        if (pickStopped(step)) break;
         if (room !== undefined) pendingAct = { marker, verbEndMs: at() };
         if (heldPlan) heldActEnd = at();
         // A drag holds the zoom it is pressed in until it lets go, zoomed or
@@ -4411,6 +4484,7 @@ export async function runWalk(
                 step.onFieldRead,
                 step.onLastKeyUnpainted,
                 step.onFieldNotCleared,
+                pickFor(step),
               ),
         );
         const seen = dialogsOf(step);
@@ -4418,6 +4492,7 @@ export async function runWalk(
         await recorder?.close();
         if (seen !== null && dialogStopped(step, seen, false)) break;
         if (clickStopped(step.action.kind, clicked)) break;
+        if (pickStopped(step)) break;
         // v9: "did any DOM mutation follow a pure moveTo span?" A hover that
         // changed the page repaints, and a repaint is exactly what the
         // screencast reports — so the span that already exists answers the
@@ -4877,6 +4952,7 @@ async function performVerb(
   onFieldRead?: WalkStep["onFieldRead"],
   onLastKeyUnpainted?: WalkStep["onLastKeyUnpainted"],
   onFieldNotCleared?: WalkStep["onFieldNotCleared"],
+  pick?: PickPort,
 ): Promise<ClickVerdict | null> {
   // Every click is checked: the page is asked where the press and the
   // release arrived, against the point both were sent to (`click-probe.ts`).
@@ -5056,9 +5132,14 @@ async function performVerb(
       // Never reaches here: the loop presses a key before it locates anything.
       throw new Error("performVerb: a press is performed by pressCombo");
     case "select":
-      // Not yet: the run stops on a select (`unperformableStep`) before it
-      // reaches the walk.
-      throw new Error("performVerb: a select is not performable yet");
+      // The cursor arrived as a click's would, and the film draws its press
+      // (`VERBS`), but no press is sent: a real one opens the OS popup, which
+      // no frame shows and which stays open over a visible window. The pick
+      // is made in the page instead (`select.ts`).
+      if (pick === undefined)
+        throw new Error("performVerb: a select needs its read-back");
+      pick.done(await pickOption(cdp, objectId, action.option, pick.relocate));
+      return null;
     default: {
       const unknown: never = action;
       throw new Error(`performVerb: no verb for ${JSON.stringify(unknown)}`);

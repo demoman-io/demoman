@@ -310,10 +310,10 @@ const Drag = z.object({
 });
 
 /**
- * An option picked from a native select (v18). `option` is the label chosen;
- * `options` are the labels the popup listed, in order, capped at 50: a longer
- * list is the walk's to trim to 50; this schema only refuses more. `beatMs` is the
- * beat the walk allotted the card, so the render needs no measurement.
+ * An option picked from a native select (v18). `option` is the label chosen,
+ * and `options` the labels the popup listed, in order. The walk keeps at most
+ * 50 of a longer list; this schema refuses more. `beatMs` is the beat the
+ * walk allotted the card, so the render needs no measurement.
  */
 const Select = z.object({
   ...actionBase,
