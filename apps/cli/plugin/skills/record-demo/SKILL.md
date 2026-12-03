@@ -8,6 +8,9 @@ description: Use when asked to record, shoot or make a demo video, screencast or
 Demoman's tools run a script you write in a browser window of their own on
 this machine, then render the video to an MP4.
 
+If there is no `recipe` tool, Demoman is not set up for this agent: tell
+the user to run `npx demoman setup` and start a new session, and stop there.
+
 1. Call the `recipe` tool and follow it. It is the procedure and the
    script format with examples, and names the sections to read when you
    need them; every refusal says its next move in `next`. Do not write a
