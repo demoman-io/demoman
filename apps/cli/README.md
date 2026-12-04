@@ -1,6 +1,7 @@
 # demoman
 
-Polished demo videos of web apps, made by your coding agent.
+Ship demos as fast as you ship code. Record demos with agents. Keep them
+current in CI.
 
 Ask your coding agent for a demo of a flow — "make a demo of the new
 checkout" — and Demoman drives the app in a browser of its own, out of your

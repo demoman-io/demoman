@@ -191,7 +191,7 @@ writeFileSync(
       mcpName: "io.demoman/demoman",
       version,
       description:
-        "Polished demo videos of web apps, made by your coding agent.",
+        "Ship demos as fast as you ship code. Record demos with agents. Keep them current in CI.",
       license: "FSL-1.1-ALv2",
       homepage: "https://demoman.io",
       repository: {
@@ -346,7 +346,8 @@ cpSync(
   join(repo, "packages", "compositor", "LICENSE"),
   join(plugin, "LICENSE"),
 );
-const about = "Polished demo videos of web apps, made by your coding agent.";
+const about =
+  "Ship demos as fast as you ship code. Record demos with agents. Keep them current in CI.";
 const owner = {
   name: "Demoman",
   email: "support@demoman.io",

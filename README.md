@@ -21,9 +21,9 @@
 
 # Demoman
 
-**Self-recording, self-updating product demos.**
+**Ship demos as fast as you ship code.**
 
-Record demos with your agent. Keep them current in CI.
+Record demos with agents. Keep them current in CI.
 
 <p align="center">
   <img alt="A demo Demoman recorded: adding a card to a kanban board, with the camera following each click" width="100%" src="brand/readme/kanban.gif">
@@ -126,6 +126,13 @@ triggers, committing to the branch instead, and keeping videos out of git.
 | Editor | [Studio](https://demoman.io/docs/studio/overview), optional: trim, cut, zoom, background |
 
 Documentation: [demoman.io/docs](https://demoman.io/docs)
+
+## License
+
+Demoman is free and source-available under the Functional Source License
+(FSL-1.1-ALv2). You can use it for anything except building a competing
+product, and each release becomes Apache 2.0 two years after it ships. The
+terms, per directory, are in [LICENSE](LICENSE).
 
 ## Contributing
 
