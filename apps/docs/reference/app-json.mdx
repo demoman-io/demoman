@@ -25,7 +25,7 @@ Playwright config's `webServer`, a CI workflow, `copilot-setup-steps.yml`,
 | `appVersion` | `1` |
 | `install` | Commands run before start, in order |
 | `start` | The command that starts the app |
-| `reset` | Optional. A command run before each flow, so one flow's changes never show in the next |
+| `reset` | Optional. A command run before each flow. It deletes only data Demoman made, and its last line says what (see [Safe resets](#safe-resets)) |
 | `now` | Optional. The instant the app is recorded at, with a zone (for example `2026-11-06T09:00:00Z`). See [Pinned dates](#pinned-dates) |
 | `url` | Where the app answers. Ready is a 2xx, 3xx, or 400 to 403 |
 | `timeoutSeconds` | How long to wait for `url`; default 120 |
@@ -56,6 +56,46 @@ push runs in a separate job that never runs them. Demo-account secrets that
 If a workflow of yours already starts the app before `demoman refresh` (a
 "Start your app" step, or `wait-on`), delete that step: both would use the
 same port.
+
+## Safe resets
+
+A reset runs before every flow, so it should delete only data Demoman made,
+and say what it deleted. Two scopes; take the first that fits:
+
+| Scope | For | What the reset deletes | It is Demoman's when |
+| --- | --- | --- | --- |
+| Tenant | An app with organisations, workspaces or teams | The demo tenant, then the seed creates it again in the database the app already uses | The tenant has at least one member and every member's email ends in `@demo.test` |
+| Database | An app without tenants | Everything in a database of Demoman's: it empties every table but the migrations table, then seeds | The database's name ends in `_demoman` (`myapp_demoman`) |
+
+The reset checks that on the database or tenant it is about to change, after
+the app has loaded its configuration, by asking the app's own connection. It
+does not trust an environment variable. It refuses any host that is not
+`localhost`, `127.0.0.1`, `::1` or a local socket.
+
+The reset's last line says what happened:
+
+```text
+demoman-reset: tenant Acme Demo (myapp_development)
+demoman-reset: database myapp_demoman
+demoman-reset: refused myapp_development does not end in _demoman
+```
+
+Refresh reads that line:
+
+| The reset | Refresh |
+| --- | --- |
+| Prints `tenant …` or `database …` and exits 0 | Notes what it reset in the video's notes, and goes on |
+| Prints `refused …`, with any exit code | Fails the flow as `reset refused`, with the reason |
+| Prints `tenant …` or `database …` and exits non-zero | Fails the flow as `reset failed`, and says what the reset had already changed |
+| Prints no such line and exits 0 | Goes on, and notes that the reset did not say what it reset |
+| Prints no such line and exits non-zero | Fails the flow as `reset failed` |
+
+A reset written before this line existed keeps working, with that note.
+
+A database-scope reset against an app that was already running can empty a
+database the app is not using: Demoman did not start the app, so it may run
+against another one, and the video may show your own data. Refresh adds that
+caution to its notes. A tenant-scope reset has no such gap.
 
 ## Pinned dates
 
