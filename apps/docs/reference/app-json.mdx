@@ -69,8 +69,9 @@ and say what it deleted. Two scopes; use the first that fits:
 
 The reset checks that on the database or tenant it is about to change, after
 the app has loaded its configuration, by asking the app's own connection. It
-does not trust an environment variable. It refuses any host that is not
-`localhost`, `127.0.0.1`, `::1` or a local socket.
+does not trust an environment variable. Your reset does the refusing, not
+Demoman: it should refuse any host that is not `localhost`, `127.0.0.1`, `::1`
+or a local socket.
 
 The reset's last line says what happened:
 
@@ -84,7 +85,7 @@ Refresh reads that line:
 
 | The reset | Refresh |
 | --- | --- |
-| Prints `tenant …` or `database …` and exits 0 | Notes what it reset in the video's notes, and goes on |
+| Prints `tenant …` or `database …` and exits 0 | Notes what it reset, and goes on |
 | Prints `refused …`, with any exit code | Fails the flow as `reset refused`, with the reason |
 | Prints `tenant …` or `database …` and exits non-zero | Fails the flow as `reset failed`, and says what the reset had already changed |
 | Prints no such line and exits 0 | Goes on, and notes that the reset did not say what it reset |
