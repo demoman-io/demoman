@@ -44,6 +44,7 @@ import {
 } from "@demoman/run-core";
 import type { DemoScript } from "@demoman/scene-schema";
 import { type StageTimes, stageTimes } from "../stage-times.js";
+import type { ResetOutcome } from "./app-start.js";
 import { codeClause, codeSpanText, prLine } from "./attach.js";
 import type { BrowserSession } from "./browser.js";
 import type { ScreensAnswer } from "./export.js";
@@ -138,7 +139,7 @@ export interface RefreshDeps {
   session: Pick<BrowserSession, "openWorkPage">;
   /** Before each recording (a retry too): the app's reset from app.json,
    *  so one flow's changes never show in the next. */
-  beforeFlow?: () => Promise<{ ok: true } | { ok: false; detail: string }>;
+  beforeFlow?: () => Promise<ResetOutcome>;
   /** The instant the started app was given as DEMOMAN_NOW: every
    *  run's page starts its clock there, and each receipt written says so.
    *  Absent when the repo pins none or no app was started here. */
@@ -869,14 +870,17 @@ async function filmOne(
 > {
   const { kept, script, previous, from, receiptFile } = job;
   const times = stageTimes();
+  // The last ok reset's note: a retry resets twice, and says it once.
+  let resetNote: string | undefined;
   const run = async (): Promise<Record<string, unknown>> => {
-    const reset = (await deps.beforeFlow?.()) ?? { ok: true };
+    const reset: ResetOutcome = (await deps.beforeFlow?.()) ?? { ok: true };
     if (!reset.ok)
       return {
         outcome: "refusedBeforeRun",
-        reason: "reset failed",
+        reason: reset.reason,
         detail: reset.detail,
       };
+    resetNote = reset.note;
     const out = await executor.request("run", {
       script,
       // The kept flow by its id: the throwaway library adopts it, so what
@@ -901,6 +905,7 @@ async function filmOne(
   // The group's first run includes the browser launch.
   times.mark("record");
   // Said whatever this film's outcome: a failure later in it keeps notes too.
+  if (resetNote !== undefined) job.notes.push(resetNote);
   if (retry !== undefined) job.notes.push(retry);
   if (rerecord === true) job.notes.push(rerecordFix(kept.name, job.file));
   if (verdict.kind === "failed")
