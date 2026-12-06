@@ -27,14 +27,20 @@ export const P = {
   demoData: {
     // The joined book has no markers, so the heading opens the scope.
     from: "### Demo data and the reset",
-    to: "### From a video made earlier",
+    // Ends where the examples begin: code must not satisfy the prose pins.
+    to: "Tenant scope, Rails:",
     has: [
       "demoman-reset:",
+      /at least one member and every member's email is on `demo\.test`/,
+      /after the framework has loaded its configuration, on the thing about to be deleted/,
+      /never on the environment variable/,
+      /exit non-zero/,
+      /Empty it, don't drop it/,
       "_demoman",
       "demo.test",
       "refused",
       /same (identity|slug)/,
-      /hard delete/i,
+      /Hard delete, never soft/,
       /loopback|localhost/,
     ],
   } as Pin,

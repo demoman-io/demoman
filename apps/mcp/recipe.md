@@ -137,11 +137,11 @@ targets. Each entry is
 A reset (`reset` in `.demoman/app.json`) deletes only data Demoman made, and says so. Two scopes; take the first that fits:
 
 - **Tenant scope:** the app has organisations, workspaces or teams. Delete the demo tenant and seed it again, in whatever database the app already uses. A tenant is Demoman's when it has at least one member and every member's email is on `demo.test`; otherwise refuse.
-- **Database scope:** otherwise. Drop and recreate a database whose name ends in `_demoman` (`myapp_demoman`, `db/myapp_demoman.sqlite3`) and point the app at it with `app.json`'s `env`. Refuse any other name.
+- **Database scope:** otherwise. Use a database whose name ends in `_demoman` (`myapp_demoman`, `db/myapp_demoman.sqlite3`), pointed at with `app.json`'s `env`. Empty it, don't drop it (the app holds connections while the reset runs): truncate every table but the migrations table, then seed. Refuse any other name.
 
 Rules for both:
 
-- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the connected database's name, the tenant's members), never on the env var. Refuse a non-loopback host: `localhost`, `127.0.0.1`, `::1` or a local socket.
+- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the name the connected database reports, the tenant's members), never on the environment variable: ask the connection the app resolved. Refuse a non-loopback host: `localhost`, `127.0.0.1`, `::1` or a local socket.
 - The seed is safe to run twice and creates the tenant under the same identity each time: same slug, same name, same members, never a new id per run. Else URLs and on-screen text change, and one script records two videos.
 - Delete through the app's own delete path where it has one (it knows the cascades). Hard delete, never soft, or the slug stays taken.
 - The last line printed is `demoman-reset: tenant <name> (<database>)`, `demoman-reset: database <name>` or `demoman-reset: refused <why>`; on refusing, exit non-zero.
@@ -162,19 +162,24 @@ task demoman_reset: :environment do
 end
 ```
 
-Database scope, Node:
+Database scope, Node with Prisma:
 
 ```js
-const name = new URL(process.env.DATABASE_URL).pathname.slice(1); // read after the app's config loaded
-const host = new URL(process.env.DATABASE_URL).hostname;
-if (!["localhost", "127.0.0.1", "::1", ""].includes(host) || !name.endsWith("_demoman")) {
-  console.log(`demoman-reset: refused ${name} on ${host} is not a local *_demoman database`);
+import { execSync } from "node:child_process";
+import { PrismaClient } from "@prisma/client";
+
+const prisma = new PrismaClient(); // the app's own client: whatever it resolved is what we check
+const [{ db, host }] = await prisma.$queryRaw`select current_database() as db, inet_server_addr()::text as host`;
+if (!db.endsWith("_demoman") || !(host === null || /^(127\.0\.0\.1|::1)(\/\d+)?$/.test(host))) {
+  console.log(`demoman-reset: refused ${db} at ${host ?? "a local socket"} is not a local *_demoman database`);
+  await prisma.$disconnect();
   process.exit(1);
 }
-await sql`DROP DATABASE IF EXISTS ${sql(name)}`; // from a connection to another database
-await sql`CREATE DATABASE ${sql(name)}`;
-await migrateAndSeed();
-console.log(`demoman-reset: database ${name}`);
+const tables = await prisma.$queryRaw`select quote_ident(tablename) as t from pg_tables where schemaname = 'public' and tablename <> '_prisma_migrations'`;
+await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((r) => r.t).join(", ")} RESTART IDENTITY CASCADE`);
+await prisma.$disconnect();
+execSync("npx prisma db seed", { stdio: "inherit" }); // same identity each run
+console.log(`demoman-reset: database ${db}`);
 ```
 
 <!-- section: fromVideo -->
