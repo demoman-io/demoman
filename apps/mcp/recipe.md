@@ -141,12 +141,12 @@ A reset (`reset` in `.demoman/app.json`) deletes only data Demoman made, and say
 
 Rules for both:
 
-- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the tenant's members; the database's name, asked of the live connection with `select current_database()`), never on the environment variable. The host is the one the app's client connects to, from its resolved configuration: a server behind a port mapping reports its container's address, not yours. Refuse any host but `localhost`, `127.0.0.1`, `::1` or a local socket.
+- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the tenant's members; the database's name, asked of the live connection: Postgres `select current_database()`, MySQL `select database()`, SQLite the file path the app opened), never on the environment variable. The host is the one the app's client connects to, from its resolved configuration: a server behind a port mapping reports its container's address, not yours. Refuse any host but `localhost`, `127.0.0.1`, `::1` or a local socket.
 - The seed is safe to run twice and creates the tenant under the same identity each time: same slug, same name, same members, never a new id per run. Else URLs and on-screen text change, and one script records two videos.
 - Delete through the app's own delete path where it has one (it knows the cascades). Hard delete, never soft, or the slug stays taken.
 - The last line printed is `demoman-reset: tenant <name> (<database>)`, `demoman-reset: database <name>` or `demoman-reset: refused <why>`; on refusing, exit non-zero.
 
-Tenant scope, Rails:
+Tenant scope, Rails (Postgres):
 
 ```ruby
 task demoman_reset: :environment do
@@ -162,7 +162,7 @@ task demoman_reset: :environment do
 end
 ```
 
-Database scope, Node with Prisma:
+Database scope, Node with Prisma (Postgres):
 
 ```js
 import { execSync } from "node:child_process";
@@ -170,7 +170,7 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient(); // the app's own client
 const [{ db }] = await prisma.$queryRaw`select current_database() as db`; // asked of the connection
-const url = new URL(process.env.DATABASE_URL); // the variable Prisma loads (from the environment or .env)
+const url = new URL(process.env.DATABASE_URL); // the variable schema.prisma's datasource `url` names, as Prisma loads it (environment or .env)
 const host = url.hostname || url.searchParams.get("host") || ""; // "" or "/…" is a socket
 if (!db.endsWith("_demoman") || !(!host || host.startsWith("/") || ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host))) {
   console.log(`demoman-reset: refused ${db} at ${host || "a local socket"} is not a local *_demoman database`);

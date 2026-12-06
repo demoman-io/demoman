@@ -28,7 +28,7 @@ export const P = {
     // The joined book has no markers, so the heading opens the scope.
     from: "### Demo data and the reset",
     // Ends where the examples begin: code must not satisfy the prose pins.
-    to: "Tenant scope, Rails:",
+    to: "Tenant scope, Rails (Postgres):",
     has: [
       "demoman-reset:",
       /at least one member and every member's email is on `demo\.test`/,
