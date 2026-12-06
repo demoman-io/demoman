@@ -60,11 +60,11 @@ same port.
 ## Safe resets
 
 A reset runs before every flow, so it should delete only data Demoman made,
-and say what it deleted. Two scopes; take the first that fits:
+and say what it deleted. Two scopes; use the first that fits:
 
 | Scope | For | What the reset deletes | It is Demoman's when |
 | --- | --- | --- | --- |
-| Tenant | An app with organisations, workspaces or teams | The demo tenant, then the seed creates it again in the database the app already uses | The tenant has at least one member and every member's email ends in `@demo.test` |
+| Tenant | An app with organisations, workspaces or teams | The tenant Demoman made, then the seed creates it again in the database the app already uses | The tenant has at least one member and every member's email ends in `@demo.test` |
 | Database | An app without tenants | Everything in a database of Demoman's: it empties every table but the migrations table, then seeds | The database's name ends in `_demoman` (`myapp_demoman`) |
 
 The reset checks that on the database or tenant it is about to change, after
