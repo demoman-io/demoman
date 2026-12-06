@@ -11,6 +11,7 @@ import {
   type AppStartDeps,
   type AppStarted,
   type AppStartRefusal,
+  resetLine,
   startApp,
   whoListens,
 } from "../src/executor/app-start.js";
@@ -145,6 +146,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const didNotSay = {
+  ok: true,
+  note: expect.stringContaining("reset ran but did not say what it reset"),
+};
 const started = (r: AppStarted | AppStartRefusal): AppStarted => {
   if (isRefusal(r)) throw new Error(`refused ${r.reason}: ${r.detail}`);
   toStop.push(r);
@@ -430,7 +435,7 @@ describe("startApp", () => {
         ),
       );
       const before = spawnSpy.calls.length;
-      expect(await r.reset()).toEqual({ ok: true });
+      expect(await r.reset()).toEqual(didNotSay);
       expect(said).toContain("resetting: `echo reset-ran`");
       expect(spawnSpy.calls.slice(before)).toEqual(["-c echo reset-ran"]);
     });
@@ -464,6 +469,109 @@ describe("startApp", () => {
       expect(got.ok).toBe(false);
       if (!got.ok) expect(got.detail).toContain("did not finish within 1 s");
     }, 20_000);
+    // Each runs a real sh -c, so what is read is what a shell printed.
+    const resetOf = async (
+      reset: string,
+      over: Partial<AppSpec> = {},
+      o: Parameters<typeof opts>[0] = {},
+    ) => {
+      const said: string[] = [];
+      const r = started(
+        await startApp(
+          app({ reset, ...over }),
+          opts({ mode: "reuse", log: (l: string) => said.push(l), ...o }),
+          { spawn: spawnSpy.fn },
+        ),
+      );
+      return { r, said, got: await r.reset() };
+    };
+    const refusedLine =
+      "printf 'demoman-reset: refused myapp_dev does not end in _demoman\\n'";
+    for (const exit of [1, 0]) {
+      it(`a refused line is a refusal, exit ${exit} too`, async () => {
+        const { got } = await resetOf(`${refusedLine}; exit ${exit}`);
+        expect(got.ok).toBe(false);
+        if (got.ok) return;
+        expect(got.reason).toBe("reset refused");
+        expect(got.detail).toContain("myapp_dev does not end in _demoman");
+        expect(got.detail).toContain("#safe-resets");
+        expect(got.detail).not.toContain("fix the reset command in");
+      });
+    }
+    it("a database line is the note, and is logged", async () => {
+      const { got, said } = await resetOf(
+        "echo demoman-reset: database myapp_demoman",
+      );
+      expect(got).toEqual({ ok: true, note: "reset: database myapp_demoman" });
+      expect(said).toContain("reset: database myapp_demoman");
+    });
+    it("reads the last line, not the last output", async () => {
+      const cmd =
+        "echo demoman-reset: database a; echo seeding; echo demoman-reset: tenant Acme Demo '(dev)'; echo done";
+      const out = spawnSync("sh", ["-c", cmd], { encoding: "utf8" }).stdout;
+      expect(
+        out.split("\n").filter((l) => l.startsWith("demoman-reset:")),
+      ).toHaveLength(2);
+      expect(resetLine(out)).toEqual({
+        kind: "tenant",
+        text: "Acme Demo (dev)",
+      });
+      const { got } = await resetOf(cmd);
+      expect(got).toEqual({ ok: true, note: "reset: tenant Acme Demo (dev)" });
+    });
+    it("strips \\r from a line", async () => {
+      const { got } = await resetOf("printf 'demoman-reset: database x\\r\\n'");
+      expect(got).toEqual({ ok: true, note: "reset: database x" });
+    });
+    it("redacts a secret in what it said", async () => {
+      const { got } = await resetOf(
+        'echo "demoman-reset: database $DB_PASS"',
+        { secrets: ["DB_PASS"] },
+        { env: { ...opts().env, DB_PASS: "plain-words-value" } },
+      );
+      expect(got.ok).toBe(true);
+      const note = got.ok ? (got.note ?? "") : "";
+      expect(note).toContain("<redacted>");
+      expect(note).not.toContain("plain-words-value");
+    });
+    it("a non-zero exit after a success line says what it had reset", async () => {
+      const { got } = await resetOf("echo demoman-reset: tenant Acme; exit 2");
+      expect(got.ok).toBe(false);
+      if (got.ok) return;
+      expect(got.reason).toBe("reset failed");
+      expect(got.detail).toContain(
+        "exited with code 2 after it reset tenant Acme",
+      );
+      expect(got.detail).toContain("fix the reset command in");
+    });
+    it("a prefixed line is not read", async () => {
+      const { got } = await resetOf(
+        "echo 'app:reset: demoman-reset: database x'",
+      );
+      expect(got.ok).toBe(true);
+      expect(got.ok && got.note).toMatch(
+        /^reset ran but did not say what it reset/,
+      );
+    });
+    it("a database scope on a reused app says so; on a started one it does not", async () => {
+      const s = createServer((_q, res) => res.end("ok"));
+      servers.push(s);
+      await new Promise<void>((r) => s.listen(port, r));
+      const reused = await resetOf("echo demoman-reset: database x");
+      expect(reused.r.reused).toBe(true);
+      expect(reused.got.ok && reused.got.note).toContain(
+        "was already running before Demoman started it",
+      );
+      s.closeAllConnections();
+      await new Promise((r) => s.close(r));
+      const own = await resetOf(
+        "echo demoman-reset: database x",
+        {},
+        { mode: "own" },
+      );
+      expect(own.r.reused).toBe(false);
+      expect(own.got).toEqual({ ok: true, note: "reset: database x" });
+    });
     it("without a reset command runs nothing", async () => {
       const r = started(
         await startApp(app(), opts({ mode: "reuse" }), { spawn: spawnSpy.fn }),
@@ -597,7 +705,7 @@ describe("startApp", () => {
           { spawn: spawnSpy.fn },
         ),
       );
-      expect(await r.reset()).toEqual({ ok: true });
+      expect(await r.reset()).toEqual(didNotSay);
       for (const f of ["install.txt", "start.txt", "reset.txt"])
         expect(await readFile(join(root, f), "utf8"), f).toBe(seen);
       expect(said).toContain(line);
@@ -832,7 +940,7 @@ describe("now", () => {
         { spawn: spawnSpy.fn, now: soon },
       ),
     );
-    expect(await r.reset()).toEqual({ ok: true });
+    expect(await r.reset()).toEqual(didNotSay);
     expect(await seen("install.txt")).toBe(NOW);
     expect(await seen("start.txt")).toBe(NOW);
     expect(await seen("reset.txt")).toBe(NOW);
@@ -853,7 +961,7 @@ describe("now", () => {
         { spawn: spawnSpy.fn },
       ),
     );
-    expect(await r.reset()).toEqual({ ok: true });
+    expect(await r.reset()).toEqual(didNotSay);
     for (const f of ["install.txt", "start.txt", "reset.txt"])
       expect(await seen(f), f).toBe("unset");
     expect(r.pinnedNow).toBeNull();

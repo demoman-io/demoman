@@ -27,6 +27,10 @@ export type AppStartRefusal = {
   /** The last 40 lines of the failing command's output, secrets scrubbed. */
   tail: string;
 };
+/** What a reset answered. `note` is absent only when app.json has no reset. */
+export type ResetOutcome =
+  | { ok: true; note?: string }
+  | { ok: false; reason: "reset failed" | "reset refused"; detail: string };
 export type AppStarted = {
   /** True only off CI, when the URL already answered. */
   reused: boolean;
@@ -35,11 +39,30 @@ export type AppStarted = {
   /** What it could not stop, by name; [] when all stopped. */
   stop(): Promise<string[]>;
   /** Runs app.json's `reset`, if any, before a flow. */
-  reset(): Promise<{ ok: true } | { ok: false; detail: string }>;
+  reset(): Promise<ResetOutcome>;
   /** app.json's `now` when the app was started here with it as
    *  DEMOMAN_NOW; null when unset. A reused app is never pinned. */
   pinnedNow: string | null;
 };
+const SAFE_RESETS = "https://demoman.io/docs/reference/app-json#safe-resets";
+const RESET_LINE = /^demoman-reset: (tenant|database|refused) (.+)$/;
+/** The line a reset prints to say what it reset, or why it refused. The last
+ *  one wins: a reset that narrows its answer is read as it ended. */
+export function resetLine(
+  output: string,
+): { kind: "tenant" | "database" | "refused"; text: string } | null {
+  let found: ReturnType<typeof resetLine> = null;
+  for (const raw of output.split("\n")) {
+    const m = RESET_LINE.exec(raw.replace(/\r$/, ""));
+    if (m)
+      found = {
+        kind: m[1] as "tenant" | "database" | "refused",
+        text: m[2] as string,
+      };
+  }
+  return found;
+}
+
 export interface AppStartDeps {
   spawn: typeof import("node:child_process").spawn;
   fetch: typeof fetch;
@@ -206,11 +229,13 @@ export async function startApp(
   const secretValues = app.secrets
     .map((n) => env[n])
     .filter((v): v is string => !!v);
-  const tailOf = (text: string) => {
-    let out = scrubSecrets(lastLines(text.trimEnd(), TAIL_LINES));
+  const redact = (text: string) => {
+    let out = scrubSecrets(text);
     for (const v of secretValues) out = out.replaceAll(v, "<redacted>");
     return out;
   };
+  const tailOf = (text: string) =>
+    redact(lastLines(text.trimEnd(), TAIL_LINES));
   // What the polls saw, so a refusal names an app that answered 500 or 404,
   // or was too slow to answer, instead of "nothing answered": the last
   // status any poll got, and how the final poll ended.
@@ -236,6 +261,7 @@ export async function startApp(
 
   // The app's own reset, before each flow: one flow's changes never show in
   // the next. Run like an install command; nothing without one.
+  let reused = false;
   const reset: AppStarted["reset"] = async () => {
     if (app.reset === undefined) return { ok: true };
     o.log(`resetting: \`${app.reset}\``);
@@ -250,17 +276,34 @@ export async function startApp(
       await endGroup(r.child);
       return {
         ok: false,
+        reason: "reset failed",
         detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and was stopped; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
       };
     }
     const { code, signal } = done;
-    if (code === 0) return { ok: true };
     await Promise.race([r.drained, delay(DRAIN_MS)]);
-    const tail = tailOf(r.output());
-    return {
-      ok: false,
-      detail: `\`${app.reset}\` ${code === null ? `was stopped by ${signal}` : `exited with code ${code}`}; fix the reset command in ${APP_FILE}${tail === "" ? "" : `:\n${tail}`}`,
-    };
+    const output = r.output();
+    const line = resetLine(output);
+    const text = line && redact(line.text);
+    if (line?.kind === "refused")
+      return {
+        ok: false,
+        reason: "reset refused",
+        detail: `\`${app.reset}\`: ${text}; a reset deletes only data Demoman made: ${SAFE_RESETS}`,
+      };
+    if (code !== 0) {
+      const tail = tailOf(output);
+      return {
+        ok: false,
+        reason: "reset failed",
+        detail: `\`${app.reset}\` ${code === null ? `was stopped by ${signal}` : `exited with code ${code}`}${line ? ` after it reset ${line.kind} ${text}` : ""}; fix the reset command in ${APP_FILE}${tail === "" ? "" : `:\n${tail}`}`,
+      };
+    }
+    const note = line
+      ? `reset: ${line.kind} ${text}${line.kind === "database" && reused ? `; the app at ${app.url} was already running before Demoman started it, so it may use another database and the video may show your own data` : ""}`
+      : `reset ran but did not say what it reset (no \`demoman-reset:\` line); see ${SAFE_RESETS}`;
+    o.log(note);
+    return { ok: true, note };
   };
 
   // "own" refuses anything there, ready or not: a dev server answering 500,
@@ -285,6 +328,7 @@ export async function startApp(
         detail: `the app was already running at ${app.url} before Demoman started it, so the now in ${APP_FILE} (${app.now}) cannot be pinned; stop it and run again, or let CI refresh`,
         tail: "",
       };
+    reused = true;
     return {
       reused: true,
       said: `used the app already answering at ${app.url}`,
