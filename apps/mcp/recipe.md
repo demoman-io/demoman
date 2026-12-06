@@ -15,7 +15,7 @@ this machine and saves the video on disk; `export` renders that video to an MP4.
 
 `status.accounts` is one of:
 
-- `{file: null, searchedFrom}`: no `.demoman/accounts.json` was found from `searchedFrom` upward (`status` reads from where this server started and takes no `project`). Create one (below), or pass `project` on `snapshot`/`run`.
+- `{file: null, searchedFrom}`: no `.demoman/accounts.json` was found from `searchedFrom` upward (`status` reads from where this server started, no `project`). Create one (below), or pass `project` to `snapshot`/`run`.
 - `{file, invalid, field}`: the file is unusable; `invalid` is why, `field` where. Fix it; every snapshot and run from that project answers `accountsInvalid` until then.
 - `{file, sites}`: each site is `{origin, default, accounts}`, each account `{name, about, session}` with `session` `"saved"`, `"none"` or `"changed"` (saved before the account's `checkUrl` or `signIn` was edited): Demoman signs in either way. `sessionsUnreadable`: tell the user.
 
@@ -32,8 +32,8 @@ A page behind a login answers `signedOut` with no account for
 its site in `status`. Then, in order:
 
 1. **Reuse first.** Pick the account whose `about` fits. Name it in the script's `account`, or omit for the `default`.
-2. **The app's repo is open and runs against a local development database:** create a demo account and demo data with a seed script in the app, safe to run twice (`db/seeds/demo.rb`); a reset script goes in `.demoman/app.json` as `reset`. Make a random 20+ character password. Write `DEMOMAN_SECRET_<NAME>=…` and `DEMOMAN_SECRET_<NAME>_ORIGIN=<the site's origin>` to `.demoman/secrets.env`, and `.gitignore` it if missing. Add the account to `accounts.json`, formatted as the repo's formatter writes it (its CI lints it), `snapshot` again. Tell the user; commit none of it until a flow is added (section 8).
-3. **Two-factor or a magic link in the way:** add a dev-only "sign in as" route, reachable only in development, and make the account's `signIn` one `goto` to it. Phoenix: under `Mix.env() == :dev`; Rails: under `Rails.env.development?`. It starts a session only.
+2. **The app's repo is open and runs against a local development database:** create a demo account and demo data with a seed script in the app, and a reset in `.demoman/app.json` as `reset` (`recipe({ section: "demoData" })`). Make a random 20+ character password; write `DEMOMAN_SECRET_<NAME>=…` and `DEMOMAN_SECRET_<NAME>_ORIGIN=<the site's origin>` to `.demoman/secrets.env`, and `.gitignore` it if missing. Add the account to `accounts.json`, formatted as the repo's formatter writes it (its CI lints it), `snapshot` again; tell the user; commit none of it until a flow is added (section 8).
+3. **Two-factor or a magic link in the way:** add a dev-only "sign in as" route, reachable only in development, and make the account's `signIn` one `goto` to it. Phoenix: under `Mix.env() == :dev`; Rails: under `Rails.env.development?`. It only starts a session.
 4. **The database is not clearly local** (a remote `DATABASE_URL`, staging, production): create nothing. Ask the user, or give them `npx demoman signin <url>` to sign in by hand in a window (a real account, single sign-on, two-factor).
 
 The file, with one account:
@@ -64,29 +64,26 @@ The file, with one account:
   required: a path on the origin behind the login, which a signed-out
   browser cannot open (it redirects or shows a password
   form) and shows none once signed in. Demoman
-  opens it signed out first; where it lands is the sign-in page. `about`: who it is and what data it has. `files`: repo paths you wrote for it (seed, sign-in route); setup carries them.
+  opens it signed out first and expects the sign-in page. `about`: who it is, what data it has. `files`: repo paths you wrote for it (seed, sign-in route), carried by setup.
 - `{secret:NAME}` goes in a `signIn` step's `text`, `NAME` being
   `[A-Z0-9_]+`, not ending in `_ORIGIN`. Demoman reads
   `DEMOMAN_SECRET_NAME` from the environment, else `.demoman/secrets.env`
   (only when git ignores it). A value
   is at least 8 characters, typed only with `DEMOMAN_SECRET_NAME_ORIGIN`
   beside it, naming the account's site. The user sets both in the
-  environment and you never change them; in `secrets.env` you write both.
+  environment (never change them); in `secrets.env` you write both.
   A `{secret:…}` in a demo script is refused (`invalidScript`).
-  Environment secrets serve only the accounts.json of the repo Demoman
-  started in; a `project` one reads only its own `.demoman/secrets.env`.
-- A script names its account: `"account": "seller"`; so does `snapshot`. Both take `project`,
-  an absolute path, for another checkout's `.demoman/`.
+  Environment secrets serve only the accounts.json of the repo Demoman started in; a `project` one reads only its own `.demoman/secrets.env`.
+- A script names its account: `"account": "seller"`; so does `snapshot`. Both take `project`, an
+  absolute path, for another checkout's `.demoman/`.
 
 ```json
 { "name": "Seller dashboard", "target": "http://localhost:4000/admin/dashboard", "account": "seller", "steps": [{ "do": "hover", "on": { "text": "Custom requests" } }] }
 ```
 
-- Demoman signs in by itself: when the account has no saved session, and
-  again when a call lands on a sign-in page; `signedIn`
+- Demoman signs in by itself: with no saved session, and again when a call lands on a sign-in page; `signedIn`
   (`{account, steps, ms}`) says it did. A second failure answers
-  `signInFailed`. A session that lapses mid-run keeps no video; Demoman has
-  signed in again: run again.
+  `signInFailed`. A session that lapses mid-run keeps no video: run again.
 
 ## 2. Look at the page
 
@@ -133,6 +130,52 @@ targets. Each entry is
 4. `snapshot`'s `kits` lists the user's brand kits by name, the default
    marked. Use one in `look.kit` only if asked for a look.
    `{ "ok": false, "reason": … }`: unreadable; say so, name none.
+
+<!-- section: demoData -->
+### Demo data and the reset
+
+A reset (`reset` in `.demoman/app.json`) deletes only data Demoman made, and says so. Two scopes; take the first that fits:
+
+- **Tenant scope:** the app has organisations, workspaces or teams. Delete the demo tenant and seed it again, in whatever database the app already uses. A tenant is Demoman's when it has at least one member and every member's email is on `demo.test`; otherwise refuse.
+- **Database scope:** otherwise. Drop and recreate a database whose name ends in `_demoman` (`myapp_demoman`, `db/myapp_demoman.sqlite3`) and point the app at it with `app.json`'s `env`. Refuse any other name.
+
+Rules for both:
+
+- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the connected database's name, the tenant's members), never on the env var. Refuse a non-loopback host: `localhost`, `127.0.0.1`, `::1` or a local socket.
+- The seed is safe to run twice and creates the tenant under the same identity each time: same slug, same name, same members, never a new id per run. Else URLs and on-screen text change, and one script records two videos.
+- Delete through the app's own delete path where it has one (it knows the cascades). Hard delete, never soft, or the slug stays taken.
+- The last line printed is `demoman-reset: tenant <name> (<database>)`, `demoman-reset: database <name>` or `demoman-reset: refused <why>`; on refusing, exit non-zero.
+
+Tenant scope, Rails:
+
+```ruby
+task demoman_reset: :environment do
+  org = Organization.find_by(slug: "demo")
+  host = ActiveRecord::Base.connection_db_config.host || "localhost"
+  abort "demoman-reset: refused host #{host} is not loopback" unless %w[localhost 127.0.0.1 ::1].include?(host)
+  if org && !(org.users.any? && org.users.all? { |u| u.email.end_with?("@demo.test") })
+    abort "demoman-reset: refused demo has members outside demo.test"
+  end
+  org&.destroy! # hard delete, through the model's dependent: :destroy
+  load Rails.root.join("db/seeds/demo.rb") # same slug, name and members each run
+  puts "demoman-reset: tenant demo (#{ActiveRecord::Base.connection_db_config.database})"
+end
+```
+
+Database scope, Node:
+
+```js
+const name = new URL(process.env.DATABASE_URL).pathname.slice(1); // read after the app's config loaded
+const host = new URL(process.env.DATABASE_URL).hostname;
+if (!["localhost", "127.0.0.1", "::1", ""].includes(host) || !name.endsWith("_demoman")) {
+  console.log(`demoman-reset: refused ${name} on ${host} is not a local *_demoman database`);
+  process.exit(1);
+}
+await sql`DROP DATABASE IF EXISTS ${sql(name)}`; // from a connection to another database
+await sql`CREATE DATABASE ${sql(name)}`;
+await migrateAndSeed();
+console.log(`demoman-reset: database ${name}`);
+```
 
 <!-- section: fromVideo -->
 ### From a video made earlier

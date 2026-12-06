@@ -23,7 +23,21 @@ export const P = {
   devOnlyRoute: /dev-only "sign in as"\s+route, reachable only in development/,
   formatter:
     /`accounts\.json`, formatted as the repo's formatter writes it\s+\(its CI lints it\)/,
-  resetScript: /reset\s+script goes in `\.demoman\/app\.json` as `reset`/,
+  demoDataPointer: /recipe\(\{ section: "demoData" \}\)/,
+  demoData: {
+    // The joined book has no markers, so the heading opens the scope.
+    from: "### Demo data and the reset",
+    to: "### From a video made earlier",
+    has: [
+      "demoman-reset:",
+      "_demoman",
+      "demo.test",
+      "refused",
+      /same (identity|slug)/,
+      /hard delete/i,
+      /loopback|localhost/,
+    ],
+  } as Pin,
   running: /`running`/,
   exporting: /`exporting`/,
   stillRunning: /`stillRunning`/,
