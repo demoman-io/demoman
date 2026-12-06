@@ -552,6 +552,18 @@ describe("startApp", () => {
         const { got } = await resetOf(cmd);
         expect(got).toEqual({ ok: true, note: "reset: database new" });
       });
+    it("a remainder beats a complete line written in the same chunk", async () => {
+      const cmd =
+        "printf 'demoman-reset: database a\\ndemoman-reset: database b'; exit 0";
+      const out = spawnSync("sh", ["-c", cmd], { encoding: "utf8" }).stdout;
+      // The premise: one write holds a complete marker, then an unterminated one.
+      expect(out.split("\n")).toEqual([
+        "demoman-reset: database a",
+        "demoman-reset: database b",
+      ]);
+      const { got } = await resetOf(cmd);
+      expect(got).toEqual({ ok: true, note: "reset: database b" });
+    });
     it("a timed-out reset says what it had already reset", async () => {
       const { got } = await resetOf(
         "echo demoman-reset: tenant Acme; sleep 30",

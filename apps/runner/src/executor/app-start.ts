@@ -602,9 +602,11 @@ function launch(
     output: () => buf,
     marker: () => {
       const cands = [
-        found,
+        // Remainders first: the sort is stable, and on a tie (one chunk) the
+        // unterminated line is the later text.
         { line: markerOf(partial.out), at: partialAt.out },
         { line: markerOf(partial.err), at: partialAt.err },
+        found,
       ].filter((c) => c?.line);
       cands.sort((a, b) => (b?.at ?? 0) - (a?.at ?? 0));
       return cands[0]?.line ?? null;
