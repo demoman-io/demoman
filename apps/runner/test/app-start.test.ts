@@ -519,6 +519,38 @@ describe("startApp", () => {
       const { got } = await resetOf(cmd);
       expect(got).toEqual({ ok: true, note: "reset: tenant Acme Demo (dev)" });
     });
+    it("a refusal printed before a hang is a refusal, stopped after the timeout", async () => {
+      const { got } = await resetOf("echo demoman-reset: refused x; sleep 30", {
+        timeoutSeconds: 1,
+      });
+      expect(got.ok).toBe(false);
+      if (got.ok) return;
+      expect(got.reason).toBe("reset refused");
+      expect(got.detail).toContain("x");
+      expect(got.detail).toContain("stopped after 1 s");
+    }, 20_000);
+    it("keeps the marker when more than the tail's lines follow it", async () => {
+      const cmd =
+        "echo demoman-reset: database x; for i in $(seq 1 60); do echo noise $i >&2; done";
+      const { got, said } = await resetOf(cmd);
+      // The premise: the output after the marker overflows the 41-line tail.
+      const out = spawnSync("sh", ["-c", cmd], { encoding: "utf8" });
+      expect(
+        out.stderr.split("\n").filter((l) => l.startsWith("noise")),
+      ).toHaveLength(60);
+      expect(said).toContain("reset: database x");
+      expect(got).toEqual({ ok: true, note: "reset: database x" });
+    });
+    it("reads a marker written in two pieces with stderr between them", async () => {
+      const cmd =
+        "printf 'demoman-re'; sleep 0.1; echo oops >&2; sleep 0.1; printf 'set: database y\\n'";
+      const run = spawnSync("sh", ["-c", cmd], { encoding: "utf8" });
+      // The premise: stdout alone holds the whole marker; stderr is a separate stream.
+      expect(run.stdout).toBe("demoman-reset: database y\n");
+      expect(run.stderr).toBe("oops\n");
+      const { got } = await resetOf(cmd);
+      expect(got).toEqual({ ok: true, note: "reset: database y" });
+    });
     it("strips \\r from a line", async () => {
       const { got } = await resetOf("printf 'demoman-reset: database x\\r\\n'");
       expect(got).toEqual({ ok: true, note: "reset: database x" });

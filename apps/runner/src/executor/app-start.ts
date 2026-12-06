@@ -52,15 +52,14 @@ export function resetLine(
   output: string,
 ): { kind: "tenant" | "database" | "refused"; text: string } | null {
   let found: ReturnType<typeof resetLine> = null;
-  for (const raw of output.split("\n")) {
-    const m = RESET_LINE.exec(raw.replace(/\r$/, ""));
-    if (m)
-      found = {
-        kind: m[1] as "tenant" | "database" | "refused",
-        text: m[2] as string,
-      };
-  }
+  for (const raw of output.split("\n")) found = markerOf(raw) ?? found;
   return found;
+}
+function markerOf(raw: string): ReturnType<typeof resetLine> {
+  const m = RESET_LINE.exec(raw.replace(/\r$/, ""));
+  return m
+    ? { kind: m[1] as "tenant" | "database" | "refused", text: m[2] as string }
+    : null;
 }
 
 export interface AppStartDeps {
@@ -274,6 +273,14 @@ export async function startApp(
     ]);
     if (done === null) {
       await endGroup(r.child);
+      // A refusal printed before the hang is still the answer.
+      const said = r.marker();
+      if (said?.kind === "refused")
+        return {
+          ok: false,
+          reason: "reset refused",
+          detail: `\`${app.reset}\`: ${redact(said.text)} (it was then stopped after ${app.timeoutSeconds} s without finishing); a reset deletes only data Demoman made: ${SAFE_RESETS}`,
+        };
       return {
         ok: false,
         reason: "reset failed",
@@ -283,7 +290,7 @@ export async function startApp(
     const { code, signal } = done;
     await Promise.race([r.drained, delay(DRAIN_MS)]);
     const output = r.output();
-    const line = resetLine(output);
+    const line = r.marker();
     const text = line && redact(line.text);
     if (line?.kind === "refused")
       return {
@@ -531,6 +538,9 @@ type Launched = {
   exited: Promise<Exit> & { done?: Exit };
   drained: Promise<void>;
   output(): string;
+  /** The last `demoman-reset:` line either stream printed, kept apart from
+   *  the tail so later output cannot push it out. */
+  marker(): ReturnType<typeof resetLine>;
 };
 
 function launch(
@@ -547,11 +557,18 @@ function launch(
     stdio: ["ignore", "pipe", "pipe"],
   });
   let buf = "";
-  const keep = (chunk: Buffer) => {
-    buf = lastLines(buf + chunk.toString(), TAIL_LINES + 1);
+  let found: ReturnType<typeof resetLine> = null;
+  // Each stream's unfinished line, so chunks of the two never split a marker.
+  const partial = { out: "", err: "" };
+  const keep = (which: "out" | "err") => (chunk: Buffer) => {
+    const text = chunk.toString();
+    buf = lastLines(buf + text, TAIL_LINES + 1);
+    const lines = (partial[which] + text).split("\n");
+    partial[which] = lines.pop() ?? "";
+    for (const l of lines) found = markerOf(l) ?? found;
   };
-  child.stdout?.on("data", keep);
-  child.stderr?.on("data", keep);
+  child.stdout?.on("data", keep("out"));
+  child.stderr?.on("data", keep("err"));
   const exited: Launched["exited"] = new Promise<Exit>((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
     child.once("error", (e) => {
@@ -563,7 +580,13 @@ function launch(
     exited.done = e;
   });
   const drained = new Promise<void>((r) => child.once("close", () => r()));
-  return { child, exited, drained, output: () => buf };
+  return {
+    child,
+    exited,
+    drained,
+    output: () => buf,
+    marker: () => markerOf(partial.err) ?? markerOf(partial.out) ?? found,
+  };
 }
 
 /** Whether anything accepts a connection at the URL's host and port. */

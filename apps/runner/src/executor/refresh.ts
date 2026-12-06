@@ -870,8 +870,9 @@ async function filmOne(
 > {
   const { kept, script, previous, from, receiptFile } = job;
   const times = stageTimes();
-  // The last ok reset's note: a retry resets twice, and says it once.
-  let resetNote: string | undefined;
+  // A retry resets twice; each run's note is kept by its answer, so the note
+  // said is the reset of the run that stands (the first, when the second fails).
+  const resetNotes = new WeakMap<object, string>();
   const run = async (): Promise<Record<string, unknown>> => {
     const reset: ResetOutcome = (await deps.beforeFlow?.()) ?? { ok: true };
     if (!reset.ok)
@@ -880,7 +881,6 @@ async function filmOne(
         reason: reset.reason,
         detail: reset.detail,
       };
-    resetNote = reset.note;
     const out = await executor.request("run", {
       script,
       // The kept flow by its id: the throwaway library adopts it, so what
@@ -893,9 +893,11 @@ async function filmOne(
       // Refresh is the one reader of the last screen's dates.
       readDates: true,
     });
-    return out.ok
+    const answered: Record<string, unknown> = out.ok
       ? (out.value as Record<string, unknown>)
       : { outcome: "refusedBeforeRun", reason: out.reason, detail: out.detail };
+    if (reset.note !== undefined) resetNotes.set(answered, reset.note);
+    return answered;
   };
   const { answer, verdict, retry, rerecord } = await recordWithRetry(
     run,
@@ -905,6 +907,7 @@ async function filmOne(
   // The group's first run includes the browser launch.
   times.mark("record");
   // Said whatever this film's outcome: a failure later in it keeps notes too.
+  const resetNote = resetNotes.get(answer);
   if (resetNote !== undefined) job.notes.push(resetNote);
   if (retry !== undefined) job.notes.push(retry);
   if (rerecord === true) job.notes.push(rerecordFix(kept.name, job.file));
