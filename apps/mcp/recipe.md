@@ -64,7 +64,7 @@ The file, with one account:
   required: a path on the origin behind the login, which a signed-out
   browser cannot open (it redirects or shows a password
   form) and shows none once signed in. Demoman
-  opens it signed out first and expects the sign-in page. `about`: who it is, what data it has. `files`: repo paths you wrote for it (seed, sign-in route), carried by setup.
+  opens it signed out first; where it lands is the sign-in page. `about`: who it is, what data it has. `files`: repo paths you wrote for it (seed, sign-in route), carried by setup.
 - `{secret:NAME}` goes in a `signIn` step's `text`, `NAME` being
   `[A-Z0-9_]+`, not ending in `_ORIGIN`. Demoman reads
   `DEMOMAN_SECRET_NAME` from the environment, else `.demoman/secrets.env`
@@ -134,14 +134,14 @@ targets. Each entry is
 <!-- section: demoData -->
 ### Demo data and the reset
 
-A reset (`reset` in `.demoman/app.json`) deletes only data Demoman made, and says so. Two scopes; take the first that fits:
+A reset (`reset` in `.demoman/app.json`) deletes only data Demoman made, and says so. Two scopes; take the first that fits (tenant scope changes the database the running app already uses; database scope does not reach an app that was already running):
 
 - **Tenant scope:** the app has organisations, workspaces or teams. Delete the demo tenant and seed it again, in whatever database the app already uses. A tenant is Demoman's when it has at least one member and every member's email is on `demo.test`; otherwise refuse.
 - **Database scope:** otherwise. Use a database whose name ends in `_demoman` (`myapp_demoman`, `db/myapp_demoman.sqlite3`), pointed at with `app.json`'s `env`. Empty it, don't drop it (the app holds connections while the reset runs): truncate every table but the migrations table, then seed. Refuse any other name.
 
 Rules for both:
 
-- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the name the connected database reports, the tenant's members), never on the environment variable: ask the connection the app resolved. Refuse a non-loopback host: `localhost`, `127.0.0.1`, `::1` or a local socket.
+- Check the stamp after the framework has loaded its configuration, on the thing about to be deleted (the tenant's members; the database's name, asked of the live connection with `select current_database()`), never on the environment variable. The host is the one the app's client connects to, from its resolved configuration: a server behind a port mapping reports its container's address, not yours. Refuse any host but `localhost`, `127.0.0.1`, `::1` or a local socket.
 - The seed is safe to run twice and creates the tenant under the same identity each time: same slug, same name, same members, never a new id per run. Else URLs and on-screen text change, and one script records two videos.
 - Delete through the app's own delete path where it has one (it knows the cascades). Hard delete, never soft, or the slug stays taken.
 - The last line printed is `demoman-reset: tenant <name> (<database>)`, `demoman-reset: database <name>` or `demoman-reset: refused <why>`; on refusing, exit non-zero.
@@ -151,14 +151,14 @@ Tenant scope, Rails:
 ```ruby
 task demoman_reset: :environment do
   org = Organization.find_by(slug: "demo")
-  host = ActiveRecord::Base.connection_db_config.host || "localhost"
-  abort "demoman-reset: refused host #{host} is not loopback" unless %w[localhost 127.0.0.1 ::1].include?(host)
+  host = ActiveRecord::Base.connection_db_config.host || "localhost" # the host the app connects to
+  abort "demoman-reset: refused host #{host} is not local" unless host.start_with?("/") || %w[localhost 127.0.0.1 ::1].include?(host) # "/" is a socket
   if org && !(org.users.any? && org.users.all? { |u| u.email.end_with?("@demo.test") })
     abort "demoman-reset: refused demo has members outside demo.test"
   end
-  org&.destroy! # hard delete, through the model's dependent: :destroy
+  org&.destroy! # hard delete, through the model's dependent: :destroy (`really_destroy!` if the model is paranoid)
   load Rails.root.join("db/seeds/demo.rb") # same slug, name and members each run
-  puts "demoman-reset: tenant demo (#{ActiveRecord::Base.connection_db_config.database})"
+  puts "demoman-reset: tenant demo (#{ActiveRecord::Base.connection.select_value("select current_database()")})"
 end
 ```
 
@@ -168,15 +168,17 @@ Database scope, Node with Prisma:
 import { execSync } from "node:child_process";
 import { PrismaClient } from "@prisma/client";
 
-const prisma = new PrismaClient(); // the app's own client: whatever it resolved is what we check
-const [{ db, host }] = await prisma.$queryRaw`select current_database() as db, inet_server_addr()::text as host`;
-if (!db.endsWith("_demoman") || !(host === null || /^(127\.0\.0\.1|::1)(\/\d+)?$/.test(host))) {
-  console.log(`demoman-reset: refused ${db} at ${host ?? "a local socket"} is not a local *_demoman database`);
+const prisma = new PrismaClient(); // the app's own client
+const [{ db }] = await prisma.$queryRaw`select current_database() as db`; // asked of the connection
+const url = new URL(process.env.DATABASE_URL); // the variable Prisma loads (from the environment or .env)
+const host = url.hostname || url.searchParams.get("host") || ""; // "" or "/…" is a socket
+if (!db.endsWith("_demoman") || !(!host || host.startsWith("/") || ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host))) {
+  console.log(`demoman-reset: refused ${db} at ${host || "a local socket"} is not a local *_demoman database`);
   await prisma.$disconnect();
   process.exit(1);
 }
 const tables = await prisma.$queryRaw`select quote_ident(tablename) as t from pg_tables where schemaname = 'public' and tablename <> '_prisma_migrations'`;
-await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((r) => r.t).join(", ")} RESTART IDENTITY CASCADE`);
+if (tables.length) await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((r) => r.t).join(", ")} RESTART IDENTITY CASCADE`);
 await prisma.$disconnect();
 execSync("npx prisma db seed", { stdio: "inherit" }); // same identity each run
 console.log(`demoman-reset: database ${db}`);
