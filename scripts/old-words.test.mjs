@@ -39,7 +39,10 @@ for (const pattern of SURFACES.filter((p) => !present(p))) {
 
 /** Exact prose an old word may stay in, each with why. */
 const ALLOWED = [
-  { text: "@demo.test", why: "the reserved address demo accounts use (RFC 6761)" },
+  { text: "demo.test", why: "the reserved domain demo accounts use (RFC 6761)" },
+  { text: "Demo data", why: "an app's sample data (a heading)" },
+  { text: "demo tenant", why: "the tenant demo accounts belong to, as demo account" },
+  { text: "take the first", why: "the verb" },
   { text: "one recording of it", why: "the definition of a video" },
   { text: "demo video", why: "what people ask an agent for; the product's own phrase" },
   { text: "demo account", why: "a sign-in account for filming (.demoman/accounts.json)" },
