@@ -284,7 +284,7 @@ export async function startApp(
       return {
         ok: false,
         reason: "reset failed",
-        detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and was stopped; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
+        detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and was stopped${said ? ` after it reset ${said.kind} ${redact(said.text)}` : ""}; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
       };
     }
     const { code, signal } = done;
@@ -557,15 +557,30 @@ function launch(
     stdio: ["ignore", "pipe", "pipe"],
   });
   let buf = "";
-  let found: ReturnType<typeof resetLine> = null;
+  // Every candidate carries the arrival number of its chunk; the latest wins.
+  let seq = 0;
+  let found: { line: ReturnType<typeof resetLine>; at: number } | null = null;
   // Each stream's unfinished line, so chunks of the two never split a marker.
   const partial = { out: "", err: "" };
+  const partialAt = { out: 0, err: 0 };
   const keep = (which: "out" | "err") => (chunk: Buffer) => {
     const text = chunk.toString();
+    const at = ++seq;
     buf = lastLines(buf + text, TAIL_LINES + 1);
     const lines = (partial[which] + text).split("\n");
     partial[which] = lines.pop() ?? "";
-    for (const l of lines) found = markerOf(l) ?? found;
+    partialAt[which] = at;
+    // A \r progress bar never ends its line: keep a long remainder only if it
+    // is a marker, so it cannot grow without bound.
+    if (
+      partial[which].length > 65536 &&
+      !partial[which].startsWith("demoman-reset:")
+    )
+      partial[which] = "";
+    for (const l of lines) {
+      const m = markerOf(l);
+      if (m) found = { line: m, at };
+    }
   };
   child.stdout?.on("data", keep("out"));
   child.stderr?.on("data", keep("err"));
@@ -585,7 +600,15 @@ function launch(
     exited,
     drained,
     output: () => buf,
-    marker: () => markerOf(partial.err) ?? markerOf(partial.out) ?? found,
+    marker: () => {
+      const cands = [
+        found,
+        { line: markerOf(partial.out), at: partialAt.out },
+        { line: markerOf(partial.err), at: partialAt.err },
+      ].filter((c) => c?.line);
+      cands.sort((a, b) => (b?.at ?? 0) - (a?.at ?? 0));
+      return cands[0]?.line ?? null;
+    },
   };
 }
 

@@ -526,8 +526,41 @@ describe("startApp", () => {
       expect(got.ok).toBe(false);
       if (got.ok) return;
       expect(got.reason).toBe("reset refused");
-      expect(got.detail).toContain("x");
-      expect(got.detail).toContain("stopped after 1 s");
+      expect(got.detail).toContain(": x (it was then stopped after 1 s");
+    }, 20_000);
+    it("a refusal without a trailing newline, read at exit, is a refusal", async () => {
+      const cmd = "printf 'demoman-reset: refused x'; exit 1";
+      const out = spawnSync("sh", ["-c", cmd], { encoding: "utf8" }).stdout;
+      expect(out.endsWith("\n")).toBe(false);
+      const { got } = await resetOf(cmd);
+      expect(got.ok).toBe(false);
+      if (got.ok) return;
+      expect(got.reason).toBe("reset refused");
+      expect(got.detail).toContain(": x;");
+    });
+    for (const [name, cmd] of [
+      [
+        "a complete one on stderr beats an unterminated one on stdout",
+        "printf 'demoman-reset: database old'; sleep 0.2; echo demoman-reset: database new >&2",
+      ],
+      [
+        "an unterminated one on stderr beats a complete one on stdout",
+        "echo demoman-reset: database old; sleep 0.2; printf 'demoman-reset: database new' >&2",
+      ],
+    ] as const)
+      it(`the latest marker wins across streams: ${name}`, async () => {
+        const { got } = await resetOf(cmd);
+        expect(got).toEqual({ ok: true, note: "reset: database new" });
+      });
+    it("a timed-out reset says what it had already reset", async () => {
+      const { got } = await resetOf(
+        "echo demoman-reset: tenant Acme; sleep 30",
+        { timeoutSeconds: 1 },
+      );
+      expect(got.ok).toBe(false);
+      if (got.ok) return;
+      expect(got.reason).toBe("reset failed");
+      expect(got.detail).toContain("was stopped after it reset tenant Acme");
     }, 20_000);
     it("keeps the marker when more than the tail's lines follow it", async () => {
       const cmd =
