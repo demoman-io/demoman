@@ -16,12 +16,13 @@ describe("bookOf", () => {
     // A fenced `#` line does not end the section.
     expect(book.sections.accounts).toContain("### nor this");
     expect(book.sections.accounts).not.toContain("v body");
+    expect(book.sections.demoData).toContain("d body");
     expect(book.sections.fromVideo).toContain("v body");
     expect(book.sections.pullRequests).toContain("p body");
     expect(book.sections.pullRequests).not.toContain("tail");
     expect(book.core).toContain("intro");
     expect(book.core).toContain("tail");
-    for (const gone of ["a body", "v body", "p body", "<!--"]) {
+    for (const gone of ["a body", "d body", "v body", "p body", "<!--"]) {
       expect(book.core, gone).not.toContain(gone);
     }
     expect(book.sections.reasons).toMatch(/\| Reason \| Next \|/);

@@ -1,5 +1,5 @@
 export const MARKED = (name: string) => `<!-- section: ${name} -->`;
-// A recipe text with the three marked sections.
+// A recipe text with the four marked sections.
 export const FIXTURE = [
   "# Core",
   "intro",
@@ -11,6 +11,9 @@ export const FIXTURE = [
   "### nor this",
   "```",
   "still a",
+  MARKED("demoData"),
+  "### D",
+  "d body",
   MARKED("fromVideo"),
   "### V",
   "v body",

@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.demoman/demoman",
   "title": "Demoman",
-  "description": "Polished demo videos of web apps, made by your coding agent.",
+  "description": "Ship demos as fast as you ship code. Record demos with agents. Keep them current in CI.",
   "websiteUrl": "https://demoman.io",
   "repository": {
     "url": "https://github.com/demoman-io/demoman",
     "source": "github",
     "subfolder": "apps/cli"
   },
-  "version": "0.9.10",
+  "version": "0.9.11",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "demoman",
-      "version": "0.9.10",
+      "version": "0.9.11",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }]
     }

@@ -23,7 +23,27 @@ export const P = {
   devOnlyRoute: /dev-only "sign in as"\s+route, reachable only in development/,
   formatter:
     /`accounts\.json`, formatted as the repo's formatter writes it\s+\(its CI lints it\)/,
-  resetScript: /reset\s+script goes in `\.demoman\/app\.json` as `reset`/,
+  demoDataPointer: /recipe\(\{ section: "demoData" \}\)/,
+  demoData: {
+    // The joined book has no markers, so the heading opens the scope.
+    from: "### Demo data and the reset",
+    // Ends where the examples begin: code must not satisfy the prose pins.
+    to: "Tenant scope, Rails (Postgres):",
+    has: [
+      "demoman-reset:",
+      /at least one member and every member's email is on `demo\.test`/,
+      /after the framework has loaded its configuration, on the thing about to be deleted/,
+      /never on the environment variable/,
+      /exit non-zero/,
+      /Empty it, don't drop it/,
+      "_demoman",
+      "demo.test",
+      "refused",
+      /same (identity|slug)/,
+      /Hard delete, never soft/,
+      /loopback|localhost/,
+    ],
+  } as Pin,
   running: /`running`/,
   exporting: /`exporting`/,
   stillRunning: /`stillRunning`/,

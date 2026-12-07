@@ -1805,8 +1805,13 @@ export const replaceChain = () => {
                 events.push("reset");
                 resets += 1;
                 return resets === 1
-                  ? { ok: false, detail: "`pnpm reset` exited with code 1" }
-                  : { ok: true };
+                  ? {
+                      ok: false,
+                      reason: "reset refused",
+                      detail:
+                        "`pnpm reset`: myapp_dev does not end in _demoman",
+                    }
+                  : { ok: true, note: "reset: tenant Acme Demo (dev)" };
               },
             },
           ),
@@ -1818,9 +1823,11 @@ export const replaceChain = () => {
       expect(events).toEqual(["reset", "reset", "run"]);
       const failed = r.videos.filter((v) => v.outcome === "failed");
       expect(failed.map((v) => v.detail)).toEqual([
-        "reset failed: `pnpm reset` exited with code 1",
+        "reset refused: `pnpm reset`: myapp_dev does not end in _demoman",
       ]);
-      expect(r.videos.filter((v) => v.outcome !== "failed")).toHaveLength(1);
+      const ok = r.videos.filter((v) => v.outcome !== "failed");
+      expect(ok).toHaveLength(1);
+      expect(ok[0]?.notes.join(" ")).toContain("reset: tenant Acme Demo (dev)");
     },
     ONE_MS,
   );
