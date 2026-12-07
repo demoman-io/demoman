@@ -39,6 +39,10 @@ describe("plugin-out (the demoman-io/plugins repo)", () => {
     const skill = read("skills/record-demo/SKILL.md");
     expect(skill).toContain("name: record-demo");
     expect(skill).toContain("Call the `recipe` tool");
+    // A skill copied without its tools (the connect page's curl, a skills
+    // registry) says how to get them, for setup's agents and the rest.
+    expect(skill).toContain("run `npx demoman setup`");
+    expect(skill).toContain("https://demoman.io/docs/get-started/connect");
     for (const word of ["pnpm", "extension", "apps/mcp", "claude mcp add"]) {
       expect(skill, word).not.toContain(word);
     }

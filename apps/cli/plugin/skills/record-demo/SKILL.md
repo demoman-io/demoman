@@ -8,6 +8,14 @@ description: Use when asked to record, shoot or make a demo video, screencast or
 Demoman's tools run a script you write in a browser window of their own on
 this machine, then render the video to an MP4.
 
+If you cannot find Demoman's `recipe` tool (search your tools first: it may
+be deferred, or carry a prefix such as `mcp__demoman__`), stop and tell the
+user what their agent's MCP status shows for the demoman server: still
+starting, failed, or absent. If it is absent, they run `npx demoman setup`
+(Claude Code, Codex, Cursor, OpenCode) or follow
+https://demoman.io/docs/get-started/connect for other agents, then restart
+the agent.
+
 1. Call the `recipe` tool and follow it. It is the procedure and the
    script format with examples, and names the sections to read when you
    need them; every refusal says its next move in `next`. Do not write a
