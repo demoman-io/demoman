@@ -21,6 +21,7 @@ export function readRecipe(): string {
  *  marker. */
 export const SECTIONS = [
   "accounts",
+  "demoData",
   "fromVideo",
   "pullRequests",
   "reasons",
@@ -34,6 +35,7 @@ export interface RecipeBook {
 
 const WHEN: Record<SectionName, string> = {
   accounts: "the app needs a sign-in: demo accounts.",
+  demoData: "demo data, and the reset between flows.",
   fromVideo: "a video made earlier, to redo or derive from.",
   pullRequests: "the video goes on a pull request.",
   reasons: "every reason and its move, when `next` is not enough.",

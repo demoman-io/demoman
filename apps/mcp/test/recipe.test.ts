@@ -126,9 +126,9 @@ describe("the recipe's examples and snapshot reading", () => {
     has(recipe, P.formatter);
   });
 
-  // Red when the agent is not told where an app's reset script goes.
-  it("names a reset script's place: reset in .demoman/app.json", () => {
-    has(recipe, P.resetScript);
+  // Red when the agent is not told where a reset's rules live, or the section loses them.
+  it("points step 2 at the demoData section, which holds the reset contract", () => {
+    has(recipe, [P.demoDataPointer, P.demoData]);
   });
 
   // Red if the recipe stops saying how to poll: plan 1's text said only
