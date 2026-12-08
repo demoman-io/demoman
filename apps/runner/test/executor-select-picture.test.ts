@@ -243,6 +243,12 @@ describe("a select step in a held take", () => {
         cssRectToOutput(b, cameraAt(ms), frameRect, viewport);
       const c = SELECT_CARD;
       const panelWidth = Math.max(planRect.width, c.minWidth);
+      // Premise (the fixture's boxes): Continue sits clear of the panel,
+      // right of its right edge, so the card never covers Continue's read.
+      expect(
+        PLAN_CSS.x + Math.max(PLAN_CSS.width, c.minWidth),
+        `the panel's right edge against Continue's left (${CONTINUE_CSS.x})`,
+      ).toBeLessThan(CONTINUE_CSS.x);
       /** Row i of the panel opened downward, its right part: clear of the
        *  check and the label (from `textX`), and of the pointer at the
        *  select's middle (asserted below). */

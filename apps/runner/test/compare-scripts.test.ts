@@ -22,8 +22,9 @@ describe("film:compare's scripts", () => {
     // document (2026-11-07). Six are input-coverage go/no-gos
     // (keydown, select, new tab, dialog), against four fixture pages (the
     // three native-select scripts share one: `native-select.json` picks with
-    // the select step, the click and keys ones stop `useSelect` by design). `inputs.json` the key and click
-    // marks, which executor-inputs-picture records.
+    // the select step, the click and keys ones stop `useSelect` by design).
+    // `inputs.json` the key and click marks, which executor-inputs-picture
+    // records.
     expect(files).toEqual([
       "actual.json",
       "button-run.json",
