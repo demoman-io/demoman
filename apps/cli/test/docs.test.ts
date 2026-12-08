@@ -1124,7 +1124,7 @@ describe("review fixes: environment and positioning", () => {
   });
   it("docs.json's description is the Introduction's, not the retired positioning", () => {
     const intro = /^description: "([^"]+)"$/m.exec(readDocs("index.mdx"))?.[1];
-    expect(intro).toContain("CI pipeline");
+    expect(intro).toContain("browser recorder for coding agents");
     expect((docsJson() as unknown as { description: string }).description).toBe(
       intro,
     );
