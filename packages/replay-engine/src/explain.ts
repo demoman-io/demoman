@@ -103,7 +103,7 @@ export const REASON_TEXT: Record<ReplayStopReason, string> = {
   dragNoDistance:
     "a drag's two ends landed on the same point once measured, which is a click, not a drag, so it was not begun; give the drag's end another target, spot or offset",
   useSelect:
-    'This is a native dropdown, which a click can\'t open in a recording. Pick from it with `{ "do": "select", "on": …, "option": "<label>" }`.',
+    'the step clicks a native dropdown or one of its options, whose open list no video shows, so it stopped — pick from it with a select step instead: `{ "do": "select", "on": <the select>, "option": "<label>" }`',
   // The five below name the label and the select in the run's own note
   // (`stopped.detail`, from `select.ts`); these say what to do about it.
   selectNotChanged:

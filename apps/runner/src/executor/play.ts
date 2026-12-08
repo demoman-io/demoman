@@ -859,7 +859,7 @@ const notFound = (result: AuthoredResult): boolean =>
 /** A `select` step's stops, whose walk note names the label, the select
  *  and the move (`select.ts`); `unperformableStep` only with a note, which
  *  the walk writes for a select on something that is not one. */
-const PICK_STOPS = new Set([
+const PICK_STOPS = new Set<ReplayStopReason>([
   "selectNotChanged",
   "optionMissing",
   "optionDisabled",
@@ -903,7 +903,8 @@ export function stopDetail(target: string, played: Played): string | undefined {
             ? failedNote
             : result.reason === "clickNotDelivered" && failedNote !== undefined
               ? clickNotDeliveredDetail(failedNote)
-              : PICK_STOPS.has(String(result.reason)) &&
+              : result.reason !== null &&
+                  PICK_STOPS.has(result.reason) &&
                   failedNote !== undefined
                 ? failedNote
                 : waitSaw === "notVisible"

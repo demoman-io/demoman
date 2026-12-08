@@ -1040,9 +1040,13 @@ export function resolvePlan(
   // of its own.
   // A drag presses at its marker too; its release is in `heldPresses`. A key
   // press counts here too, for the screens and the rests; it ripples only on
-  // a take from before schema 17 (`planKeyMarks`).
+  // a take from before schema 17 (`planKeyMarks`). A select is drawn pressed
+  // at its marker as a click is, though the walk sends no press (its pick is
+  // made in the page: `performVerb`).
   const clickKinds = new Set(
-    bundle.source === "replay" ? ["click", "type", "drag", "press"] : ["click"],
+    bundle.source === "replay"
+      ? ["click", "type", "drag", "press", "select"]
+      : ["click"],
   );
   const clickActionIds = new Set(
     (scene?.actions ?? [])

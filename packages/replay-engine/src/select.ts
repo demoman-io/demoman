@@ -7,6 +7,11 @@
  */
 import type { CdpSession } from "./types.js";
 
+/** A label as the walk matches and records it: whitespace collapsed and
+ *  trimmed, the same rule `PICK` applies in the page. */
+export const labelOf = (label: string): string =>
+  label.replace(/\s+/g, " ").trim();
+
 /** The most labels a take keeps for one select (the schema's cap). */
 export const OPTIONS_KEPT = 50;
 
@@ -51,11 +56,14 @@ const PICK = `function (asked) {
   const want = norm(asked);
   const hits = all.filter((o, i) => labels[i] === want);
   if (hits.length === 0) return { refused: "optionMissing", name, labels };
-  if (hits.length > 1) return { refused: "optionAmbiguous", name, values: hits.map((o) => o.value) };
-  const option = hits[0];
-  const group = option.parentElement;
-  if (option.disabled || (group && group.localName === "optgroup" && group.disabled))
-    return { refused: "optionDisabled", name };
+  // A disabled option is one no person could pick, so it is no rival.
+  const enabled = hits.filter((o) => {
+    const group = o.parentElement;
+    return !o.disabled && !(group && group.localName === "optgroup" && group.disabled);
+  });
+  if (enabled.length === 0) return { refused: "optionDisabled", name };
+  if (enabled.length > 1) return { refused: "optionAmbiguous", name, values: enabled.map((o) => o.value) };
+  const option = enabled[0];
   this.focus({ preventScroll: true });
   this.selectedIndex = option.index;
   this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
@@ -171,7 +179,7 @@ export async function pickOption(
       note: `${name} could not be found again after picking ${said}, so its value is unknown and the step is not counted; run it again, and say so if it repeats`,
     };
   const now = await call(cdp, live, PICKED);
-  if (now !== label.replace(/\s+/g, " ").trim())
+  if (now !== labelOf(label))
     return {
       ok: false,
       reason: "selectNotChanged",

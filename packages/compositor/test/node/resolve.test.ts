@@ -432,6 +432,38 @@ describe("resolvePlan", () => {
     expect(resolved.holdOutputMs).toEqual([{ startMs: 3200, endMs: 4000 }]);
   });
 
+  // A select's cursor arrives as a click's does and the video draws its
+  // press there, though the walk sends none (`performVerb`): the pick is made
+  // in the page, and the press is what a viewer sees a person do.
+  it("draws the press of a replayed select at its marker", () => {
+    const scene = readonlyScene();
+    const scroll = scene.actions[1];
+    if (scroll === undefined) throw new Error("fixture has no second action");
+    // The premise: act-2 is the scroll this case turns into a select, and
+    // its marker is at 3200.
+    expect(scroll.kind).toBe("scrollTo");
+    const picked = {
+      ...scene,
+      actions: scene.actions.map((a) =>
+        a.id === scroll.id
+          ? ({
+              ...a,
+              kind: "select" as const,
+              option: "Team",
+              options: ["Free", "Team"],
+              beatMs: 1200,
+            } as ReturnType<typeof readonlyScene>["actions"][number])
+          : a,
+      ),
+    };
+    expect(
+      bundle().markers.find((m) => m.actionId === scroll.id)?.sourceTimeMs,
+    ).toBe(3200);
+    const resolved = resolvePlan(planScene(picked), bundle(), picked);
+    expect(resolved.clickOutputMs).toEqual([400, 3200, 9000]);
+    expect(resolved.pulseOutputMs).toEqual([400, 3200, 9000]);
+  });
+
   // A take the author recorded has no such click: they may have tabbed into
   // the field, and a click they did make is its own step.
   it("draws no click for a type in a take the author recorded", () => {

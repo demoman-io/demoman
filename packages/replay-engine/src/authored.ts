@@ -83,6 +83,7 @@ import {
 } from "./constants.js";
 import { rectCentre } from "./geometry.js";
 import { classifyOrigin } from "./origin.js";
+import { labelOf } from "./select.js";
 import { fingerprintFromTarget } from "./target.js";
 import type {
   Rect,
@@ -610,12 +611,13 @@ function synthesize(
         to: "by" in step.to ? { by: step.to.by } : { at: step.to.at },
       };
     case "select":
-      // The label as the script asks for it, and the beat decided here, once;
-      // `options` are the walk's to read off the page (`onPicked`).
+      // The label as the walk matches it, so it equals its row in `options`,
+      // and the beat decided here, once; `options` are the walk's to read off
+      // the page (`onPicked`).
       return {
         ...base,
         kind: "select",
-        option: step.option,
+        option: labelOf(step.option),
         options: [],
         beatMs: SELECT_BEAT_MS,
       };

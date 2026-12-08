@@ -37,6 +37,7 @@ const PAGE_URL = pathToFileURL(
 const CSS: Record<string, string> = {
   "plan-team": "#plan option:nth-child(2)",
   "colour-green": "#colour option:nth-child(2)",
+  shadowed: "#shadow-host >>> #shadowed",
 };
 
 const clock = () => ({
@@ -55,6 +56,16 @@ const logOf = async (page: Page): Promise<string[]> =>
 const valueIn = (page: Page, id: string): Promise<string> =>
   page.locator(`#${id}`).inputValue();
 
+const shadowValue = (page: Page): Promise<string | null> =>
+  page.evaluate(
+    () =>
+      (
+        document
+          .getElementById("shadow-host")
+          ?.shadowRoot?.getElementById("shadowed") as HTMLSelectElement | null
+      )?.value ?? null,
+  );
+
 async function runSelect(
   steps: Step[],
   then: (
@@ -64,6 +75,8 @@ async function runSelect(
     /** The walk's failure note: the stop's own words. */
     note: () => string | null,
   ) => Promise<void>,
+  /** A premise only this case needs, asserted before the run. */
+  premise?: (page: Page) => Promise<void>,
 ): Promise<void> {
   await withReplayBrowser(
     async ({ cdp, page }) => {
@@ -73,6 +86,7 @@ async function runSelect(
         expect(await valueIn(page, id), id).toBe("Free");
       expect(await page.locator("#continue").isVisible()).toBe(false);
       expect(await logOf(page)).toEqual([]);
+      await premise?.(page);
       const selectors: Record<string, string> = {};
       const store = createMemoryFrameStore();
       let n = 0;
@@ -98,15 +112,17 @@ async function runSelect(
             const id = intent.fingerprint.stableId ?? "";
             const css = CSS[id] ?? `#${id}`;
             selectors[intent.id] = css;
+            // Playwright's css crosses open shadow roots by itself.
+            const found = page.locator(css.replace(" >>> ", " "));
             // An option of a closed select has no box, and is still there.
-            if ((await page.locator(css).count()) === 0)
+            if ((await found.count()) === 0)
               return {
                 anchor: null,
                 failureReason: "unresolved",
                 intentResolution: null,
                 pageUrl: PAGE_URL,
               };
-            const box = await page.locator(css).boundingBox();
+            const box = await found.boundingBox();
             return {
               anchor: {
                 id: intent.id,
@@ -194,6 +210,62 @@ describe("the select step, against a real page", () => {
     );
   });
 
+  // Recorded as matched, so the card finds its row: `option` equals an
+  // entry of `options`, though the script spaced the label differently.
+  it("records the label as matched, whatever its spacing in the script", async () => {
+    await runSelect(
+      [{ do: "waitForLoad" }, pick("plan", "  Team ")],
+      async (result, page, said) => {
+        expect(result.reason, await said()).toBeNull();
+        expect(await valueIn(page, "plan"), await said()).toBe("Team");
+        const action = result.document?.actions.at(-1);
+        expect(action?.kind === "select" && action.option, await said()).toBe(
+          "Team",
+        );
+        expect(
+          action?.kind === "select" && action.options.includes(action.option),
+          await said(),
+        ).toBe(true);
+      },
+    );
+  });
+
+  // A disabled option with the same label is no rival: only one can be
+  // picked, so this is not optionAmbiguous.
+  it("picks the one enabled option of two with the same label", async () => {
+    await runSelect(
+      [{ do: "waitForLoad" }, pick("tier", "Max")],
+      async (result, page, said) => {
+        // Premise: two options say Max, and the first is disabled.
+        expect(
+          await page
+            .locator("#tier option")
+            .evaluateAll((os: HTMLOptionElement[]) =>
+              os.filter((o) => o.label === "Max").map((o) => o.disabled),
+            ),
+        ).toEqual([true, false]);
+        expect(result.reason, await said()).toBeNull();
+        expect(await valueIn(page, "tier"), await said()).toBe("max");
+      },
+    );
+  });
+
+  it("picks from a select inside an open shadow root", async () => {
+    await runSelect(
+      [{ do: "waitForLoad" }, pick("shadowed", "Team")],
+      async (result, page, said) => {
+        expect(result.reason, await said()).toBeNull();
+        expect(await shadowValue(page), await said()).toBe("Team");
+        expect(
+          (await logOf(page)).filter((l) => l.startsWith("change")),
+          await said(),
+        ).toEqual(["change shadowed Team"]);
+      },
+      // Premise: the shadow select starts on Free.
+      async (page) => expect(await shadowValue(page)).toBe("Free"),
+    );
+  });
+
   it("keeps Team on a select the page rebuilds on change", async () => {
     await runSelect(
       [{ do: "waitForLoad" }, pick("rerender", "Team")],
@@ -260,12 +332,14 @@ describe("the select step, against a real page", () => {
   }
 
   it("stops useSelect on a click on the closed select, and on a click on its option", async () => {
-    for (const target of ["plan", "plan-team"]) {
+    for (const target of ["plan", "plan-team", "shadowed"]) {
       await runSelect(
         [{ do: "waitForLoad" }, { do: "click", on: on(target) }],
         async (result, page, said) => {
           expect(result.reason, `${target} ${await said()}`).toBe("useSelect");
           expect(await valueIn(page, "plan"), await said()).toBe("Free");
+          expect(await shadowValue(page), await said()).toBe("Free");
+          expect(await logOf(page), await said()).toEqual([]);
         },
       );
     }

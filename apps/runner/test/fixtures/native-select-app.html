@@ -34,6 +34,8 @@
         <option value="legacy" disabled>Legacy</option>
         <option value="pro-monthly">Pro</option>
         <option value="pro-yearly">Pro</option>
+        <option value="max-retired" disabled>Max</option>
+        <option value="max">Max</option>
       </select>
     </label>
     <label>Add-ons
@@ -42,6 +44,7 @@
     <label>Colour
       <select id="colour" size="3"><option>Red</option><option>Green</option><option>Blue</option></select>
     </label>
+    <div>Team size <span id="shadow-host"></span></div>
     <pre id="log"></pre>
     <script>
       const plan = document.getElementById("plan");
@@ -68,6 +71,13 @@
       };
       rebuild("rerender", true);
       rebuild("refuses", false);
+      // A select inside an open shadow root. Its `change` does not cross the
+      // root, so the root logs it itself.
+      const root = document.getElementById("shadow-host").attachShadow({ mode: "open" });
+      root.innerHTML = "<select id=\"shadowed\"><option>Free</option><option>Team</option></select>";
+      root.addEventListener("change", (e) => {
+        log.textContent += `change shadowed ${e.target.value}\n`;
+      });
     </script>
   </body>
 </html>

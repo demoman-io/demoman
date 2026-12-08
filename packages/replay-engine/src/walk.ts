@@ -5132,10 +5132,11 @@ async function performVerb(
       // Never reaches here: the loop presses a key before it locates anything.
       throw new Error("performVerb: a press is performed by pressCombo");
     case "select":
-      // The cursor arrived as a click's would, and the film draws its press
-      // (`VERBS`), but no press is sent: a real one opens the OS popup, which
-      // no frame shows and which stays open over a visible window. The pick
-      // is made in the page instead (`select.ts`).
+      // The cursor arrived as a click's would, and the video draws a press at
+      // the step's marker (the compositor's `clickKinds`, `resolve.ts`), but
+      // no press is sent: a real one opens the OS popup, which no frame shows
+      // and which stays open over a visible window. The pick is made in the
+      // page instead (`select.ts`).
       if (pick === undefined)
         throw new Error("performVerb: a select needs its read-back");
       pick.done(await pickOption(cdp, objectId, action.option, pick.relocate));

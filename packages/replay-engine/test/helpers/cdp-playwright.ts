@@ -106,6 +106,8 @@ export async function withReplayBrowser(
  * quietly prove nothing.
  */
 export type SelectorSpec = string | { frame: string; selector: string };
+// A selector string may be `host >>> inner`: `inner` inside `host`'s open
+// shadow root (`park`).
 
 /**
  * Parks elements the way the sensor does, by selector rather than by
@@ -167,7 +169,14 @@ function park(
         parked = {};
         scope[parkedOn] = parked;
       }
-      const el = document.querySelector(selector);
+      // `host >>> inner`: an element inside the host's open shadow root.
+      const [host, inner] = selector.split(" >>> ");
+      const el =
+        inner === undefined
+          ? document.querySelector(selector)
+          : (document
+              .querySelector(host ?? "")
+              ?.shadowRoot?.querySelector(inner) ?? null);
       if (el === null) {
         delete parked[key];
         return false;
