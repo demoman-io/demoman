@@ -6,7 +6,7 @@
 // (the site lives in internal/, the author's private repo cloned here). Then this sets
 // the version everywhere, pins every earlier changelog entry as it shipped
 // (apps/cli/test/changelog-shipped.json), commits "release: demoman <version>" here and the
-// site's change in internal/, runs the gate one suite at a time, and prints
+// site's changelog in internal/, runs the gate one suite at a time, and prints
 // the author's commands in order.
 // Running it again after a fix is safe: an unchanged bump commits nothing.
 // Last line: `release: <version> ready to publish` or `release: … stopped at …`.
@@ -23,11 +23,11 @@ const FILES = {
   license: "apps/docs/resources/license.mdx",
   changelog: "apps/docs/resources/changelog.mdx",
   shipped: "apps/cli/test/changelog-shipped.json",
-  site: "internal/site/public/index.html",
   log: "internal/site/public/changelog.html",
 };
-// The site's two files, which commit in internal/ rather than here.
-const SITE = new Set(["site", "log"]);
+// The site's file, which commits in internal/ rather than here. (The homepage names no version
+// since 2026-12-08: the hero's class line left with the parts' labels.)
+const SITE = new Set(["log"]);
 // What `npm publish` may ship (internal/RELEASING.md step 5).
 const SHIPPED = /^(dist\/|LICENSE$|THIRD_PARTY_NOTICES$|README\.md$|package\.json$)/;
 
@@ -70,9 +70,6 @@ export function bump(version, texts) {
     version: swap("version", texts.version, /VERSION = "[^"]+"/, `VERSION = "${version}"`),
     license: swap("license", texts.license, /demoman@[^/\s)]+\//g, `demoman@${version}/`),
     shipped: shippedEntries(version, texts.changelog, texts.shipped),
-    // The hero's class line. (The Premise drawing that also carried it left the page with
-    // internal feat/site-pitch, 2026-11-13; release.test.mjs runs this on the real page.)
-    site: swap("site", texts.site, /(<div class="class-line[^"]*"><b>v)[^<]+/, `$1${version}`),
   };
 }
 
@@ -145,7 +142,7 @@ function main(version) {
   if (view.status !== 0 && !/E404/.test(view.stderr)) stop("npm", [`npm view failed: ${view.stderr.trim()}`]);
 
   if (!existsSync(new URL("internal/site/", ROOT)))
-    stop("internal/", ["internal/ is not cloned: the site, whose version line and changelog name the release, lives there"]);
+    stop("internal/", ["internal/ is not cloned: the site, whose changelog names the release, lives there"]);
   const texts = Object.fromEntries(Object.entries(FILES).map(([k, p]) => [k, read(p)]));
   const missing = preflight(version, texts);
   if (missing.length > 0) stop("the changelogs (write them first)", missing);

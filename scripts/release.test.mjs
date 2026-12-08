@@ -4,10 +4,9 @@ import { test } from "node:test";
 import { bump, newestSiteEntry, preflight, publishLine, releaseSteps, shippedEntries, strays } from "./release.mjs";
 
 // The real files, so a reworded version line fails here, not mid-release.
-// The site lives in internal/, which CI has no copy of: its version lines and
-// /changelog's newest entry are copied here as the pages write them (the hero's
-// class line, an entry whose <time> carries a class), and bump still names the real file
-// if the page stops matching. Where internal/ is cloned, the real page is bumped too, below.
+// The site lives in internal/, which CI has no copy of: /changelog's newest entry is copied
+// here as the page writes it (an entry whose <time> carries a class). Where internal/ is
+// cloned, the real homepage is read too, below.
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const current = JSON.parse(read("apps/cli/package.json")).version;
 const at = (v) => new RegExp(`v${v.replace(/\./g, "\\.")}<`, "g");
@@ -18,7 +17,6 @@ const texts = {
   license: read("apps/docs/resources/license.mdx"),
   changelog: read("apps/docs/resources/changelog.mdx"),
   shipped: read("apps/cli/test/changelog-shipped.json"),
-  site: `<div class="class-line label"><b>v${current}</b> — <span>macOS / Linux</span></div>`,
   log: `<article class="entry" data-version="${current}">
   <p class="v label">${current}</p>
   <time class="label" datetime="2026-11-07">Nov 7, 2026</time>
@@ -29,7 +27,6 @@ const texts = {
 
 test("bump sets the version in every file that carries it", () => {
   assert.equal((texts.license.match(/demoman@[^/\s)]+\//g) ?? []).length, 2, "premise: the License page links two files");
-  assert.equal((texts.site.match(at(current)) ?? []).length, 1, "premise: the site names the version once, on the class line");
   assert.ok(current !== "9.9.9", "premise: the tree is not already at the test's version");
   const next = bump("9.9.9", texts);
   assert.equal(JSON.parse(next.pkg).version, "9.9.9");
@@ -39,20 +36,19 @@ test("bump sets the version in every file that carries it", () => {
   assert.deepEqual([JSON.parse(next.registry).version, JSON.parse(next.registry).packages[0].version], ["9.9.9", "9.9.9"]);
   assert.match(next.version, /VERSION = "9\.9\.9"/);
   assert.deepEqual(next.license.match(/demoman@[^/\s)]+\//g), ["demoman@9.9.9/", "demoman@9.9.9/"]);
-  assert.match(next.site, /<div class="class-line label"><b>v9\.9\.9<\/b>/);
-
-  assert.doesNotMatch(next.site, at(current), "a version line was left behind");
   assert.deepEqual(bump("9.9.9", { ...texts, ...next }), next, "a second bump changes nothing");
 });
 
 // The docs test fails on a pinned entry that changed; pnpm release takes each pin.
-// The fixture above cannot notice the page moving on (the Premise drawing's version lines
-// left it on 2026-11-13 while this fixture still carried them), so the real page is bumped too
-// wherever it is cloned. CI has no internal/: the skip says so rather than passing.
+// The homepage names no version since 2026-12-08 (the hero's class line left with the parts'
+// labels), so a release sets none there: one that came back would go stale unseen. Read wherever
+// internal/ is cloned; CI has no internal/, and the skip says so rather than passing.
 const sitePage = new URL("../internal/site/public/index.html", import.meta.url);
-test("bump sets the version on the real homepage", { skip: !existsSync(sitePage) && "internal/ is not cloned here" }, () => {
-  const next = bump("9.9.9", { ...texts, site: readFileSync(sitePage, "utf8") });
-  assert.match(next.site, /<div class="class-line[^"]*"><b>v9\.9\.9<\/b>/);
+test("the real homepage names no version for a release to leave behind", { skip: !existsSync(sitePage) && "internal/ is not cloned here" }, () => {
+  const page = readFileSync(sitePage, "utf8");
+  assert.match(page, /<h1>/, "premise: this is the homepage");
+  assert.doesNotMatch(page, at(current), `the homepage names v${current}, which no release sets`);
+  assert.doesNotMatch(page, /class="class-line/, "the hero's class line is back, and no release sets it");
 });
 
 test("a release pins the entry before it, and never retakes or drops a pin", () => {
@@ -68,15 +64,8 @@ test("a release pins the entry before it, and never retakes or drops a pin", () 
   assert.deepEqual(JSON.parse(next), { "0.1.0": "- one", "0.0.9": "- gone", "0.2.0": "- two" });
 });
 
-test("an rc keeps its whole version on the class line", () => {
-  assert.match(bump("0.8.0-rc.2", texts).site, /<b>v0\.8\.0-rc\.2<\/b>/);
-});
-
-// The old page's pill went with it (internal#4, 2026-11-08): a page that still
-// carries it is refused by name rather than half bumped.
-test("bump refuses a page without the class line, naming the file", () => {
-  const pill = `<div class="pill"><span class="pl">Now in public beta</span><span class="ver">· ${current}</span></div>`;
-  assert.throws(() => bump("9.9.9", { ...texts, site: pill }), /internal\/site\/public\/index\.html: no .*class-line/);
+test("an rc keeps its whole version", () => {
+  assert.match(bump("0.8.0-rc.2", texts).version, /VERSION = "0\.8\.0-rc\.2"/);
 });
 
 test("preflight reads the page's newest entry", () => {
