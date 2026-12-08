@@ -351,6 +351,7 @@ describe("needsTextFont", () => {
           kind: "select",
           option: "Paid",
           options: ["Paid"],
+          picked: 0,
           beatMs: 1200,
         }),
       ),

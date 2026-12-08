@@ -21,12 +21,25 @@ export type SelectRefusal =
   | "optionDisabled"
   | "optionAmbiguous"
   | "selectMultiple"
+  | "selectDisabled"
   | "selectNotChanged"
   | "unperformableStep";
 
+/** A pick that took. `unconfirmed`: why it was counted without being read
+ *  back from a select found afresh (the page left, hid or removed it on
+ *  change), said on the step's report. */
 export type SelectOutcome =
-  | { ok: true; options: string[]; index: number }
+  | { ok: true; options: string[]; index: number; unconfirmed?: string }
   | { ok: false; reason: SelectRefusal; note: string };
+
+/** What `pickOption` needs of the walk after the pick. */
+export interface PickReadBack {
+  /** The select found afresh; null when none is found. */
+  relocate(): Promise<string | null>;
+  /** Whether the top frame started a load or committed a document since
+   *  the pick began: the change handler navigated. */
+  navigated(): boolean;
+}
 
 /**
  * True for a dropdown `<select>` or an `<option>` inside one: a click there
@@ -50,6 +63,8 @@ const PICK = `function (asked) {
   const norm = (s) => String(s).replace(/\\s+/g, " ").trim();
   const name = this.id ? "#" + this.id : this.name ? 'the select named "' + this.name + '"' : "the select";
   if (this.localName !== "select") return { refused: "notSelect", name: "<" + this.localName + ">" };
+  // Itself or in a disabled fieldset: no person could open it.
+  if (this.matches(":disabled")) return { refused: "selectDisabled", name };
   if (this.multiple) return { refused: "selectMultiple", name };
   const all = Array.from(this.options);
   const labels = all.map((o) => norm(o.label));
@@ -65,9 +80,12 @@ const PICK = `function (asked) {
   if (enabled.length > 1) return { refused: "optionAmbiguous", name, values: enabled.map((o) => o.value) };
   const option = enabled[0];
   this.focus({ preventScroll: true });
-  this.selectedIndex = option.index;
-  this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  this.dispatchEvent(new Event("change", { bubbles: true }));
+  // Re-picking the row already picked fires nothing in Chrome, so nor does this.
+  if (this.selectedIndex !== option.index) {
+    this.selectedIndex = option.index;
+    this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    this.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   return { name, labels, index: option.index };
 }`;
 
@@ -76,6 +94,26 @@ const PICKED = `function () {
   const o = this.selectedOptions && this.selectedOptions[0];
   return o ? String(o.label).replace(/\\s+/g, " ").trim() : null;
 }`;
+
+/** The node the pick was made on: whether it is still in the document, and
+ *  the label it shows. */
+const LEFT = `function () {
+  const o = this.selectedOptions && this.selectedOptions[0];
+  return { connected: this.isConnected, label: o ? String(o.label).replace(/\\s+/g, " ").trim() : null };
+}`;
+
+/** The most labels an `optionMissing` note lists. */
+export const LABELS_LISTED = 20;
+
+/** Labels for a note, quoted: the first `LABELS_LISTED`, then how many more. */
+export function listLabels(labels: readonly string[]): string {
+  const shown = labels
+    .slice(0, LABELS_LISTED)
+    .map((l) => JSON.stringify(l))
+    .join(", ");
+  const more = labels.length - LABELS_LISTED;
+  return more > 0 ? `${shown}, and ${more} more` : shown;
+}
 
 interface Picked {
   refused?: string;
@@ -117,16 +155,18 @@ export async function isNativeDropdown(
 
 /**
  * Picks `label` on the select `objectId` names, then reads the value back
- * from the select `relocate` finds afresh (null: it found none). Every way
- * the pick did not take is a refusal with a note naming the label and the
- * select and the move, which the CLI prints as the stop's detail; only a
- * read-back that shows the label is `ok`.
+ * from the select `back.relocate` finds afresh. Every way the pick did not
+ * take is a refusal with a note naming the label and the select and the
+ * move, which the CLI prints as the stop's detail. A select still found that
+ * does not show the label is `selectNotChanged`; one not found is counted
+ * only when the page navigated or the picked node still shows the label,
+ * and then says why it was not read back (`unconfirmed`).
  */
 export async function pickOption(
   cdp: CdpSession,
   objectId: string,
   label: string,
-  relocate: () => Promise<string | null>,
+  back: PickReadBack,
 ): Promise<SelectOutcome> {
   const said = JSON.stringify(label);
   const picked = (await call(cdp, objectId, PICK, [label])) as Picked | null;
@@ -140,6 +180,12 @@ export async function pickOption(
         reason: "unperformableStep",
         note: `a select step picks from a native <select>, and its target is a ${name}; click the control that opens this list instead`,
       };
+    case "selectDisabled":
+      return {
+        ok: false,
+        reason: "selectDisabled",
+        note: `${name} is disabled, so a person could not pick ${said} from it; do what enables it first`,
+      };
     case "selectMultiple":
       return {
         ok: false,
@@ -150,7 +196,7 @@ export async function pickOption(
       return {
         ok: false,
         reason: "optionMissing",
-        note: `${name} has no option labelled ${said}; its options are ${(picked.labels ?? []).map((l) => JSON.stringify(l)).join(", ")}; name one of them exactly as the list shows it`,
+        note: `${name} has no option labelled ${said}; its options are ${listLabels(picked.labels ?? [])}; name one of them exactly as the list shows it`,
       };
     case "optionAmbiguous":
       return {
@@ -169,31 +215,63 @@ export async function pickOption(
   }
   if (picked === null || picked.index === undefined || !picked.labels)
     throw new Error("pickOption: the page answered the pick with nothing");
+  const ok = { ok: true as const, options: picked.labels, index: picked.index };
+  const want = labelOf(label);
+  const putBack = (now: unknown): SelectOutcome => ({
+    ok: false,
+    reason: "selectNotChanged",
+    note: `${name} was set to ${said} and shows ${typeof now === "string" ? JSON.stringify(now) : "no option"} after its change event: the page put it back, so the step did not happen; check what the page needs before it takes that option`,
+  });
   // From the element as it is now, not the handle above: a page that rebuilt
   // the select on `change` left that one detached, still showing the pick.
-  const live = await relocate();
-  if (live === null)
+  // A call that fails here is a page mid-navigation, answered below.
+  let now: unknown;
+  try {
+    const live = await back.relocate();
+    if (live !== null) now = await call(cdp, live, PICKED);
+  } catch {
+    now = undefined;
+  }
+  if (now !== undefined) return now === want ? ok : putBack(now);
+  // Not found again: the change handler navigated, hid the select or took it
+  // out. The pick is counted when the page left, or when the node it was
+  // made on still shows it, and the step says it was not read back.
+  if (back.navigated())
     return {
-      ok: false,
-      reason: "selectNotChanged",
-      note: `${name} could not be found again after picking ${said}, so its value is unknown and the step is not counted; run it again, and say so if it repeats`,
+      ...ok,
+      unconfirmed: `the page navigated when ${name} changed to ${said}, so the pick was not read back`,
     };
-  const now = await call(cdp, live, PICKED);
-  if (now !== labelOf(label))
+  let left: { connected: boolean; label: string | null };
+  try {
+    left = (await call(cdp, objectId, LEFT)) as typeof left;
+  } catch (error) {
     return {
-      ok: false,
-      reason: "selectNotChanged",
-      note: `${name} was set to ${said} and shows ${now === null ? "no option" : JSON.stringify(now)} after its change event: the page put it back, so the step did not happen; check what the page needs before it takes that option`,
+      ...ok,
+      unconfirmed: `${name} changed to ${said} and its page went away (${error instanceof Error ? error.message : String(error)}), so the pick was not read back`,
     };
-  return { ok: true, options: picked.labels, index: picked.index };
+  }
+  if (left.label !== want) return putBack(left.label);
+  return {
+    ...ok,
+    unconfirmed: left.connected
+      ? `${name} shows ${said} but was not found again after its change event (hidden, or moved), so it was read from the element picked`
+      : `${name} was taken out of the page after its change event; it showed ${said} when it went`,
+  };
 }
 
 /**
  * At most `OPTIONS_KEPT` labels: the first ones, or, when the pick lies past
- * them, the window that ends on it, so the card always has its picked row.
+ * them, the window that ends on it, so the card always has its picked row;
+ * `picked` is that row's index in `options`.
  */
-export function optionsWindow(labels: string[], index: number): string[] {
+export function optionsWindow(
+  labels: string[],
+  index: number,
+): { options: string[]; picked: number } {
   if (labels.length <= OPTIONS_KEPT || index < OPTIONS_KEPT)
-    return labels.slice(0, OPTIONS_KEPT);
-  return labels.slice(index - OPTIONS_KEPT + 1, index + 1);
+    return { options: labels.slice(0, OPTIONS_KEPT), picked: index };
+  return {
+    options: labels.slice(index - OPTIONS_KEPT + 1, index + 1),
+    picked: OPTIONS_KEPT - 1,
+  };
 }

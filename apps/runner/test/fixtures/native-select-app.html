@@ -45,6 +45,15 @@
       <select id="colour" size="3"><option>Red</option><option>Green</option><option>Blue</option></select>
     </label>
     <div>Team size <span id="shadow-host"></span></div>
+    <!-- A select no person could open, itself or by its fieldset. -->
+    <label>Locked <select id="locked" disabled><option>Free</option><option>Team</option></select></label>
+    <fieldset disabled><label>Fenced <select id="fenced"><option>Free</option><option>Team</option></select></label></fieldset>
+    <!-- Change handlers that alert, hide the select, take it out, or leave
+         the page (a jump menu, to a page with no #jump). -->
+    <label>Notify <select id="alerting"><option>Free</option><option>Team</option></select></label>
+    <label>Hides <select id="hides"><option>Free</option><option>Team</option></select></label>
+    <label>Removes <select id="removes"><option>Free</option><option>Team</option></select></label>
+    <label>Go to <select id="jump"><option>Here</option><option>Report</option></select></label>
     <pre id="log"></pre>
     <script>
       const plan = document.getElementById("plan");
@@ -71,6 +80,12 @@
       };
       rebuild("rerender", true);
       rebuild("refuses", false);
+      const on = (id, handler) =>
+        document.getElementById(id).addEventListener("change", handler);
+      on("alerting", (e) => alert(`Plan: ${e.target.value}`));
+      on("hides", (e) => { e.target.style.display = "none"; });
+      on("removes", (e) => e.target.remove());
+      on("jump", () => { location.href = "new-tab-report.html?jumped"; });
       // A select inside an open shadow root. Its `change` does not cross the
       // root, so the root logs it itself.
       const root = document.getElementById("shadow-host").attachShadow({ mode: "open" });

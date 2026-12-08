@@ -1575,6 +1575,28 @@ describe("a typed field that does not hold its text", () => {
     expect(prVerdict(plain).clause).toBe("matches all 3 steps");
   });
 
+  it("the verdict line names a pick counted without its read-back", () => {
+    const args = typedInto("Northwind4800", true);
+    if (!("walk" in args)) throw new Error("the fixture is a walked run");
+    const why =
+      '#plan shows "Team" but was not found again after its change event (hidden, or moved), so it was read from the element picked';
+    const report = buildRunReport({
+      ...args,
+      steps: args.steps.map((s, i) =>
+        i === 1 ? { ...s, pickRead: { unconfirmed: why } } : s,
+      ),
+    });
+    // Premise: the run matches, so only the note can say it.
+    expect(report.verdict.kind).toBe("matches");
+    expect(report.steps[1]?.pickRead).toEqual({ unconfirmed: why });
+    expect(verdictLine(report)).toContain(
+      `Step 2's pick was not read back (pickRead): ${why}.`,
+    );
+    expect(prVerdict(report).clause).toBe("matches all 3 steps, with notes");
+    // Control: without it, nothing.
+    expect(verdictLine(buildRunReport(args))).not.toContain("pickRead");
+  });
+
   it("names the uncleared field on a run that stopped at a later step", () => {
     const args = typedInto("Northwind4800", true);
     if (!("walk" in args)) throw new Error("the fixture is a walked run");

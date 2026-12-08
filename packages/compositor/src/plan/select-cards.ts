@@ -21,6 +21,8 @@ export interface PlannedSelectHold {
   rect?: Rect;
   option: string;
   options: string[];
+  /** The picked row's index in `options`, as the walk recorded it. */
+  picked: number;
 }
 
 /** The holds a take's selects ask for: none for a take without any. */
@@ -34,6 +36,7 @@ export function planSelects(scene: SceneDocument): PlannedSelectHold[] {
             ...(a.rect === undefined ? {} : { rect: a.rect }),
             option: a.option,
             options: a.options,
+            picked: a.picked,
           },
         ]
       : [],

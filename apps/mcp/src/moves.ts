@@ -279,12 +279,13 @@ export const MOVES: Readonly<Record<string, string>> = {
     "useSelect",
   ),
   ...move(
-    "The `select` step did not pick: `detail` names the label and the select (no such option, a disabled or repeated one, a multi-select, or a page that put the old value back). Fix the step.",
+    "The `select` step did not pick: `detail` names the label and the select (no such option, a disabled or repeated one, a disabled or multi-select, or a page that put the old value back). Fix the step.",
     "selectNotChanged",
     "optionMissing",
     "optionDisabled",
     "optionAmbiguous",
     "selectMultiple",
+    "selectDisabled",
   ),
   ...move(
     "A step opened two or more tabs; the first played in the recorded tab and the next target is not on it. `detail` names the tabs. Make the step open one, or target the first's page.",

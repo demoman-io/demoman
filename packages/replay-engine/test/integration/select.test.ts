@@ -1,16 +1,18 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { SELECT_BEAT_MS } from "@demoman/compositor";
+import { madeFromOf, SELECT_BEAT_MS } from "@demoman/compositor";
+import type { SceneDocument } from "@demoman/scene-schema";
 import { BRANDING_DEFAULTS, type DemoScript } from "@demoman/scene-schema";
 import type { Page } from "playwright";
 import { describe, expect, it } from "vitest";
-import { runAuthored } from "../../src/index.js";
+import { runAuthored, runReplay } from "../../src/index.js";
 import {
   selectorPageAgent,
   withReplayBrowser,
 } from "../helpers/cdp-playwright";
 import { createNodeFrameEncoder } from "../helpers/frame-encoder-node";
 import { createMemoryFrameStore } from "../helpers/frame-store";
+import { scene } from "../helpers/replay-scene";
 
 /**
  * The `select` step against real Chromium, asserting what the PAGE holds
@@ -48,10 +50,13 @@ const clock = () => ({
 type Result = Awaited<ReturnType<typeof runAuthored>>;
 type Step = DemoScript["steps"][number];
 
+/** The fixture's event log; none on a page the run left it for. */
 const logOf = async (page: Page): Promise<string[]> =>
-  ((await page.locator("#log").textContent()) ?? "")
-    .split("\n")
-    .filter((l) => l !== "");
+  (await page.locator("#log").count()) === 0
+    ? ["(left the page)"]
+    : ((await page.locator("#log").textContent()) ?? "")
+        .split("\n")
+        .filter((l) => l !== "");
 
 const valueIn = (page: Page, id: string): Promise<string> =>
   page.locator(`#${id}`).inputValue();
@@ -87,6 +92,9 @@ async function runSelect(
       expect(await page.locator("#continue").isVisible()).toBe(false);
       expect(await logOf(page)).toEqual([]);
       await premise?.(page);
+      // The walk answers dialogs; without a listener Playwright dismisses
+      // them first (`dialogs.test.ts`).
+      page.on("dialog", () => undefined);
       const selectors: Record<string, string> = {};
       const store = createMemoryFrameStore();
       let n = 0;
@@ -161,7 +169,11 @@ async function runSelect(
             reason: result.reason,
             note: failedNote,
             log: await logOf(page),
-            plan: await valueIn(page, "plan"),
+            url: page.url(),
+            plan: await page
+              .locator("#plan")
+              .inputValue({ timeout: 500 })
+              .catch(() => "(no #plan)"),
           }),
         () => failedNote,
       );
@@ -202,6 +214,7 @@ describe("the select step, against a real page", () => {
           kind: "select",
           option: "Team",
           options: ["Free", "Team", "Enterprise"],
+          picked: 1,
           beatMs: SELECT_BEAT_MS,
         });
         // The select's box, which the card is drawn under.
@@ -246,6 +259,11 @@ describe("the select step, against a real page", () => {
         ).toEqual([true, false]);
         expect(result.reason, await said()).toBeNull();
         expect(await valueIn(page, "tier"), await said()).toBe("max");
+        // The card's row is the enabled one, not the first that says Max.
+        const action = result.document?.actions.at(-1);
+        expect(action?.kind === "select" && action.picked, await said()).toBe(
+          5,
+        );
       },
     );
   });
@@ -297,8 +315,99 @@ describe("the select step, against a real page", () => {
     );
   });
 
+  // Chrome fires neither event when a person re-picks the row already
+  // picked; nor does the step, and the read-back still confirms it.
+  it("re-picking the option already picked fires nothing, and counts", async () => {
+    await runSelect(
+      [{ do: "waitForLoad" }, pick("plan", "Free")],
+      async (result, page, said) => {
+        expect(result.reason, await said()).toBeNull();
+        expect(await valueIn(page, "plan"), await said()).toBe("Free");
+        expect(await logOf(page), await said()).toEqual([]);
+      },
+    );
+  });
+
+  it("keeps the dialog its change handler opened on the select, and the step", async () => {
+    await runSelect(
+      [{ do: "waitForLoad" }, pick("alerting", "Team")],
+      async (result, page, said) => {
+        expect(result.reason, await said()).toBeNull();
+        // Premise: the pick reached the page, whose handler alerts.
+        expect(await logOf(page), await said()).toContain(
+          "change alerting Team",
+        );
+        expect(await valueIn(page, "alerting"), await said()).toBe("Team");
+        const action = result.document?.actions.at(-1);
+        expect(action?.kind, await said()).toBe("select");
+        const want = [
+          expect.objectContaining({
+            kind: "alert",
+            message: "Plan: Team",
+            answer: "accept",
+          }),
+        ];
+        expect(
+          action?.kind === "select" && action.dialogs,
+          await said(),
+        ).toEqual(want);
+        expect(result.steps.at(-1)?.dialogs, await said()).toEqual(want);
+      },
+    );
+  });
+
+  // Not found again after the change: the node picked still shows the
+  // option, so the pick counts, and the step says it was not read back.
+  for (const [id, words] of [
+    ["hides", /#hides shows "Team" but was not found again/],
+    ["removes", /#removes was taken out of the page.*"Team"/],
+  ] as const) {
+    it(`counts a pick whose select the change ${id === "hides" ? "hid" : "took out"}, and says so`, async () => {
+      await runSelect(
+        [{ do: "waitForLoad" }, pick(id, "Team")],
+        async (result, page, said) => {
+          // Premise: the change reached the page, which then hid or removed
+          // the select.
+          expect(await logOf(page), await said()).toContain(
+            `change ${id} Team`,
+          );
+          expect(await page.locator(`#${id}`).isVisible(), await said()).toBe(
+            false,
+          );
+          expect(result.reason, await said()).toBeNull();
+          expect(result.outcome, await said()).toBe("complete");
+          expect(
+            result.steps.at(-1)?.pickRead?.unconfirmed,
+            await said(),
+          ).toMatch(words);
+        },
+      );
+    });
+  }
+
+  it("counts the pick of a jump menu whose change leaves the page", async () => {
+    await runSelect(
+      [{ do: "waitForLoad" }, pick("jump", "Report"), { do: "waitForLoad" }],
+      async (result, page, said) => {
+        // Premise: the change navigated, to a page with no #jump.
+        await page.waitForURL(/new-tab-report\.html\?jumped$/);
+        expect(await page.locator("#jump").count(), await said()).toBe(0);
+        expect(result.reason, await said()).toBeNull();
+        expect(result.outcome, await said()).toBe("complete");
+        expect(
+          result.document?.actions.some(
+            (a) => a.kind === "select" && a.option === "Report",
+          ),
+          await said(),
+        ).toBe(true);
+      },
+    );
+  });
+
   const refusals: Array<[string, Step, RegExp]> = [
     ["optionMissing", pick("plan", "Gold"), /#plan.*"Gold".*"Free"/],
+    ["selectDisabled", pick("locked", "Team"), /#locked.*disabled.*"Team"/],
+    ["selectDisabled", pick("fenced", "Team"), /#fenced.*disabled.*"Team"/],
     ["optionDisabled", pick("tier", "Legacy"), /"Legacy".*#tier/],
     [
       "optionAmbiguous",
@@ -308,7 +417,7 @@ describe("the select step, against a real page", () => {
     ["selectMultiple", pick("addons", "Support"), /#addons.*"Support"/],
   ];
   for (const [reason, step, note] of refusals) {
-    it(`stops ${reason}, naming the label and the select, and changes nothing`, async () => {
+    it(`stops ${reason} on #${(step as { on: { stableId: string } }).on.stableId}, naming the label and the select, and changes nothing`, async () => {
       const id = (step as { on: { stableId: string } }).on.stableId;
       await runSelect(
         [{ do: "waitForLoad" }, step],
@@ -324,7 +433,7 @@ describe("the select step, against a real page", () => {
           // Nothing picked where nothing was: the default, or none for the
           // multi-select.
           expect(held, await said()).toBe(
-            id === "addons" ? "" : id === "plan" ? "Free" : "basic",
+            id === "addons" ? "" : id === "tier" ? "basic" : "Free",
           );
         },
       );
@@ -352,6 +461,62 @@ describe("the select step, against a real page", () => {
         expect(result.reason, await said()).toBeNull();
         expect(await valueIn(page, "colour"), await said()).toBe("Green");
       },
+    );
+  });
+});
+
+describe("a re-recorded take's select", () => {
+  // A take whose list was read before the page changed: the re-record
+  // reads it afresh, as an authored run would.
+  it("keeps the labels and the picked row the page lists now", async () => {
+    const base = scene({ anchorIds: ["plan"] });
+    const [click] = base.actions;
+    if (click === undefined) throw new Error("premise: the take has an action");
+    const take = {
+      ...base,
+      meta: {
+        ...base.meta,
+        capture: { ...base.meta.capture, originUrl: PAGE_URL },
+      },
+      actions: [
+        {
+          id: click.id,
+          anchorId: click.anchorId,
+          timestamp: click.timestamp,
+          marker: "select:plan",
+          kind: "select",
+          option: "Team",
+          options: ["Stale", "Team"],
+          picked: 1,
+          beatMs: SELECT_BEAT_MS,
+        },
+      ],
+    } as SceneDocument;
+    await withReplayBrowser(
+      async ({ cdp, page }) => {
+        const store = createMemoryFrameStore();
+        const result = await runReplay(take, {
+          cdp,
+          page: selectorPageAgent(page, {}),
+          encoder: createNodeFrameEncoder(store, take.meta.id),
+          store,
+          clock: clock(),
+          mayReplay: true,
+          madeFrom: madeFromOf(take),
+        });
+        const said = JSON.stringify({
+          reason: result.reason,
+          action: take.actions[0],
+        });
+        expect(result.reason, said).toBeNull();
+        // Premise: the pick happened on the page.
+        expect(await valueIn(page, "plan"), said).toBe("Team");
+        expect(take.actions[0], said).toMatchObject({
+          options: ["Free", "Team", "Enterprise"],
+          picked: 1,
+        });
+      },
+      { url: PAGE_URL, readySelector: "#plan" },
     );
   });
 });

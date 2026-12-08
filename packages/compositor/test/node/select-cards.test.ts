@@ -10,9 +10,24 @@ import { readonlyScene } from "../fixtures/scene";
 const RECT = { x: 60, y: 200, width: 220, height: 32 };
 const OPTIONS = ["Draft", "Sent", "Paid"];
 
+const DIALOG = {
+  kind: "alert" as const,
+  host: "app.test",
+  message: "Sent: the invoice is locked",
+  answer: "accept" as const,
+  by: "default" as const,
+  beatMs: 1500,
+};
+
 /** The fixture with act-3 (its click at 9000) turned into a select of "Sent". */
 function withSelect(
-  fields: { rect?: typeof RECT; beatMs?: number } = { rect: RECT },
+  fields: {
+    rect?: typeof RECT;
+    beatMs?: number;
+    picked?: number;
+    options?: string[];
+    dialogs?: (typeof DIALOG)[];
+  } = { rect: RECT },
 ): SceneDocument {
   const scene = readonlyScene();
   return {
@@ -26,9 +41,13 @@ function withSelect(
             marker: "select:a-checkout",
             kind: "select" as const,
             option: "Sent",
-            options: OPTIONS,
+            options: fields.options ?? OPTIONS,
+            picked: fields.picked ?? 1,
             beatMs: fields.beatMs ?? SELECT_BEAT_MS,
             ...(fields.rect === undefined ? {} : { rect: fields.rect }),
+            ...(fields.dialogs === undefined
+              ? {}
+              : { dialogs: fields.dialogs }),
           }
         : a,
     ),
@@ -63,6 +82,7 @@ describe("select holds", () => {
         rect: RECT,
         option: "Sent",
         options: OPTIONS,
+        picked: 1,
       },
     ]);
     const base = buildTimeline(planScene(readonlyScene()), bundle);
@@ -86,6 +106,7 @@ describe("select holds", () => {
         rect: RECT,
         option: "Sent",
         options: OPTIONS,
+        picked: 1,
       },
     ]);
   });
@@ -118,6 +139,73 @@ describe("select holds", () => {
         note: expect.stringMatching(/no box .*"Sent"/),
       },
     ]);
+  });
+
+  it("a dialog the select's change opened is held and drawn after its card", () => {
+    const bundle = proceduralBundle();
+    const marker = bundle.markers.find((m) => m.actionId === "act-3");
+    expect(marker, "premise: act-3 has a marker").toBeDefined();
+    const scene = withSelect({ rect: RECT, dialogs: [DIALOG] });
+    const resolved = resolvePlan(planScene(scene), bundle, scene);
+    const holds = resolved.timeline.segments.filter((s) => s.kind === "hold");
+    // Both beats stand at the press: the list, then what the change opened.
+    expect(holds.map((h) => h.outEndMs - h.outStartMs)).toEqual([
+      SELECT_BEAT_MS,
+      DIALOG.beatMs,
+    ]);
+    expect(holds.every((h) => h.srcStartMs === marker?.sourceTimeMs)).toBe(
+      true,
+    );
+    const [select] = resolved.selectCards;
+    const [dialog] = resolved.dialogCards;
+    expect(select?.range).toEqual({
+      startMs: holds[0]?.outStartMs,
+      endMs: holds[0]?.outEndMs,
+    });
+    expect(dialog?.range).toEqual({
+      startMs: holds[1]?.outStartMs,
+      endMs: holds[1]?.outEndMs,
+    });
+    expect(dialog?.card.message).toBe(DIALOG.message);
+    // The two never overlap: the dialog starts where the list ends.
+    expect(dialog?.range.startMs).toBe(select?.range.endMs);
+  });
+
+  it("draws the picked row from `picked`, so a twin label is never guessed", () => {
+    const bundle = proceduralBundle();
+    // A disabled "Sent" first, the enabled one picked at index 2.
+    const options = ["Draft", "Sent", "Sent", "Paid"];
+    const scene = withSelect({ rect: RECT, options, picked: 2 });
+    // Premise: the label is at two rows, and `indexOf` finds the other.
+    expect(options.indexOf("Sent")).toBe(1);
+    const resolved = resolvePlan(planScene(scene), bundle, scene);
+    expect(resolved.selectCards[0]?.picked).toBe(2);
+  });
+
+  it("a pick that is not its row in `options` draws no card and says why", () => {
+    const bundle = proceduralBundle();
+    for (const fields of [
+      { options: [], picked: 0 },
+      { options: OPTIONS, picked: 7 },
+      { options: OPTIONS, picked: 0 },
+    ]) {
+      const scene = withSelect({ rect: RECT, ...fields });
+      const resolved = resolvePlan(planScene(scene), bundle, scene);
+      const said = JSON.stringify(fields);
+      // The hold stays, as with no rect.
+      expect(
+        resolved.timeline.segments.filter((s) => s.kind === "hold"),
+        said,
+      ).toHaveLength(1);
+      expect(resolved.selectCards, said).toEqual([]);
+      expect(resolved.clampedRanges, said).toEqual([
+        {
+          id: "act-3",
+          kind: "selectCard",
+          note: expect.stringMatching(/"Sent"/),
+        },
+      ]);
+    }
   });
 
   it("a select on a removed step is not held", () => {

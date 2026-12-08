@@ -887,6 +887,7 @@ const PICK_STOPS = new Set<ReplayStopReason>([
   "optionDisabled",
   "optionAmbiguous",
   "selectMultiple",
+  "selectDisabled",
   "unperformableStep",
   "twoTabsOpened",
 ]);

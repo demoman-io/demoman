@@ -286,6 +286,60 @@ describe("a step that opens a new tab", () => {
     );
   });
 
+  it("two tabs from one step: a wait for a target on neither stops twoTabsOpened, not waitTimeout", async () => {
+    await runTabs(
+      OPENER_URL,
+      "#two",
+      [
+        { do: "waitForLoad" },
+        { do: "click", on: { stableId: "two" } },
+        { do: "waitFor", on: { stableId: "pay" }, until: "visible" },
+      ],
+      async (result, page) => {
+        const said = await evidence(result, page);
+        // The premise: the run is on the first tab's page, and the wait's
+        // last look found its target nowhere there.
+        expect(page.url(), said).toBe(`${REPORT_URL}?analytics`);
+        expect(result.tabs?.length, said).toBe(2);
+        expect(result.steps.at(-1)?.waitSaw, said).toBe("absent");
+        expect(result.reason, said).toBe("twoTabsOpened");
+        expect(result.note, said).toContain(REPORT_URL);
+        expect(result.note, said).toContain(OPENER_URL);
+      },
+      ["pay"],
+    );
+  });
+
+  it("a tab whose address is a download is listed, not followed, and the run goes on", async () => {
+    await runTabs(
+      OPENER_URL,
+      "#export",
+      [
+        { do: "waitForLoad" },
+        { do: "click", on: { stableId: "export" } },
+        { do: "click", on: { stableId: "stay" } },
+      ],
+      async (result, page) => {
+        const said = await evidence(result, page);
+        expect(result.reason, said).toBeNull();
+        // The recorded tab stayed on the page that clicked, and the click
+        // after it happened there.
+        expect(page.url(), said).toBe(OPENER_URL);
+        expect(result.completed, said).toBe(3);
+        expect(result.tabs, said).toEqual([
+          {
+            actionId: result.steps.find((s) => s.index === 1)?.actionId,
+            url: fixture("export.csv"),
+            playedInPlace: false,
+            notFollowed: expect.stringMatching(
+              /export\.csv did not open as a page \(a download/,
+            ),
+          },
+        ]);
+      },
+    );
+  });
+
   it("after a two-tab step, a target found on the played page ends it: a later missing one keeps unresolvedAnchor", async () => {
     await runTabs(
       OPENER_URL,
@@ -415,6 +469,41 @@ describe("a re-recorded take, whose walk finds each target itself", () => {
       expect(result.reason, said).toBe("twoTabsOpened");
       expect(result.note, said).toContain("a step opened 2 tabs at once");
     });
+  });
+
+  it("a wait for a target missing after a two-tab step stops twoTabsOpened", async () => {
+    const doc = take(["two", "pay"]);
+    const [click, wait] = doc.actions;
+    if (click === undefined || wait === undefined)
+      throw new Error("premise: the take has two actions");
+    await rerecord(
+      {
+        ...doc,
+        actions: [
+          click,
+          {
+            id: wait.id,
+            anchorId: wait.anchorId,
+            timestamp: wait.timestamp,
+            marker: `waitFor:${wait.anchorId}`,
+            kind: "waitFor",
+            condition: "visible",
+          },
+        ],
+      },
+      async (result, page) => {
+        const said = await evidence(result, page);
+        // The premise: the click opened both tabs, played the first, and
+        // the run waited on its page.
+        expect(
+          result.tabs?.map((t) => t.playedInPlace),
+          said,
+        ).toEqual([true, false]);
+        expect(page.url(), said).toBe(`${REPORT_URL}?analytics`);
+        expect(result.reason, said).toBe("twoTabsOpened");
+        expect(result.note, said).toContain("a step opened 2 tabs at once");
+      },
+    );
   });
 
   it("one found on the played page first keeps a later miss unresolvedAnchor", async () => {

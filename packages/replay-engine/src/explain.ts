@@ -104,10 +104,10 @@ export const REASON_TEXT: Record<ReplayStopReason, string> = {
     "a drag's two ends landed on the same point once measured, which is a click, not a drag, so it was not begun; give the drag's end another target, spot or offset",
   useSelect:
     'the step clicks a native dropdown or one of its options, whose open list no video shows, so it stopped — pick from it with a select step instead: `{ "do": "select", "on": <the select>, "option": "<label>" }`',
-  // The five below name the label and the select in the run's own note
+  // The six below name the label and the select in the run's own note
   // (`stopped.detail`, from `select.ts`); these say what to do about it.
   selectNotChanged:
-    "the select step set its option and the select did not keep it — the page put its old value back, or the select could not be found again to read — so the step did not happen; check what the page needs before it takes that option",
+    "the select step set its option and the select did not keep it — the page put its old value back — so the step did not happen; check what the page needs before it takes that option",
   optionMissing:
     "the select has no option with the label the step names — use the label exactly as the page shows it in the list",
   optionDisabled:
@@ -116,6 +116,8 @@ export const REASON_TEXT: Record<ReplayStopReason, string> = {
     "more than one option in the select has the label the step names, so the run would be guessing which to pick — the detail names both values; the page's labels need telling apart",
   selectMultiple:
     "the select step's target is a multi-select, and a select step picks one option — click each option instead",
+  selectDisabled:
+    "the select the step picks from is disabled (itself, or in a disabled fieldset), so a person could not open it — do what enables it first",
   // The tabs are named in the run's own note (`stopped.detail`, walk.ts).
   twoTabsOpened:
     "a step opened two or more tabs at once; the first played in the recorded tab, and a later step's target is not on its page — it may be on a tab the run did not follow; make the step open one tab, or target the page the first one shows",

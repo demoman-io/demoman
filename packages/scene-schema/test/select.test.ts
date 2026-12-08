@@ -38,6 +38,7 @@ const takeWithSelect = (over: Record<string, unknown> = {}) => {
     kind: "select",
     option: "Team",
     options: ["Free", "Team", "Enterprise"],
+    picked: 1,
     beatMs: 1200,
     ...over,
   };
@@ -84,9 +85,30 @@ describe("a take's select action", () => {
     expect(r.success, JSON.stringify(r.error?.issues)).toBe(true);
   });
 
-  it("refuses more than 50 options and a beat of 0", () => {
+  it("keeps the dialogs its change handler opened", () => {
+    const dialog = {
+      kind: "alert",
+      host: "app.test",
+      message: "Plan changed",
+      answer: "accept",
+      by: "default",
+      beatMs: 1500,
+    };
+    const { raw, id } = takeWithSelect({ dialogs: [dialog] });
+    const doc = SceneDocumentSchema.parse({ ...raw, schemaVersion: 18 });
+    const action = doc.actions.find((a) => a.id === id);
+    expect(action?.kind === "select" && action.dialogs).toEqual([dialog]);
+  });
+
+  it("refuses more than 50 options, a beat of 0, and a picked row that is no index", () => {
     const many = Array.from({ length: 51 }, (_, i) => `o${i}`);
-    for (const over of [{ options: many }, { beatMs: 0 }]) {
+    for (const over of [
+      { options: many },
+      { beatMs: 0 },
+      { picked: -1 },
+      { picked: 0.5 },
+      { picked: undefined },
+    ]) {
       const { raw } = takeWithSelect(over);
       expect(
         SceneDocumentSchema.safeParse({ ...raw, schemaVersion: 18 }).success,

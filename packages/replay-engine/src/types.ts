@@ -409,8 +409,9 @@ export type ReplayStopReason =
   | "useSelect"
   /**
    * A `select` step that set the option and fired `change`, and the select
-   * read back afterwards does not show it: the page put it back, or the
-   * select could not be found again to read.
+   * read back afterwards does not show it: the page put it back. A select
+   * not found again is counted when the page navigated or the node picked
+   * still shows the option (`select.ts`), and stops here otherwise.
    */
   | "selectNotChanged"
   /** A `select` step's label is no option of the select. */
@@ -421,6 +422,9 @@ export type ReplayStopReason =
   | "optionAmbiguous"
   /** A `select` step on a multi-select, which it cannot pick one option of. */
   | "selectMultiple"
+  /** A `select` step on a disabled select (or one in a disabled fieldset),
+   *  which a person could not open. */
+  | "selectDisabled"
   /**
    * A step opened two or more tabs at once, the first was played in the
    * recorded tab, and a later step's target is not on its page: it may be

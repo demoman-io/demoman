@@ -129,6 +129,7 @@ import {
 import {
   isNativeDropdown,
   optionsWindow,
+  type PickReadBack,
   pickOption,
   type SelectOutcome,
 } from "./select.js";
@@ -278,8 +279,8 @@ export interface WalkStep {
    * does not stop: an app that stopped asking is not a broken take.
    */
   recordedDialog?: DialogIntent;
-  /** After a click, type or press: every dialog it opened, as answered, and
-   *  `[]` when it opened none. Called again, with all of them, when the step
+  /** After a click, type, press or select: every dialog it opened, as
+   *  answered, and `[]` when it opened none. Called again, with all of them, when the step
    *  is disarmed: a dialog can open after the verb. */
   onDialog?(records: DialogRecord[]): void;
   /** After a verb that opened a new tab whose page the walk then played in
@@ -287,10 +288,16 @@ export interface WalkStep {
   onTabPlayed?(): void;
   /**
    * After a `select` whose pick the select kept: the labels it listed, at
-   * most `OPTIONS_KEPT` around the pick (`optionsWindow`), for the take's
-   * card. Not called for a pick that stopped the run.
+   * most `OPTIONS_KEPT` around the pick (`optionsWindow`), with the picked
+   * row's index in them, for the take's card; and `unconfirmed`, why it was
+   * counted without a read-back (`pickOption`). Not called for a pick that
+   * stopped the run.
    */
-  onPicked?(options: string[]): void;
+  onPicked?(pick: {
+    options: string[];
+    picked: number;
+    unconfirmed?: string;
+  }): void;
   /**
    * A re-shoot's recorded interval from the previous step's marker to this
    * one's, in ms — `to.timestamp - from.timestamp`, the number `planScene`
@@ -332,8 +339,7 @@ export interface WalkStep {
 }
 
 /** A `select`'s way back to the walk: see `pickFor`. */
-interface PickPort {
-  relocate(): Promise<string | null>;
+interface PickPort extends PickReadBack {
   done(outcome: SelectOutcome): void;
 }
 
@@ -1356,6 +1362,9 @@ export async function runWalk(
    *  before then is said as these (`twoTabsOpened`), and one found ends it,
    *  so a later step's own failure keeps its own reason. */
   let twoTabsWaiting: string[] | null = null;
+  /** A wait that timed out with its target nowhere on the page: after a
+   *  two-tab step, that target may be on the tab not followed. */
+  let waitedForAbsent = false;
 
   /**
    * The emulated viewport, asserted onto the page.
@@ -3626,9 +3635,13 @@ export async function runWalk(
   const pickFor = (step: WalkStep): PickPort | undefined => {
     picked = null;
     if (step.action.kind !== "select") return undefined;
+    const navs = navigationsSeen;
+    const commits = documentsCommitted;
     return {
       relocate: async () =>
         (await locate(step.target)).handle?.objectId ?? null,
+      navigated: () =>
+        navigationsSeen !== navs || documentsCommitted !== commits,
       done: (outcome) => {
         picked = outcome;
       },
@@ -3646,7 +3659,12 @@ export async function runWalk(
     picked = null;
     if (outcome === null) throw new Error("the walk's select left no pick");
     if (outcome.ok) {
-      step.onPicked?.(optionsWindow(outcome.options, outcome.index));
+      step.onPicked?.({
+        ...optionsWindow(outcome.options, outcome.index),
+        ...(outcome.unconfirmed === undefined
+          ? {}
+          : { unconfirmed: outcome.unconfirmed }),
+      });
       return false;
     }
     reason = outcome.reason;
@@ -3713,8 +3731,8 @@ export async function runWalk(
     lastCompletedActionId = armed.lastCompletedActionId;
     return true;
   };
-  /** Before a click, type or press: ends the step armed before it, and arms
-   *  this one. True when what the earlier step opened stops the run. */
+  /** Before a click, type, press or select: ends the step armed before it,
+   *  and arms this one. True when what the earlier step opened stops the run. */
   const armDialogs = (step: WalkStep, actionId: string): boolean => {
     if (dialogsSettled()) return true;
     dialogs.arm(actionId, step.dialog ?? step.recordedDialog);
@@ -3748,12 +3766,14 @@ export async function runWalk(
     // its own to play: listed, not followed.
     if (!/^(https?|file):/.test(first.url)) return false;
     let refused: string | null = null;
+    let download = false;
     const commits = documentsCommitted;
     let newDocument = false;
     try {
       const answer = await cdp.send("Page.navigate", { url: first.url });
       if (typeof answer.errorText === "string" && answer.errorText !== "")
         refused = answer.errorText;
+      download = answer.isDownload === true;
       // Only a new document has a loader; an address within this one does not.
       newDocument = answer.loaderId !== undefined;
     } catch (error) {
@@ -3779,6 +3799,14 @@ export async function runWalk(
             : held.owing() || (await documentLoading())))
       )
         await clock.sleep(held === undefined ? 50 : frameMs);
+      return false;
+    }
+    // Chrome answers a download (`isDownload`, measured 2026-12-07 for a
+    // .csv and a .zip) or a page with nothing to show with ERR_ABORTED, and
+    // the tab stays where it was: as a person's would, the run goes on
+    // there, and the report says the tab was not followed.
+    if (download || refused === "net::ERR_ABORTED") {
+      first.notFollowed = `${pageOf(first.url)} did not open as a page (a download, or nothing to show), so the run stayed on this one`;
       return false;
     }
     reason = "portFailure";
@@ -3960,6 +3988,7 @@ export async function runWalk(
               const [found] = await page.resolve([step.target]);
               const saw = found === undefined ? undefined : waitSawOf(found);
               if (saw !== undefined) step.onWaitTimedOut?.(saw);
+              waitedForAbsent = saw === "absent";
             } catch {
               // Said by absence: no `waitSaw`, so the stop keeps its generic
               // `waitTimeout` sentence rather than claim what was not seen.
@@ -4489,9 +4518,12 @@ export async function runWalk(
       }
       if (zoomedClick) lastHeldUntil = lastZoom?.arrivalMs ?? null;
       await stepStill(step.action.id);
-      // A click or a type's click keeps what it opens; a press is armed above.
+      // A click, a type's click or a select's change handler keeps what it
+      // opens; a press is armed above.
       if (
-        (step.action.kind === "click" || step.action.kind === "type") &&
+        (step.action.kind === "click" ||
+          step.action.kind === "type" ||
+          step.action.kind === "select") &&
         armDialogs(step, step.action.id)
       )
         break;
@@ -4988,11 +5020,16 @@ export async function runWalk(
     failureNote = heldFailed.message;
   }
 
-  // A target not found before any resolved on the page a two-tab step
-  // played may be on a tab the run did not follow: that is the cause said.
+  // A target not found (or waited for in vain, absent) before any resolved
+  // on the page a two-tab step played may be on a tab the run did not
+  // follow: that is the cause said.
   // An authored run's own capture stop reads the same note (`authored.ts`).
   const twoTabs = twoTabsWaiting === null ? null : twoTabsNote(twoTabsWaiting);
-  if (reason === "unresolvedAnchor" && twoTabs !== null) {
+  if (
+    (reason === "unresolvedAnchor" ||
+      (reason === "waitTimeout" && waitedForAbsent)) &&
+    twoTabs !== null
+  ) {
     reason = "twoTabsOpened";
     failureNote = failureNote === null ? twoTabs : `${twoTabs}; ${failureNote}`;
   }
@@ -5247,7 +5284,7 @@ async function performVerb(
       // page instead (`select.ts`).
       if (pick === undefined)
         throw new Error("performVerb: a select needs its read-back");
-      pick.done(await pickOption(cdp, objectId, action.option, pick.relocate));
+      pick.done(await pickOption(cdp, objectId, action.option, pick));
       return null;
     default: {
       const unknown: never = action;

@@ -219,6 +219,7 @@ const SCRIPT_STOPS: Record<ReplayStopReason, boolean> = {
   optionDisabled: true,
   optionAmbiguous: true,
   selectMultiple: true,
+  selectDisabled: true,
   twoTabsOpened: true,
   dialogNotOpened: true,
   dialogAnswerUnfit: true,

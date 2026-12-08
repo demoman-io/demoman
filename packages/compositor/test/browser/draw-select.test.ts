@@ -31,6 +31,7 @@ const select: SelectCard = {
   rect: { x: 300, y: 200, width: 220, height: 32 },
   option: "Paid",
   options: OPTIONS,
+  picked: 2,
 };
 
 /** The page's colour: not white, so the panel's white tells apart from it. */
@@ -168,6 +169,24 @@ describe("drawSelectCard", () => {
     expect(ink, "ink in an unpicked row's check column").toBe(0);
   });
 
+  it("ticks the recorded row of two that share a label", () => {
+    // A disabled "Paid" twin before the one picked, at index 3.
+    const twins = ["Draft", "Paid", "Sent", "Paid"];
+    // Premise: searching for the label finds the other row.
+    expect(twins.indexOf("Paid")).toBe(1);
+    const layout = selectCardLayout(
+      { ...select, options: twins, picked: 3 },
+      PAGE_RECT,
+      1,
+    );
+    expect(layout.rows.map((r) => r.picked)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
   it("is at least 120 CSS px wide under a narrow select", () => {
     const { layout } = draw({
       ...select,
@@ -179,13 +198,23 @@ describe("drawSelectCard", () => {
 
   it("shows at most 12 rows, the 12 around the picked one", () => {
     const many = Array.from({ length: 40 }, (_, i) => `Option ${i + 1}`);
-    const { layout } = draw({ ...select, options: many, option: "Option 30" });
+    const { layout } = draw({
+      ...select,
+      options: many,
+      option: "Option 30",
+      picked: 29,
+    });
     expect(layout.rows).toHaveLength(12);
     const labels = layout.rows.map((r) => r.label);
     expect(labels).toContain("Option 30");
     expect(labels[0]).toBe("Option 24");
     // At the end of the list, the last 12.
-    const end = draw({ ...select, options: many, option: "Option 40" });
+    const end = draw({
+      ...select,
+      options: many,
+      option: "Option 40",
+      picked: 39,
+    });
     expect(end.layout.rows.map((r) => r.label)[11]).toBe("Option 40");
     expect(end.layout.rows).toHaveLength(12);
   });
@@ -245,6 +274,7 @@ describe("renderFrame's select card", () => {
               kind: "select" as const,
               option: select.option,
               options: select.options,
+              picked: select.picked,
               beatMs: SELECT_BEAT_MS,
               rect: select.rect,
             }

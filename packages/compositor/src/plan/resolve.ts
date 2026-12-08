@@ -81,6 +81,8 @@ export interface ResolvedSelectCard {
   rect: Rect;
   option: string;
   options: string[];
+  /** The picked row's index in `options`. */
+  picked: number;
 }
 
 export interface ResolvedPlan {
@@ -1139,7 +1141,8 @@ export function resolvePlan(
   });
 
   // Each card over its own hold segment: the first hold standing at its
-  // marker, since `holdInstants` places dialog holds before any other.
+  // marker, since `holdInstants` places card holds before any other, a
+  // select's before a dialog's.
   // None when the bundle has no marker for the step or a cut took the
   // instant out, as `holdInstants` drops the hold itself then.
   const holdStartMs = (actionId: string): number | undefined => {
@@ -1157,7 +1160,11 @@ export function resolvePlan(
     (hold) => {
       const outStartMs = holdStartMs(hold.actionId);
       if (outStartMs === undefined) return [];
-      let startMs = outStartMs;
+      // After the list of a select whose change opened it.
+      let startMs =
+        outStartMs +
+        (plan.selects?.find((s) => s.actionId === hold.actionId)?.durationMs ??
+          0);
       return hold.cards.map((card) => {
         const range = { startMs, endMs: startMs + card.beatMs };
         startMs = range.endMs;
@@ -1166,20 +1173,26 @@ export function resolvePlan(
     },
   );
   const selectCards: ResolvedSelectCard[] = (plan.selects ?? []).flatMap(
-    ({ actionId, durationMs, rect, option, options }) => {
+    ({ actionId, durationMs, rect, option, options, picked }) => {
       const startMs = holdStartMs(actionId);
       if (startMs === undefined) return [];
-      if (rect === undefined) {
-        // The hold is the walk's record and stays; only the card is lost.
+      // The hold is the walk's record and stays; only the card is lost.
+      const lost =
+        rect === undefined
+          ? `The run measured no box for the select that picked "${option}"`
+          : options[picked] !== option
+            ? `The take's list for the select that picked "${option}" does not hold it at row ${picked + 1} of ${options.length}`
+            : null;
+      if (lost !== null || rect === undefined) {
         clampedRanges.push({
           id: actionId,
           kind: "selectCard",
-          note: `The run measured no box for the select that picked "${option}", so its list is not drawn: the video holds on the page for that beat without it.`,
+          note: `${lost}, so its list is not drawn: the video holds on the page for that beat without it.`,
         });
         return [];
       }
       const range = { startMs, endMs: startMs + durationMs };
-      return [{ actionId, range, rect, option, options }];
+      return [{ actionId, range, rect, option, options, picked }];
     },
   );
 

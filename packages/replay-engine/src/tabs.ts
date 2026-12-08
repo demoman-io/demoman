@@ -18,11 +18,13 @@ import type { CdpSession } from "./types.js";
 
 /** A tab the run saw open: the action it opened during, or null for one
  *  that opened with no step acting (a timer, a page load); whether the walk
- *  played it in the recorded tab. */
+ *  played it in the recorded tab; and, for a step's first tab the walk tried
+ *  and did not follow, why. */
 export interface OpenedTab {
   actionId: string | null;
   url: string;
   playedInPlace: boolean;
+  notFollowed?: string;
 }
 
 export interface TabWatcher {

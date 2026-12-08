@@ -37,6 +37,9 @@ export interface SelectCard {
   rect: Rect;
   option: string;
   options: string[];
+  /** The picked row's index in `options`: recorded, never searched for,
+   *  since two rows can share a label. */
+  picked: number;
 }
 
 export interface SelectCardLayout {
@@ -58,7 +61,7 @@ export function selectCardLayout(
 ): SelectCardLayout {
   const c = SELECT_CARD;
   const s = cssScale;
-  const picked = card.options.indexOf(card.option);
+  const picked = card.picked;
   // A longer list shows the rows around the pick, as Chrome's scrolls to it.
   const first = Math.max(
     0,

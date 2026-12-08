@@ -451,6 +451,7 @@ describe("resolvePlan", () => {
               kind: "select" as const,
               option: "Team",
               options: ["Free", "Team"],
+              picked: 1,
               beatMs: 1200,
             } as ReturnType<typeof readonlyScene>["actions"][number])
           : a,

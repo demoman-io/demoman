@@ -120,8 +120,9 @@ describe("verdictLine", () => {
     const played = reportOf([
       { actionId: "a2", url: REPORT, playedInPlace: true },
     ]);
+    // Said of the step, not a link: a button's `window.open` plays too.
     expect(verdictLine(played)).toMatch(
-      /\. A link opened a new tab; it played in this one\./,
+      /\. A step opened a new tab; it played in this one\./,
     );
     // A page that opens a tab is news for a pull request too; the control:
     // a run with none has nothing more to say there.
@@ -135,6 +136,39 @@ describe("verdictLine", () => {
       /\. A page opened a tab that was not followed\./,
     );
     expect(verdictLine(unowned)).not.toContain("played in this one");
+  });
+
+  it("says why a step's tab was not followed, and carries it on the tab", () => {
+    // Red if `notFollowed` is dropped by `tabsOf` or left out of the clause.
+    const why =
+      "https://app.example.com/export.csv did not open as a page (a download, or nothing to show), so the run stayed on this one";
+    const report = reportOf([
+      {
+        actionId: "a2",
+        url: `${REPORT}/export.csv`,
+        playedInPlace: false,
+        notFollowed: why,
+      },
+    ]);
+    expect(report.tabs).toEqual([
+      {
+        step: 2,
+        url: `${REPORT}/export.csv`,
+        playedInPlace: false,
+        notFollowed: why,
+      },
+    ]);
+    expect(verdictLine(report)).toContain(
+      ` A page opened a tab that was not followed: ${why}.`,
+    );
+    // Control: a tab with no reason has none in the line or the record.
+    const bare = reportOf([
+      { actionId: null, url: REPORT, playedInPlace: false },
+    ]);
+    expect(bare.tabs?.[0]).not.toHaveProperty("notFollowed");
+    expect(verdictLine(bare)).toContain(
+      " A page opened a tab that was not followed.",
+    );
   });
 
   it("says nothing about tabs when none opened", () => {

@@ -373,11 +373,12 @@ function holdInstants(
   const markerAt = new Map(
     bundle.markers.map((m) => [m.actionId, m.sourceTimeMs]),
   );
-  // Card holds (a dialog's, a select's) first: the sort below is stable, so
-  // at an instant shared with an authored hold the card's is the first hold
-  // segment there, which is where `resolvePlan` looks for its card. A step
-  // carries one or the other, never both.
-  const cardHolds = [...(plan.dialogs ?? []), ...(plan.selects ?? [])].map(
+  // Card holds (a select's, a dialog's) first: the sort below is stable, so
+  // at an instant shared with an authored hold the cards' are the first hold
+  // segments there, which is where `resolvePlan` looks for them. A select
+  // whose change opened a dialog carries both: its list first, as the press
+  // shows it, then the dialog (`resolvePlan` starts that card after it).
+  const cardHolds = [...(plan.selects ?? []), ...(plan.dialogs ?? [])].map(
     (d) => ({
       actionId: d.actionId,
       offsetMs: 0,
