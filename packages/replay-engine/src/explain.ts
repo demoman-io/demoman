@@ -116,6 +116,9 @@ export const REASON_TEXT: Record<ReplayStopReason, string> = {
     "more than one option in the select has the label the step names, so the run would be guessing which to pick — the detail names both values; the page's labels need telling apart",
   selectMultiple:
     "the select step's target is a multi-select, and a select step picks one option — click each option instead",
+  // The tabs are named in the run's own note (`stopped.detail`, walk.ts).
+  twoTabsOpened:
+    "a step opened two or more tabs at once; the first played in the recorded tab, and a later step's target is not on its page — it may be on a tab the run did not follow; make the step open one tab, or target the page the first one shows",
   waitTimeout: `what the step waited for (an element to show or hide, or the page to load) did not happen within ${WAIT_TIMEOUT_MS / 1000} s — check the target, or what the step before it does`,
   occlusionTimeout:
     "the render window stayed covered, so the frames would not have been usable — leave the window uncovered while it runs, then run it again",

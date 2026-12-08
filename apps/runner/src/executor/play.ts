@@ -48,6 +48,7 @@ import {
   MOTION_DEFAULTS,
   type SceneBranding,
 } from "@demoman/scene-schema";
+import type { Page } from "playwright";
 import { createHeadlessPageAgent } from "../page-agent.js";
 import { watchNavigation } from "../replay.js";
 import type { Stage } from "./browser.js";
@@ -560,7 +561,7 @@ export async function playOnStage(
   let landingNote: RunReport["landing"];
   let arrival: Arrival = null;
 
-  const navigation = watchNavigation(launched.cdp);
+  const navigation = watchNavigation(launched.cdp, script.target);
   const cdp = navigation.cdp;
   // `createNavigatingGuard`, NEVER a bare `createOcclusionGuard`: the
   // navigation rides `install()` (see `replay.ts`'s `replayPhase`).
@@ -637,6 +638,25 @@ export async function playOnStage(
   // only while it walks.
   const leaveToEngine = () => {};
   page.on("dialog", leaveToEngine);
+  // A tab the page opens plays in this one (the walk navigates there,
+  // `tabs.ts`) and the report lists it; the tab itself is closed as it
+  // appears, so the browser holds the recorded page alone and that page
+  // stays in front, painting. Said in the log either way.
+  const closeOpened = (opened: Page): void => {
+    if (opened === page) return;
+    const url = scrubUrl(opened.url());
+    opened
+      .close()
+      .then(() => page.bringToFront())
+      .then(
+        () => log(`closed a tab the page opened (${url}); the report lists it`),
+        (error: unknown) =>
+          log(
+            `a tab the page opened (${url}) could not be closed, or the recorded page brought back in front (${messageOf(error)})`,
+          ),
+      );
+  };
+  launched.context.on("page", closeOpened);
   try {
     authored = await runAuthored(script, {
       cdp,
@@ -707,6 +727,7 @@ export async function playOnStage(
   } finally {
     // Whatever the walk did, the watch's listeners leave with it.
     page.off("dialog", leaveToEngine);
+    launched.context.off("page", closeOpened);
     prepared.held?.network.stop();
   }
   options.mark?.("walk");
@@ -858,7 +879,8 @@ const notFound = (result: AuthoredResult): boolean =>
 
 /** A `select` step's stops, whose walk note names the label, the select
  *  and the move (`select.ts`); `unperformableStep` only with a note, which
- *  the walk writes for a select on something that is not one. */
+ *  the walk writes for a select on something that is not one; and
+ *  `twoTabsOpened`, whose note names the tabs (`tabs.ts`). */
 const PICK_STOPS = new Set<ReplayStopReason>([
   "selectNotChanged",
   "optionMissing",
@@ -866,6 +888,7 @@ const PICK_STOPS = new Set<ReplayStopReason>([
   "optionAmbiguous",
   "selectMultiple",
   "unperformableStep",
+  "twoTabsOpened",
 ]);
 
 /**
@@ -876,7 +899,7 @@ const PICK_STOPS = new Set<ReplayStopReason>([
  * runner's own — a target that did not load, which the reason alone would
  * call a step that could not be found; and, when the target's words are
  * inside a closed shadow root, that no run can reach it; and under a
- * `select` step's stops, the walk's note (`PICK_STOPS`).
+ * `select` step's stops and `twoTabsOpened`, the walk's note (`PICK_STOPS`).
  */
 export function stopDetail(target: string, played: Played): string | undefined {
   const {

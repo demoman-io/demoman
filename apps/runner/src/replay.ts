@@ -50,9 +50,14 @@ export interface ReplayPhase {
  *
  * Assigned on EVERY `Page.navigate`, not only the first: a later successful
  * navigation clears an earlier failure, so this reports the state of the
- * page replay actually ran against.
+ * page replay actually ran against. Given `url`, only a navigation there:
+ * a run's walk also navigates to a tab a step opened (`tabs.ts`), and says
+ * itself when that page will not load.
  */
-export function watchNavigation(cdp: CdpSession): {
+export function watchNavigation(
+  cdp: CdpSession,
+  url?: string,
+): {
   cdp: CdpSession;
   error: () => string | null;
 } {
@@ -62,7 +67,10 @@ export function watchNavigation(cdp: CdpSession): {
       ...cdp,
       send: async (method, params, options) => {
         const result = await cdp.send(method, params, options);
-        if (method === "Page.navigate") {
+        if (
+          method === "Page.navigate" &&
+          (url === undefined || params?.url === url)
+        ) {
           const errorText = result?.errorText;
           error =
             typeof errorText === "string" && errorText !== ""

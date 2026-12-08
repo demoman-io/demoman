@@ -146,6 +146,12 @@ import {
   stepSettleExpression,
   stillEcho,
 } from "./step-settle.js";
+import {
+  createTabWatcher,
+  type OpenedTab,
+  pageOf,
+  twoTabsNote,
+} from "./tabs.js";
 import type {
   CdpSession,
   Clock,
@@ -276,6 +282,9 @@ export interface WalkStep {
    *  `[]` when it opened none. Called again, with all of them, when the step
    *  is disarmed: a dialog can open after the verb. */
   onDialog?(records: DialogRecord[]): void;
+  /** After a verb that opened a new tab whose page the walk then played in
+   *  the recorded tab: the step navigated, as a `waitForLoad` says one will. */
+  onTabPlayed?(): void;
   /**
    * After a `select` whose pick the select kept: the labels it listed, at
    * most `OPTIONS_KEPT` around the pick (`optionsWindow`), for the take's
@@ -1339,6 +1348,9 @@ export async function runWalk(
   // Every JavaScript dialog is answered, as the step asks or OK, and said:
   // left open, it blocks the page and the step that opened it.
   const dialogs = createDialogAnswerer(cdp, DIALOG_BEAT_MS);
+  // Every tab the page opens is heard and listed: a step's first plays in
+  // this tab (`tabsPlayed`), and none goes unmentioned.
+  const tabs = createTabWatcher(cdp);
 
   /**
    * The emulated viewport, asserted onto the page.
@@ -3708,6 +3720,63 @@ export async function runWalk(
    *  (a hover or a drag reads none the step before it still holds). */
   const dialogsOf = (step: WalkStep): DialogsSeen | null =>
     dialogStep?.step === step ? dialogs.seen() : null;
+  /**
+   * After a verb: the first tab it opened is played in this tab, navigated
+   * to as part of the step, so the step's settle waits for it as for a
+   * navigating click. True when the run stops here: the page could not be
+   * played in this tab, which is said with the tab's address.
+   *
+   * shortcut: a form posted to a new tab is navigated to by its address, a
+   * GET; `Page.windowOpen` does not say the method. Upgrade by reading the
+   * opened target's first request when a POST form needs recording.
+   */
+  const tabsPlayed = async (
+    step: WalkStep,
+    opened: OpenedTab[],
+  ): Promise<boolean> => {
+    const first = opened[0];
+    if (first === undefined) return false;
+    // A tab opened blank (`window.open()` filled by script) has no page of
+    // its own to play: listed, not followed.
+    if (!/^(https?|file):/.test(first.url)) return false;
+    let refused: string | null = null;
+    const commits = documentsCommitted;
+    let newDocument = false;
+    try {
+      const answer = await cdp.send("Page.navigate", { url: first.url });
+      if (typeof answer.errorText === "string" && answer.errorText !== "")
+        refused = answer.errorText;
+      // Only a new document has a loader; an address within this one does not.
+      newDocument = answer.loaderId !== undefined;
+    } catch (error) {
+      refused = describeSettleError(error);
+    }
+    if (refused === null) {
+      first.playedInPlace = true;
+      step.onTabPlayed?.();
+      // The load is played before anything is asked of the page, as a
+      // navigating click's is (`settleAndCaptureNow`): a still sent straight
+      // after `Page.navigate` answered "Not attached to an active page"
+      // (measured 2026-12-07). Held: asked between frames, so the frame it
+      // ends on is the page's, not the event's. A load slower than this
+      // goes on, and the next step's wait or target says what is missing.
+      const loadBy = at() + NAVIGATE_TIMEOUT_MS;
+      while (
+        newDocument &&
+        at() < loadBy &&
+        (documentsCommitted === commits ||
+          (held === undefined
+            ? topLoading
+            : held.owing() || (await documentLoading())))
+      )
+        await clock.sleep(held === undefined ? 50 : frameMs);
+      return false;
+    }
+    reason = "portFailure";
+    failureNote = `the step opened a new tab at ${pageOf(first.url)}, and that page could not be played in the recorded tab (${refused})`;
+    unmarkInFlight();
+    return true;
+  };
   try {
     // --- setup -----------------------------------------------------------
     await cdp.send("Page.enable");
@@ -4001,6 +4070,7 @@ export async function runWalk(
         await stepStill(keyAction.id);
         if (armDialogs(step, keyAction.id)) break;
         if (!continuous) recorder?.open();
+        tabs.arm(keyAction.id);
         await gate.section(() =>
           pressCombo(cdp, keyAction.modifiers ?? [], keyAction.key),
         );
@@ -4010,6 +4080,10 @@ export async function runWalk(
           await shot(null);
         }
         if (dialogStopped(step, keyDialogs, false)) break;
+        // Awaited only when a tab opened: a step that opened none must not
+        // move the walk's clock (`walk-plan.test.ts`).
+        const opened = tabs.disarm();
+        if (opened.length > 0 && (await tabsPlayed(step, opened))) break;
         stillOwed = true;
         verbs++;
         if (room !== undefined) pendingAct = { marker, verbEndMs: at() };
@@ -4409,6 +4483,7 @@ export async function runWalk(
       )
         break;
 
+      tabs.arm(step.action.id);
       if (continuous) {
         // No span to open and no still to take after the verb: the recorder
         // keeps whatever the page paints, and a settled still follows once
@@ -4444,6 +4519,10 @@ export async function runWalk(
         if (seen !== null && dialogStopped(step, seen, false)) break;
         if (clickStopped(step.action.kind, clicked)) break;
         if (pickStopped(step)) break;
+        // Awaited only when a tab opened: a step that opened none must not
+        // move the walk's clock (`walk-plan.test.ts`).
+        const opened = tabs.disarm();
+        if (opened.length > 0 && (await tabsPlayed(step, opened))) break;
         if (room !== undefined) pendingAct = { marker, verbEndMs: at() };
         if (heldPlan) heldActEnd = at();
         // A drag holds the zoom it is pressed in until it lets go, zoomed or
@@ -4493,6 +4572,10 @@ export async function runWalk(
         if (seen !== null && dialogStopped(step, seen, false)) break;
         if (clickStopped(step.action.kind, clicked)) break;
         if (pickStopped(step)) break;
+        // Awaited only when a tab opened: a step that opened none must not
+        // move the walk's clock (`walk-plan.test.ts`).
+        const opened = tabs.disarm();
+        if (opened.length > 0 && (await tabsPlayed(step, opened))) break;
         // v9: "did any DOM mutation follow a pure moveTo span?" A hover that
         // changed the page repaints, and a repaint is exactly what the
         // screencast reports — so the span that already exists answers the
@@ -4646,6 +4729,7 @@ export async function runWalk(
     // is said here: a page that was not answered as the run claims is not a
     // finished take.
     const unanswered = await dialogs.stop();
+    tabs.stop();
     if (unanswered !== null) {
       reason ??= "portFailure";
       failureNote =
@@ -4891,6 +4975,16 @@ export async function runWalk(
     failureNote = heldFailed.message;
   }
 
+  // A target not found after a step opened two or more tabs may be on one
+  // the run did not follow: that is the cause said. An authored run's own
+  // capture stops are said the same way (`authored.ts`).
+  const twoTabs =
+    reason === "unresolvedAnchor" ? twoTabsNote(tabs.opened()) : null;
+  if (twoTabs !== null) {
+    reason = "twoTabsOpened";
+    failureNote = twoTabs;
+  }
+
   if (failureNote !== null) {
     deps.onProgress?.({
       step: completed,
@@ -4916,6 +5010,7 @@ export async function runWalk(
     ignoredDrags,
     surfaceCrops,
     dialogs: dialogs.answered(),
+    tabs: tabs.opened(),
     storageRefused,
     hoverSensitive,
     counters,

@@ -56,8 +56,10 @@ const session = createBrowserSession({
         })
         .then((platform) => popupPlatforms.push(platform))
         .catch((error: unknown) => {
-          // A page that closed before reaching the fixture was not the app's.
-          if (reached) popupPlatforms.push(`unread: ${error}`);
+          // A page that closed before reaching the fixture was not the app's,
+          // and a run closes the tabs a page opens as they appear (`play.ts`).
+          if (reached && !popup.isClosed())
+            popupPlatforms.push(`unread: ${error}`);
         });
     });
     await installResolver(context);
@@ -138,11 +140,19 @@ describe("a run's pages present as macOS", () => {
     ]);
     const said = JSON.stringify({ report, popupPlatforms, pageUrls, lines });
     expect(report.outcome, said).toBe("complete");
-    // Premise: the click's popup (?popup) was opened and read. The engine may
-    // open pages of its own in the context; every one reads MacIntel.
-    expect(popupPlatforms, said).toContainEqual(
-      expect.stringMatching(/^MacIntel \?popup /),
-    );
+    // Premise: the click opened its popup (?popup), and the run played its
+    // page in the recorded tab, which the end page is.
+    expect(report.tabs, said).toEqual([
+      expect.objectContaining({ step: 2, playedInPlace: true }),
+    ]);
+    const end =
+      report.endPage !== undefined && "url" in report.endPage
+        ? report.endPage
+        : null;
+    expect(end?.url, said).toMatch(/\?popup/);
+    expect(end?.text, said).toContain("MacIntel | macOS");
+    // The engine may open pages of its own in the context; every one read
+    // reads MacIntel.
     for (const seen of popupPlatforms) expect(seen, said).toMatch(/^MacIntel /);
   }, 120_000); // ~5 s here; 5x is 25 s.
 });

@@ -84,6 +84,7 @@ import {
 import { rectCentre } from "./geometry.js";
 import { classifyOrigin } from "./origin.js";
 import { labelOf } from "./select.js";
+import { twoTabsNote } from "./tabs.js";
 import { fingerprintFromTarget } from "./target.js";
 import type {
   Rect,
@@ -747,6 +748,12 @@ export function createAuthoredRun(
   /** The document `herePage` was read in; null when unknown. An address the
    *  app changes inside this document is the step's own. */
   let hereDoc: number | null = null;
+  /** A step played a tab it opened in this one: the page it lands on is one
+   *  nothing has measured yet, as after a `waitForLoad`. */
+  const arrivedElsewhere = (): void => {
+    herePage = null;
+    hereDoc = null;
+  };
 
   const commit = (
     action: SceneAction,
@@ -898,6 +905,7 @@ export function createAuthoredRun(
               record.dialogs = records;
               if (action.kind === "press") action.dialogs = records;
             },
+            onTabPlayed: arrivedElsewhere,
           };
           commit(action, null, record, null);
           continue;
@@ -1248,6 +1256,7 @@ export function createAuthoredRun(
             if (action.kind === "click" || action.kind === "type")
               action.dialogs = records;
           },
+          onTabPlayed: arrivedElsewhere,
           ...(step.do === "type"
             ? {
                 onLastKeyUnpainted: (why: string) => {
@@ -2112,6 +2121,21 @@ export async function runAuthored(
     ...(room === undefined ? {} : { settledAfterMs: room.settledAfterMs }),
   });
 
+  // A target the source could not capture after a step opened two or more
+  // tabs is said as those tabs, as the walk says its own (`walk.ts`).
+  const sourceStop = run.stop();
+  const twoTabs =
+    sourceStop === "unresolvedAnchor" ? twoTabsNote(walked.tabs ?? []) : null;
+  if (twoTabs !== null) {
+    deps.onProgress?.({
+      step: walked.completed,
+      total: walked.total,
+      keyframes: walked.bundle?.keyframes.length ?? 0,
+      state: "failed",
+      note: twoTabs,
+    });
+  }
+
   return {
     ...walked,
     // The source's own stop wins where there is one, and the two cannot both
@@ -2123,7 +2147,9 @@ export async function runAuthored(
     reason:
       deps.held?.failed() != null
         ? walked.reason
-        : (run.stop() ?? walked.reason),
+        : twoTabs !== null
+          ? "twoTabsOpened"
+          : (sourceStop ?? walked.reason),
     document: assembled.document,
     documentError: assembled.error,
     steps: run.steps,

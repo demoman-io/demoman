@@ -6,6 +6,7 @@ import type {
   StrategyName,
 } from "@demoman/scene-schema";
 import type { AnsweredDialog } from "./dialogs.js";
+import type { OpenedTab } from "./tabs.js";
 
 export interface Rect {
   x: number;
@@ -420,6 +421,12 @@ export type ReplayStopReason =
   | "optionAmbiguous"
   /** A `select` step on a multi-select, which it cannot pick one option of. */
   | "selectMultiple"
+  /**
+   * A step opened two or more tabs at once, the first was played in the
+   * recorded tab, and a later step's target is not on its page: it may be
+   * on a tab the run did not follow. The note names the tabs.
+   */
+  | "twoTabsOpened"
   | "waitTimeout"
   | "occlusionTimeout"
   | "debuggerUnavailable"
@@ -571,6 +578,12 @@ export interface ReplayResult {
    * `unconfirmedClicks` is; the walk always sets it.
    */
   dialogs?: AnsweredDialog[];
+  /**
+   * Every tab the recorded page opened, in order, with the action it opened
+   * during (null with no step acting) and whether the walk played it in the
+   * recorded tab. Optional as `dialogs` is; the walk always sets it.
+   */
+  tabs?: OpenedTab[];
   /**
    * True **iff** a bundle was built and the store refused to hold it.
    *

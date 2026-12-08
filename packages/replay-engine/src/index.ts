@@ -244,6 +244,8 @@ export {
   type StepSettleReport,
   stepSettleExpression,
 } from "./step-settle.js";
+// The type of `ReplayResult.tabs`.
+export type { OpenedTab } from "./tabs.js";
 export type {
   CdpSession,
   Clock,

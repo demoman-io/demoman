@@ -35,6 +35,7 @@ import type { RunLook } from "../brand-kit.js";
 import type { RecordingFrameRate } from "../recording-frame-rate.js";
 import type { RefilmInfo } from "../refilm/merge.js";
 import type { EndPage } from "../snapshot-walk.js";
+import { scrubUrl } from "../url.js";
 import type { RecordingReport } from "./fidelity.js";
 import type { FilmReport } from "./film.js";
 import { frozenRoutes, type NoticeRoute } from "./routes.js";
@@ -436,6 +437,14 @@ export interface RunReport {
     by: "script" | "default";
     drawn: boolean;
   }[];
+  /**
+   * Every tab the page opened, in order. `step` is the script step it
+   * opened during (1-based), null for one that opened with no step acting
+   * (a timer, a load), which is listed and not followed; `playedInPlace`
+   * whether the run played its page in the recorded tab. `url` is scrubbed
+   * as every address the run keeps is (`scrubUrl`). Absent when none opened.
+   */
+  tabs?: { step: number | null; url: string; playedInPlace: boolean }[];
   /** What the video looks like (film-check spec §2). Always present: a run
    *  with nothing to check says why, never omits the field. */
   video: FilmReport;
@@ -526,6 +535,8 @@ export interface WalkResultLike {
     actionId: string | null;
   })[];
   ignoredDrags?: { actionId: string; note: string }[];
+  /** `ReplayResult.tabs`: optional there, so read as `?? []`. */
+  tabs?: { actionId: string | null; url: string; playedInPlace: boolean }[];
   /** `AuthoredResult`'s own, carried for `trimNotes`. */
   trimClamped?: { side: "start"; askedMs: number; keptMs: number };
   trimUnplaced?: ("start" | "end")[];
@@ -818,6 +829,49 @@ function dialogsClause(report: RunReport): string {
   if (all.length === 0) return "";
   const answers = all.map((d) => (d.answer === "accept" ? "OK" : "Cancel"));
   return ` The run answered ${all.length} dialog${all.length === 1 ? "" : "s"} (${answers.join(", ")}).`;
+}
+
+/** The walk's tabs with the script step each opened during, as `dialogsOf`
+ *  numbers them. */
+function tabsOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+): Pick<RunReport, "tabs"> {
+  const all = walk.tabs ?? [];
+  if (all.length === 0) return {};
+  return {
+    tabs: all.map(({ actionId, url, playedInPlace }) => {
+      const record =
+        actionId === null
+          ? undefined
+          : steps.find((s) => s.actionId === actionId);
+      return {
+        step: record === undefined ? null : record.index + 1,
+        url: scrubUrl(url),
+        playedInPlace,
+      };
+    }),
+  };
+}
+
+/** What became of the tabs the page opened; nothing when none did. */
+function tabsClause(report: RunReport): string {
+  const all = report.tabs ?? [];
+  const played = all.filter((t) => t.playedInPlace).length;
+  const left = all.length - played;
+  return `${
+    played === 0
+      ? ""
+      : played === 1
+        ? " A link opened a new tab; it played in this one."
+        : ` Links opened ${played} new tabs; each played in this one.`
+  }${
+    left === 0
+      ? ""
+      : left === 1
+        ? " A page opened a tab that was not followed."
+        : ` A page opened ${left} tabs that were not followed.`
+  }`;
 }
 
 /** A planned beat that could not be placed is a degradation of the video
@@ -1155,6 +1209,7 @@ export function buildRunReport(args: BuildArgs): RunReport {
           }),
     },
     ...dialogsOf(args.walk, args.steps, args.scene),
+    ...tabsOf(args.walk, args.steps),
     video: args.film,
     recording: args.recording,
     look: args.look,
@@ -1250,9 +1305,9 @@ export function verdictLine(report: RunReport): string {
       unstored.every((w) => w.what === "session") &&
       framesClause(report) === "" &&
       ownClockClause(report) === "";
-    return `${take}: ${said}. ${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, intact)}${dialogsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
+    return `${take}: ${said}. ${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, intact)}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
   }
-  return `${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, framesClause(report) === "" && ownClockClause(report) === "")}${dialogsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
+  return `${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, framesClause(report) === "" && ownClockClause(report) === "")}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
 }
 
 /**
@@ -1275,7 +1330,8 @@ export function prVerdict(report: RunReport): {
   const quiet =
     clause === clean &&
     screensClause(report, true) === "" &&
-    dialogsClause(report) === "";
+    dialogsClause(report) === "" &&
+    tabsClause(report) === "";
   return { clause, details: quiet ? null : verdictLine(report) };
 }
 

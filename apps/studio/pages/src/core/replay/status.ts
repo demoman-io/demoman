@@ -143,6 +143,8 @@ const RECOVERABLE: Record<ReplayStopReason, boolean> = {
   optionDisabled: false,
   optionAmbiguous: false,
   selectMultiple: false,
+  // The script's to fix: the same step opens the same tabs again.
+  twoTabsOpened: false,
   redactedWithoutReplacement: false,
   unresolvedAnchor: false,
   ambiguousAnchor: false,
