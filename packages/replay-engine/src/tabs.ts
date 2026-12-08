@@ -73,20 +73,7 @@ export function pageOf(url: string): string {
   }
 }
 
-/**
- * The `twoTabsOpened` note when a step opened two or more tabs at once (the
- * last such step), naming them; null when none did. Asked only of a run
- * whose target was not found: the first tab played in the recorded tab, and
- * the target may be on one the run did not follow.
- */
-export function twoTabsNote(tabs: readonly OpenedTab[]): string | null {
-  const urls = new Map<string, string[]>();
-  for (const { actionId, url } of tabs) {
-    if (actionId === null) continue;
-    urls.set(actionId, [...(urls.get(actionId) ?? []), url]);
-  }
-  const two = [...urls.values()].filter((opened) => opened.length > 1).at(-1);
-  return two === undefined
-    ? null
-    : `a step opened ${two.length} tabs at once (${two.map(pageOf).join(", ")}); the first played in the recorded tab, and the target is not on its page`;
+/** The `twoTabsOpened` note: the tabs a step opened at once, by address. */
+export function twoTabsNote(urls: readonly string[]): string {
+  return `a step opened ${urls.length} tabs at once (${urls.map(pageOf).join(", ")}); the first played in the recorded tab, and the next target is not on its page`;
 }

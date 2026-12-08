@@ -1351,6 +1351,11 @@ export async function runWalk(
   // Every tab the page opens is heard and listed: a step's first plays in
   // this tab (`tabsPlayed`), and none goes unmentioned.
   const tabs = createTabWatcher(cdp);
+  /** The tabs of a step that opened two or more, the first played here,
+   *  until a target resolves on the page it played: a target not found
+   *  before then is said as these (`twoTabsOpened`), and one found ends it,
+   *  so a later step's own failure keeps its own reason. */
+  let twoTabsWaiting: string[] | null = null;
 
   /**
    * The emulated viewport, asserted onto the page.
@@ -3727,8 +3732,11 @@ export async function runWalk(
    * played in this tab, which is said with the tab's address.
    *
    * shortcut: a form posted to a new tab is navigated to by its address, a
-   * GET; `Page.windowOpen` does not say the method. Upgrade by reading the
-   * opened target's first request when a POST form needs recording.
+   * GET; `Page.windowOpen` does not say the method. And a GET with side
+   * effects (a one-time token, a magic link) has usually been requested by
+   * the opened tab already before it is closed, so it runs twice. Upgrade
+   * by reading the opened target's first request, and playing its answer,
+   * when such a page needs recording.
    */
   const tabsPlayed = async (
     step: WalkStep,
@@ -3753,6 +3761,7 @@ export async function runWalk(
     }
     if (refused === null) {
       first.playedInPlace = true;
+      twoTabsWaiting = opened.length > 1 ? opened.map((tab) => tab.url) : null;
       step.onTabPlayed?.();
       // The load is played before anything is asked of the page, as a
       // navigating click's is (`settleAndCaptureNow`): a still sent straight
@@ -3975,6 +3984,9 @@ export async function runWalk(
           reason = refused;
           break;
         }
+        // A wait for an element to show found its target on this page.
+        if (step.action.anchorId !== null && step.action.condition !== "hidden")
+          twoTabsWaiting = null;
         inFlight = step.action.id;
         const waitMarker: FrameBundle["markers"][number] = {
           actionId: step.action.id,
@@ -4185,6 +4197,7 @@ export async function runWalk(
         reason = located.stop ?? stopForResolveFailure(located.failureReason);
         break;
       }
+      twoTabsWaiting = null;
       // Where the approach scroll ended, for the marker: the renderer plays
       // the beat's `afterScrollMs` from here (spec 2026-11-13 Part 3).
       const scrollEndAt = continuous && scrolls ? at() : undefined;
@@ -4975,14 +4988,13 @@ export async function runWalk(
     failureNote = heldFailed.message;
   }
 
-  // A target not found after a step opened two or more tabs may be on one
-  // the run did not follow: that is the cause said. An authored run's own
-  // capture stops are said the same way (`authored.ts`).
-  const twoTabs =
-    reason === "unresolvedAnchor" ? twoTabsNote(tabs.opened()) : null;
-  if (twoTabs !== null) {
+  // A target not found before any resolved on the page a two-tab step
+  // played may be on a tab the run did not follow: that is the cause said.
+  // An authored run's own capture stop reads the same note (`authored.ts`).
+  const twoTabs = twoTabsWaiting === null ? null : twoTabsNote(twoTabsWaiting);
+  if (reason === "unresolvedAnchor" && twoTabs !== null) {
     reason = "twoTabsOpened";
-    failureNote = twoTabs;
+    failureNote = failureNote === null ? twoTabs : `${twoTabs}; ${failureNote}`;
   }
 
   if (failureNote !== null) {
@@ -5011,6 +5023,7 @@ export async function runWalk(
     surfaceCrops,
     dialogs: dialogs.answered(),
     tabs: tabs.opened(),
+    ...(twoTabs === null ? {} : { twoTabsNote: twoTabs }),
     storageRefused,
     hoverSensitive,
     counters,

@@ -84,7 +84,6 @@ import {
 import { rectCentre } from "./geometry.js";
 import { classifyOrigin } from "./origin.js";
 import { labelOf } from "./select.js";
-import { twoTabsNote } from "./tabs.js";
 import { fingerprintFromTarget } from "./target.js";
 import type {
   Rect,
@@ -2125,7 +2124,7 @@ export async function runAuthored(
   // tabs is said as those tabs, as the walk says its own (`walk.ts`).
   const sourceStop = run.stop();
   const twoTabs =
-    sourceStop === "unresolvedAnchor" ? twoTabsNote(walked.tabs ?? []) : null;
+    sourceStop === "unresolvedAnchor" ? (walked.twoTabsNote ?? null) : null;
   if (twoTabs !== null) {
     deps.onProgress?.({
       step: walked.completed,

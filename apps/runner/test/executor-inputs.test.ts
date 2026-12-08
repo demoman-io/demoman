@@ -28,10 +28,13 @@ const pageUrls: string[][] = [];
 let server: Server;
 let url: string;
 let home: string;
+/** The session's browser context, for a page of the test's own. */
+let launchedContext: BrowserContext | null = null;
 const session = createBrowserSession({
   headless: true,
   log,
   onLaunched: async ({ context }) => {
+    launchedContext = context;
     // Only a page that reaches the fixture's origin is the app's: Demoman's
     // own pages start at about:blank and move to a loopback origin of their
     // own (the mux), and reading one mid-navigation destroys the read.
@@ -151,9 +154,27 @@ describe("a run's pages present as macOS", () => {
         : null;
     expect(end?.url, said).toMatch(/\?popup/);
     expect(end?.text, said).toContain("MacIntel | macOS");
-    // The engine may open pages of its own in the context; every one read
-    // reads MacIntel.
-    for (const seen of popupPlatforms) expect(seen, said).toMatch(/^MacIntel /);
+    // Premise: the popup was a page of its own in the context, closed by
+    // the run as it appeared.
+    expect(
+      pageUrls.some((seen) => seen.some((at) => at.includes("?popup"))),
+      said,
+    ).toBe(true);
+    // A page the app opens is a second page of the context, which the run
+    // closes before it can be read: so a fresh page of the context stands
+    // in for it. Red if the macOS presentation is put on the run's page
+    // alone rather than on the context.
+    const ctx = launchedContext as BrowserContext | null;
+    expect(ctx, said).not.toBeNull();
+    const other = await (ctx as BrowserContext).newPage();
+    try {
+      await other.goto(`${url}?popup`);
+      expect(await other.evaluate(() => navigator.platform), said).toBe(
+        "MacIntel",
+      );
+    } finally {
+      await other.close();
+    }
   }, 120_000); // ~5 s here; 5x is 25 s.
 });
 

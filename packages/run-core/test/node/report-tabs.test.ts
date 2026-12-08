@@ -58,7 +58,14 @@ const reportOf = (tabs?: WalkResultLike["tabs"]) =>
       branding: BRANDING_DEFAULTS,
       cursor: CURSOR_DEFAULTS,
     } as unknown as SceneDocument,
-    madeFrom: [],
+    // The take made from every step, so the verdict matches and a clean
+    // run's pull-request line has nothing more to say (`prVerdict`).
+    madeFrom: [1, 2, 3].map((i) => ({
+      actionId: `a${i}`,
+      kind: "click" as const,
+      anchorId: `anchor${i}`,
+      text: null,
+    })),
     look: {
       branding: "defaultKit",
       kit: { name: "Dark" },
@@ -116,8 +123,11 @@ describe("verdictLine", () => {
     expect(verdictLine(played)).toMatch(
       /\. A link opened a new tab; it played in this one\./,
     );
-    // A page that opens a tab is news for a pull request too.
+    // A page that opens a tab is news for a pull request too; the control:
+    // a run with none has nothing more to say there.
     expect(prVerdict(played).details).toContain("played in this one");
+    expect(prVerdict(reportOf()).clause).toBe("matches all 3 steps");
+    expect(prVerdict(reportOf()).details).toBeNull();
     const unowned = reportOf([
       { actionId: null, url: REPORT, playedInPlace: false },
     ]);

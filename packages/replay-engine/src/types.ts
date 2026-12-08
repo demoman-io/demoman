@@ -585,6 +585,13 @@ export interface ReplayResult {
    */
   tabs?: OpenedTab[];
   /**
+   * Set while no target has resolved since a step opened two or more tabs
+   * and the first played in the recorded tab: the note a target not found
+   * then is said with (`twoTabsOpened`). The walk applies it to its own
+   * stop, an authored run to its source's.
+   */
+  twoTabsNote?: string;
+  /**
    * True **iff** a bundle was built and the store refused to hold it.
    *
    * A storage-failure flag and nothing wider — in particular not the negation

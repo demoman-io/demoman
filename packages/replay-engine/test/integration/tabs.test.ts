@@ -1,16 +1,27 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BRANDING_DEFAULTS, type DemoScript } from "@demoman/scene-schema";
+import { madeFromOf } from "@demoman/compositor";
+import {
+  BRANDING_DEFAULTS,
+  type DemoScript,
+  type SceneDocument,
+} from "@demoman/scene-schema";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { describe, expect, it } from "vitest";
-import { runAuthored } from "../../src/index.js";
+import {
+  type ReplayResult,
+  runAuthored,
+  runReplay,
+  WAIT_TIMEOUT_MS,
+} from "../../src/index.js";
 import {
   selectorPageAgent,
   withReplayBrowser,
 } from "../helpers/cdp-playwright";
 import { createNodeFrameEncoder } from "../helpers/frame-encoder-node";
 import { createMemoryFrameStore } from "../helpers/frame-store";
+import { scene } from "../helpers/replay-scene";
 
 /**
  * A step that opens a new tab (a `target=_blank` link, `window.open`)
@@ -37,20 +48,37 @@ const APP_URL = fixture("new-tab-app.html");
 const REPORT_URL = fixture("new-tab-report.html");
 const OPENER_URL = fixture("opener-app.html");
 
-const clock = () => ({
-  now: () => Date.now(),
-  sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
-});
+/** The run's clock, which `skip` moves forward without waiting. */
+const clock = () => {
+  let skew = 0;
+  return {
+    now: () => Date.now() + skew,
+    sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+    skip: (ms: number) => {
+      skew += ms;
+    },
+  };
+};
 
 /** The run's result, with the note a failed run said (`onProgress`). */
 type Result = Awaited<ReturnType<typeof runAuthored>> & { note?: string };
+/** A re-recorded take's result, with its note the same way. */
+type Replayed = ReplayResult & { note?: string };
 
-/** Runs `steps` from `url`, and hands over the result and the page. */
+/**
+ * Runs `steps` from `url`, and hands over the result and the page. A target
+ * in `absent` is one the case expects never to be there: the source waits
+ * `WAIT_TIMEOUT_MS` of the run's clock for a target not yet on the page, so
+ * the clock skips that wait at its answer, and the stop comes at once (the
+ * file took 48 s waiting them out). Only those: a wait for something on its
+ * way (`#timer`) runs on the clock as it is.
+ */
 async function runTabs(
   url: string,
   readySelector: string,
   steps: DemoScript["steps"],
   then: (result: Result, page: Page) => Promise<void>,
+  absent: readonly string[] = [],
 ): Promise<void> {
   await withReplayBrowser(
     async ({ cdp, page }) => {
@@ -64,20 +92,31 @@ async function runTabs(
       const store = createMemoryFrameStore();
       let n = 0;
       let note: string | undefined;
+      const runClock = clock();
       const result: Result = await runAuthored(script, {
         cdp,
         page: selectorPageAgent(page, selectors),
         encoder: createNodeFrameEncoder(store, "tabs"),
         store,
-        clock: clock(),
+        clock: runClock,
         mayReplay: true,
         captureResolved: async (intent) => {
-          const css = `#${intent.fingerprint.stableId ?? ""}`;
+          const id = intent.fingerprint.stableId ?? "";
+          const css = `#${id}`;
           selectors[intent.id] = css;
-          const box = await page
-            .locator(css)
-            .boundingBox()
-            .catch(() => null);
+          // Counted first: `boundingBox` waits Playwright's 30 s for an
+          // element that is not there.
+          const box =
+            (await page.locator(css).count()) === 0
+              ? null
+              : await page
+                  .locator(css)
+                  .boundingBox()
+                  .catch(() => null);
+          if (box !== null && absent.includes(id))
+            throw new Error(`#${id} is on the page, which the case says not`);
+          if (box === null && absent.includes(id))
+            runClock.skip(WAIT_TIMEOUT_MS);
           if (box === null)
             return {
               anchor: null,
@@ -125,7 +164,7 @@ async function runTabs(
 }
 
 /** What the run and the page say, for a failure message. */
-const evidence = async (result: Result, page: Page): Promise<string> =>
+const evidence = async (result: Replayed, page: Page): Promise<string> =>
   JSON.stringify({
     reason: result.reason,
     note: result.note,
@@ -243,6 +282,29 @@ describe("a step that opens a new tab", () => {
         expect(result.note, said).toContain(OPENER_URL);
         expect(result.note, said).not.toContain("?analytics");
       },
+      ["pay"],
+    );
+  });
+
+  it("after a two-tab step, a target found on the played page ends it: a later missing one keeps unresolvedAnchor", async () => {
+    await runTabs(
+      OPENER_URL,
+      "#two",
+      [
+        { do: "waitForLoad" },
+        { do: "click", on: { stableId: "two" } },
+        { do: "click", on: { stableId: "download" } },
+        { do: "click", on: { stableId: "nothere" } },
+      ],
+      async (result, page) => {
+        const said = await evidence(result, page);
+        // The premise: the step opened two tabs, and the click on the
+        // played page's own button happened.
+        expect(result.tabs?.length, said).toBe(2);
+        expect(result.completed, said).toBe(3);
+        expect(result.reason, said).toBe("unresolvedAnchor");
+      },
+      ["nothere"],
     );
   });
 
@@ -274,11 +336,14 @@ describe("a step that opens a new tab", () => {
   });
 
   it("a tab a timer opens with no step acting is listed with no step, and not followed", async () => {
+    // `#arm-timer` opens the tab a second after its click: while the wait
+    // after it runs, which arms nothing.
     await runTabs(
-      `${OPENER_URL}?timer`,
-      "#stay",
+      OPENER_URL,
+      "#arm-timer",
       [
         { do: "waitForLoad" },
+        { do: "click", on: { stableId: "arm-timer" } },
         { do: "waitFor", on: { stableId: "timer" }, until: "visible" },
         { do: "click", on: { stableId: "stay" } },
       ],
@@ -292,7 +357,75 @@ describe("a step that opens a new tab", () => {
             playedInPlace: false,
           },
         ]);
-        expect(page.url(), said).toBe(`${OPENER_URL}?timer`);
+        expect(page.url(), said).toBe(OPENER_URL);
+      },
+    );
+  });
+});
+
+/** A take of clicks on `anchorIds` against the opener page, by selector. */
+function take(anchorIds: string[]): SceneDocument {
+  const base = scene({ anchorIds });
+  return {
+    ...base,
+    meta: {
+      ...base.meta,
+      capture: { ...base.meta.capture, originUrl: OPENER_URL },
+    },
+  } as SceneDocument;
+}
+
+/** Re-records `doc`, where the walk resolves each target itself. */
+async function rerecord(
+  doc: SceneDocument,
+  then: (result: Replayed, page: Page) => Promise<void>,
+): Promise<void> {
+  await withReplayBrowser(
+    async ({ cdp, page }) => {
+      const store = createMemoryFrameStore();
+      let note: string | undefined;
+      const result: Replayed = await runReplay(doc, {
+        cdp,
+        page: selectorPageAgent(page, {}),
+        encoder: createNodeFrameEncoder(store, doc.meta.id),
+        store,
+        clock: clock(),
+        mayReplay: true,
+        madeFrom: madeFromOf(doc),
+        onProgress: (progress) => {
+          if (progress.state === "failed") note = progress.note ?? undefined;
+        },
+      });
+      if (note !== undefined) result.note = note;
+      await then(result, page);
+    },
+    { url: OPENER_URL, readySelector: "#two" },
+  );
+}
+
+describe("a re-recorded take, whose walk finds each target itself", () => {
+  it("a target missing after a two-tab step stops twoTabsOpened", async () => {
+    await rerecord(take(["two", "pay"]), async (result, page) => {
+      const said = await evidence(result, page);
+      // The premise: the click opened both tabs and played the first.
+      expect(
+        result.tabs?.map((t) => t.playedInPlace),
+        said,
+      ).toEqual([true, false]);
+      expect(result.reason, said).toBe("twoTabsOpened");
+      expect(result.note, said).toContain("a step opened 2 tabs at once");
+    });
+  });
+
+  it("one found on the played page first keeps a later miss unresolvedAnchor", async () => {
+    await rerecord(
+      take(["two", "download", "nothere"]),
+      async (result, page) => {
+        const said = await evidence(result, page);
+        expect(result.tabs?.length, said).toBe(2);
+        // The premise: the played page's own button was clicked.
+        expect(result.completed, said).toBe(2);
+        expect(result.reason, said).toBe("unresolvedAnchor");
       },
     );
   });

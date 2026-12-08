@@ -10,16 +10,18 @@
          (none)  #open-pay opens ?pay in a new tab with rel=opener, a page
                  that needs window.opener; #two opens an analytics popup
                  (window.open) and then the link's own page, two tabs at once;
-                 #broken opens an address nothing answers (port 9).
+                 #broken opens an address nothing answers (port 9);
+                 #arm-timer opens new-tab-report.html?timer from a timer a
+                 second after its click, when no step is acting, and shows
+                 "opened" after.
          ?pay    reads window.opener and says "no opener" when it is null,
-                 which it is when played in the tab that clicked.
-         ?timer  opens new-tab-report.html from a timer on load, when no
-                 step is acting, and shows "opened" after. -->
+                 which it is when played in the tab that clicked. -->
     <h1 id="title">Checkout</h1>
     <div id="links">
       <p><a id="open-pay" href="opener-app.html?pay" target="_blank" rel="opener">Pay with Northwind</a></p>
       <p><a id="two" href="opener-app.html?pay" target="_blank" rel="opener" onclick="window.open('new-tab-report.html?analytics')">Pay, with analytics</a></p>
       <p><a id="broken" href="http://127.0.0.1:9/receipt" target="_blank">Receipt</a></p>
+      <button type="button" id="arm-timer">Remind me later</button>
       <button type="button" id="stay">Stay here</button>
     </div>
     <p id="opener" hidden></p>
@@ -35,12 +37,12 @@
         opener.hidden = false;
         document.getElementById("pay").hidden = false;
       }
-      if (query === "?timer") {
+      document.getElementById("arm-timer").addEventListener("click", () => {
         setTimeout(() => {
           window.open("new-tab-report.html?timer");
           document.getElementById("timer").hidden = false;
-        }, 100);
-      }
+        }, 1000);
+      });
     </script>
   </body>
 </html>
