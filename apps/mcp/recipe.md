@@ -187,10 +187,10 @@ Its report has `rerecord`: `from` (the old video), `notes` (as `report.skeleton`
    - **Which script step a video step is:** `video.steps` lists the video's actions, and a `pause` makes no action. Match `steps[k].actionId` to `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
    - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`, `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise `video.steps[i].unknown`, `video.noCursor: true`.
    - `returnsPanned` lists each zoom whose planned return was drawn as a pan for want of room, with its `step`. Add a `pause` before that step to make room.
-   - `cameraUnchecked`: the zooms could not be checked when the video was saved; the video is unchanged and not the script's to fix: spend no run on it.
+   - `cameraUnchecked`: the zooms could not be checked when the video was saved; the video is unchanged and not the script's: spend no run on it.
    - `video.pacing: "planned"`: `plannedMs` is its length before trim, `recordedMs` how long it ran. `video.unplacedBeats`: pauses played as recorded, named in `frames.unplacedBeats[].step`.
-   - `dialogs` lists each dialog answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
-   - A tab a step opens plays in this one. `tabs` lists every tab that opened: `step` (`null`: no step opened it), `url`, `playedInPlace`.
+   - `dialogs` lists each answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
+   - A tab a step opens plays in this one. `tabs` lists each opened: `step` (`null`: none), `url`, `playedInPlace`, `notFollowed` (why: a download).
    - `recording` is `{ "unavailable": … }` or `{ recordingVideoId, steps[], notInRecording[] }`: the run against the video a derived script came from.
 
    The script's findings: `cutOff`, `outOfFrame`: add a `scrollTo` on that element before the step; `atEdge`: the same if a run remains, else leave it; `opening` long: add `trim.start`; `zoomNotes`: set that click's `zoom`; `trimNotes`: name another step in `trim`. Demoman's, to leave: `longStill` beyond what a `pause` asked for (keep the steps), a stray arrival, `detour`, `zoomDefault`. Drift from the earlier video is the app's: report it. A finding that is Demoman's earns no run and is not passed on (the user can change it in the Studio). A step's `roomMs` is pacing, not a stall.
