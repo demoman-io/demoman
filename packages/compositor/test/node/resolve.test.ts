@@ -460,8 +460,10 @@ describe("resolvePlan", () => {
       bundle().markers.find((m) => m.actionId === scroll.id)?.sourceTimeMs,
     ).toBe(3200);
     const resolved = resolvePlan(planScene(picked), bundle(), picked);
-    expect(resolved.clickOutputMs).toEqual([400, 3200, 9000]);
-    expect(resolved.pulseOutputMs).toEqual([400, 3200, 9000]);
+    // The press opens the select's hold (its card's beat), so every step
+    // after it lands that beat later.
+    expect(resolved.clickOutputMs).toEqual([400, 3200, 9000 + 1200]);
+    expect(resolved.pulseOutputMs).toEqual([400, 3200, 9000 + 1200]);
   });
 
   // A take the author recorded has no such click: they may have tabbed into

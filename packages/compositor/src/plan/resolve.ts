@@ -73,6 +73,16 @@ export interface ResolvedDialogCard {
   pressedFromMs: number;
 }
 
+/** One select's popup over its hold: shown across `range` (output ms),
+ *  opened under `rect` (CSS px) with `option` picked. */
+export interface ResolvedSelectCard {
+  actionId: string;
+  range: OutputRange;
+  rect: Rect;
+  option: string;
+  options: string[];
+}
+
 export interface ResolvedPlan {
   plan: RenderPlan;
   timeline: Timeline;
@@ -159,6 +169,10 @@ export interface ResolvedPlan {
   cosmetics: ResolvedCosmetic[];
   /** The dialog cards, in output order; empty for a take without dialogs. */
   dialogCards: ResolvedDialogCard[];
+  /** The select cards, in output order; empty for a take without selects.
+   *  A select with no rect has none, and a `selectCard` entry in
+   *  `clampedRanges` says so. */
+  selectCards: ResolvedSelectCard[];
   /** The trim, on the untrimmed output axis. The whole output when none. */
   range: OutputRange;
   /** Trim sides whose step the bundle has no marker for; that side is uncut. */
@@ -936,6 +950,7 @@ export function resolvePlan(
       cosmetics: kept.cosmetics,
       holds: kept.holds,
       dialogs: kept.dialogs,
+      selects: kept.selects,
       removedSteps: kept.removedSteps,
       attachedToCuts: kept.attachedToCuts,
     };
@@ -1127,24 +1142,44 @@ export function resolvePlan(
   // marker, since `holdInstants` places dialog holds before any other.
   // None when the bundle has no marker for the step or a cut took the
   // instant out, as `holdInstants` drops the hold itself then.
+  const holdStartMs = (actionId: string): number | undefined => {
+    const markerMs = markerSourceMs.get(actionId);
+    if (markerMs === undefined) return undefined;
+    // Where `holdInstants` put the hold: a marker past the source's end
+    // holds at its end.
+    const sourceMs = holdSourceMs(markerMs, 0, timeline.sourceDurationMs);
+    // Within a microsecond, as `buildTimeline` matches a hold to its seam.
+    return timeline.segments.find(
+      (s) => s.kind === "hold" && Math.abs(s.srcStartMs - sourceMs) <= 1e-6,
+    )?.outStartMs;
+  };
   const dialogCards: ResolvedDialogCard[] = (plan.dialogs ?? []).flatMap(
     (hold) => {
-      const markerMs = markerSourceMs.get(hold.actionId);
-      if (markerMs === undefined) return [];
-      // Where `holdInstants` put the hold: a marker past the source's end
-      // holds at its end.
-      const sourceMs = holdSourceMs(markerMs, 0, timeline.sourceDurationMs);
-      // Within a microsecond, as `buildTimeline` matches a hold to its seam.
-      const segment = timeline.segments.find(
-        (s) => s.kind === "hold" && Math.abs(s.srcStartMs - sourceMs) <= 1e-6,
-      );
-      if (segment === undefined) return [];
-      let startMs = segment.outStartMs;
+      const outStartMs = holdStartMs(hold.actionId);
+      if (outStartMs === undefined) return [];
+      let startMs = outStartMs;
       return hold.cards.map((card) => {
         const range = { startMs, endMs: startMs + card.beatMs };
         startMs = range.endMs;
         return { range, card, pressedFromMs: range.endMs - DIALOG_PRESS_MS };
       });
+    },
+  );
+  const selectCards: ResolvedSelectCard[] = (plan.selects ?? []).flatMap(
+    ({ actionId, durationMs, rect, option, options }) => {
+      const startMs = holdStartMs(actionId);
+      if (startMs === undefined) return [];
+      if (rect === undefined) {
+        // The hold is the walk's record and stays; only the card is lost.
+        clampedRanges.push({
+          id: actionId,
+          kind: "selectCard",
+          note: `The run measured no box for the select that picked "${option}", so its list is not drawn: the video holds on the page for that beat without it.`,
+        });
+        return [];
+      }
+      const range = { startMs, endMs: startMs + durationMs };
+      return [{ actionId, range, rect, option, options }];
     },
   );
 
@@ -1167,6 +1202,7 @@ export function resolvePlan(
     cursorRestOutputMs: cursorRestSpans(bridged, timeline, clickOutputMs),
     cosmetics,
     dialogCards,
+    selectCards,
     range: trim.range,
     trimUnplaced: trim.unplaced.map((side) =>
       side === "start" ? "head" : "tail",

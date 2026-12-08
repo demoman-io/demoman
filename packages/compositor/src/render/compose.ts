@@ -29,6 +29,7 @@ import {
   drawKeycapPill,
   drawRightClickMouse,
 } from "./draw-keys.js";
+import { drawSelectCard } from "./draw-select.js";
 import {
   clipToFrame,
   contentScale,
@@ -269,12 +270,14 @@ export async function renderFrame(args: {
     ),
   );
 
-  // A dialog card over the page, in page space: the camera carries it.
-  // Drawn whether or not the cursor is: it shows the page, not the pointer.
-  const cards = resolved.dialogCards.filter(
-    (c) => outputTimeMs >= c.range.startMs && outputTimeMs < c.range.endMs,
-  );
-  if (cards.length > 0) {
+  // A dialog or select card over the page, in page space: the camera carries
+  // it. Drawn whether or not the cursor is: it shows the page, not the
+  // pointer, and the pointer is drawn over it below.
+  const showing = (c: { range: { startMs: number; endMs: number } }) =>
+    outputTimeMs >= c.range.startMs && outputTimeMs < c.range.endMs;
+  const cards = resolved.dialogCards.filter(showing);
+  const selects = resolved.selectCards.filter(showing);
+  if (cards.length + selects.length > 0) {
     const pageRect = cssRectToOutput(
       { x: 0, y: 0, ...viewport },
       camera,
@@ -291,6 +294,7 @@ export async function renderFrame(args: {
           outputTimeMs >= c.pressedFromMs,
         );
       }
+      for (const c of selects) drawSelectCard(ctx, c, pageRect, k);
     });
   }
 
