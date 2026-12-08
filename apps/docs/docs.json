@@ -127,7 +127,7 @@
       "github": "https://github.com/demoman-io"
     }
   },
-  "description": "Demoman is a video recorder for coding agents and a CI pipeline that keeps every video current.",
+  "description": "Demoman is a browser recorder for coding agents. It records your web app, lets you edit the video, and records it again when the app changes.",
   "icons": {
     "library": "lucide"
   },
