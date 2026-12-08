@@ -487,11 +487,17 @@ describe("a re-recorded take's select", () => {
           kind: "select",
           option: "Team",
           options: ["Stale", "Team"],
-          picked: 1,
+          picked: 0,
           beatMs: SELECT_BEAT_MS,
         },
       ],
     } as SceneDocument;
+    // Premise: the saved take starts with a stale list and a stale row,
+    // both of which the page must change.
+    expect(take.actions[0], "premise: stale take").toMatchObject({
+      options: ["Stale", "Team"],
+      picked: 0,
+    });
     await withReplayBrowser(
       async ({ cdp, page }) => {
         const store = createMemoryFrameStore();

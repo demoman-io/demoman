@@ -226,11 +226,13 @@ export async function pickOption(
   // the select on `change` left that one detached, still showing the pick.
   // A call that fails here is a page mid-navigation, answered below.
   let now: unknown;
+  let readFailed: string | undefined;
   try {
     const live = await back.relocate();
     if (live !== null) now = await call(cdp, live, PICKED);
-  } catch {
+  } catch (error) {
     now = undefined;
+    readFailed = error instanceof Error ? error.message : String(error);
   }
   if (now !== undefined) return now === want ? ok : putBack(now);
   // Not found again: the change handler navigated, hid the select or took it
@@ -241,6 +243,11 @@ export async function pickOption(
       ...ok,
       unconfirmed: `the page navigated when ${name} changed to ${said}, so the pick was not read back`,
     };
+  // A read that threw says so, in place of "was not found again".
+  const readNote = (note: string): string =>
+    readFailed === undefined
+      ? note
+      : `${name} changed to ${said} but reading it back failed (${readFailed}), so the pick was not read back`;
   let left: { connected: boolean; label: string | null };
   try {
     left = (await call(cdp, objectId, LEFT)) as typeof left;
@@ -253,9 +260,11 @@ export async function pickOption(
   if (left.label !== want) return putBack(left.label);
   return {
     ...ok,
-    unconfirmed: left.connected
-      ? `${name} shows ${said} but was not found again after its change event (hidden, or moved), so it was read from the element picked`
-      : `${name} was taken out of the page after its change event; it showed ${said} when it went`,
+    unconfirmed: readNote(
+      left.connected
+        ? `${name} shows ${said} but was not found again after its change event (hidden, or moved), so it was read from the element picked`
+        : `${name} was taken out of the page after its change event; it showed ${said} when it went`,
+    ),
   };
 }
 

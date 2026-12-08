@@ -329,13 +329,27 @@ describe("a step that opens a new tab", () => {
         expect(result.tabs, said).toEqual([
           {
             actionId: result.steps.find((s) => s.index === 1)?.actionId,
-            url: fixture("export.csv"),
+            url: fixture("export.zip"),
             playedInPlace: false,
             notFollowed: expect.stringMatching(
-              /export\.csv did not open as a page \(a download/,
+              /export\.zip did not open as a page \(a download/,
             ),
           },
         ]);
+        // The premise: the fixture is a download in this Chromium, so the
+        // walk's not-followed branch was the one a download takes. The
+        // note alone cannot say: it reads the same for a page with nothing
+        // to show.
+        const probe = await page.context().newPage();
+        try {
+          const downloaded = probe.waitForEvent("download", { timeout: 5000 });
+          await probe.goto(fixture("export.zip")).catch(() => undefined);
+          expect((await downloaded).suggestedFilename(), said).toBe(
+            "export.zip",
+          );
+        } finally {
+          await probe.close();
+        }
       },
     );
   });

@@ -11,7 +11,7 @@
                  that needs window.opener; #two opens an analytics popup
                  (window.open) and then the link's own page, two tabs at once;
                  #broken opens an address nothing answers (port 9);
-                 #export opens export.csv, a file Chrome downloads;
+                 #export opens export.zip, a file Chrome downloads;
                  #arm-timer opens new-tab-report.html?timer from a timer a
                  second after its click, when no step is acting, and shows
                  "opened" after.
@@ -22,7 +22,7 @@
       <p><a id="open-pay" href="opener-app.html?pay" target="_blank" rel="opener">Pay with Northwind</a></p>
       <p><a id="two" href="opener-app.html?pay" target="_blank" rel="opener" onclick="window.open('new-tab-report.html?analytics')">Pay, with analytics</a></p>
       <p><a id="broken" href="http://127.0.0.1:9/receipt" target="_blank">Receipt</a></p>
-      <p><a id="export" href="export.csv" target="_blank">Export CSV</a></p>
+      <p><a id="export" href="export.zip" target="_blank">Export ZIP</a></p>
       <button type="button" id="arm-timer">Remind me later</button>
       <button type="button" id="stay">Stay here</button>
     </div>
