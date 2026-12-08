@@ -35,6 +35,7 @@ import {
   planCursorSegment,
   planScene,
   resolvePlan,
+  SELECT_BEAT_MS,
   sourceDurationOf,
   toOutputMs,
   transformAt,
@@ -82,6 +83,7 @@ import {
 } from "./constants.js";
 import { rectCentre } from "./geometry.js";
 import { classifyOrigin } from "./origin.js";
+import { labelOf } from "./select.js";
 import { fingerprintFromTarget } from "./target.js";
 import type {
   Rect,
@@ -257,9 +259,12 @@ export interface AuthoredStep {
    *  typed text went in beside it: that text, kept only when the typed text
    *  is (never for a credential field). */
   fieldNotCleared?: { before?: string; why?: string };
-  /** On a click, type or press that opened JavaScript dialogs: each, as the
-   *  run answered it. The action keeps the same list. */
+  /** On a click, type, press or select that opened JavaScript dialogs: each,
+   *  as the run answered it. The action keeps the same list. */
   dialogs?: DialogRecord[];
+  /** On a `select` counted without reading the pick back from a select
+   *  found afresh (its change handler navigated, hid or removed it): why. */
+  pickRead?: { unconfirmed: string };
   /** On a `waitForLoad` that was met: whether a load started since the
    *  previous step began. False is a wait that passed without a navigation. */
   loadSeen?: boolean;
@@ -524,6 +529,8 @@ function kindOf(step: ElementStep | PressStep): SceneAction["kind"] {
       return "drag";
     case "press":
       return "press";
+    case "select":
+      return "select";
     default: {
       // Exhaustive: a verb added to the script and not here must not film
       // as a wait.
@@ -605,6 +612,19 @@ function synthesize(
         toAnchorId: null,
         ...(step.from.at === undefined ? {} : { fromAt: step.from.at }),
         to: "by" in step.to ? { by: step.to.by } : { at: step.to.at },
+      };
+    case "select":
+      // The label as the walk matches it, so it equals its row in `options`,
+      // and the beat decided here, once; `options` and `picked` are the
+      // walk's to read off the page (`onPicked`), which every committed
+      // select has had.
+      return {
+        ...base,
+        kind: "select",
+        option: labelOf(step.option),
+        options: [],
+        picked: 0,
+        beatMs: SELECT_BEAT_MS,
       };
     default: {
       const unknown: never = step;
@@ -732,6 +752,12 @@ export function createAuthoredRun(
   /** The document `herePage` was read in; null when unknown. An address the
    *  app changes inside this document is the step's own. */
   let hereDoc: number | null = null;
+  /** A step played a tab it opened in this one: the page it lands on is one
+   *  nothing has measured yet, as after a `waitForLoad`. */
+  const arrivedElsewhere = (): void => {
+    herePage = null;
+    hereDoc = null;
+  };
 
   const commit = (
     action: SceneAction,
@@ -883,6 +909,7 @@ export function createAuthoredRun(
               record.dialogs = records;
               if (action.kind === "press") action.dialogs = records;
             },
+            onTabPlayed: arrivedElsewhere,
           };
           commit(action, null, record, null);
           continue;
@@ -1230,9 +1257,14 @@ export function createAuthoredRun(
           onDialog: (records: DialogRecord[]) => {
             if (records.length === 0) return;
             record.dialogs = records;
-            if (action.kind === "click" || action.kind === "type")
+            if (
+              action.kind === "click" ||
+              action.kind === "type" ||
+              action.kind === "select"
+            )
               action.dialogs = records;
           },
+          onTabPlayed: arrivedElsewhere,
           ...(step.do === "type"
             ? {
                 onLastKeyUnpainted: (why: string) => {
@@ -1274,6 +1306,17 @@ export function createAuthoredRun(
                     measuredEnd = rect;
                     pressedAt = spot;
                   },
+                },
+              }
+            : {}),
+          // The labels the select listed, read off the page by the walk.
+          ...(action.kind === "select"
+            ? {
+                onPicked: ({ options, picked, unconfirmed }) => {
+                  action.options = options;
+                  action.picked = picked;
+                  if (unconfirmed !== undefined)
+                    record.pickRead = { unconfirmed };
                 },
               }
             : {}),
@@ -2089,6 +2132,21 @@ export async function runAuthored(
     ...(room === undefined ? {} : { settledAfterMs: room.settledAfterMs }),
   });
 
+  // A target the source could not capture after a step opened two or more
+  // tabs is said as those tabs, as the walk says its own (`walk.ts`).
+  const sourceStop = run.stop();
+  const heldFailed = deps.held?.failed() != null;
+  const twoTabs = sourceTwoTabs(sourceStop, walked.twoTabsNote, heldFailed);
+  if (twoTabs !== null) {
+    deps.onProgress?.({
+      step: walked.completed,
+      total: walked.total,
+      keyframes: walked.bundle?.keyframes.length ?? 0,
+      state: "failed",
+      note: twoTabs,
+    });
+  }
+
   return {
     ...walked,
     // The source's own stop wins where there is one, and the two cannot both
@@ -2097,10 +2155,11 @@ export async function runAuthored(
     // persist the bundle — which is the LATER fact, and the first stop reason
     // is the one that explains the run. Except a page the held clock gave up
     // on: the source's stop is a call on the closed page failing after it.
-    reason:
-      deps.held?.failed() != null
-        ? walked.reason
-        : (run.stop() ?? walked.reason),
+    reason: heldFailed
+      ? walked.reason
+      : twoTabs !== null
+        ? "twoTabsOpened"
+        : (sourceStop ?? walked.reason),
     document: assembled.document,
     documentError: assembled.error,
     steps: run.steps,
@@ -2123,4 +2182,20 @@ export async function runAuthored(
       ? {}
       : { returnsPanned: assembled.returnsPanned }),
   };
+}
+
+/**
+ * The walk's two-tab note when it is the source's stop: its own capture
+ * missed a target after a two-tab step. Null otherwise, and when the held
+ * clock gave up on the page, whose failure is then the reason and the note
+ * (`play.ts`'s failedNote), so the two-tab note is neither returned nor said.
+ */
+export function sourceTwoTabs(
+  sourceStop: ReplayStopReason | null,
+  twoTabsNote: string | undefined,
+  heldFailed: boolean,
+): string | null {
+  return sourceStop === "unresolvedAnchor" && !heldFailed
+    ? (twoTabsNote ?? null)
+    : null;
 }

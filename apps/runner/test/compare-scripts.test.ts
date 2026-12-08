@@ -9,7 +9,7 @@ const FIXTURES = join(import.meta.dirname, "fixtures");
 const places = { sample: "http://127.0.0.1:5000" };
 
 describe("film:compare's scripts", () => {
-  it("are the sixteen, and each is a valid DemoScript once its places are filled", () => {
+  it("are the seventeen, and each is a valid DemoScript once its places are filled", () => {
     const files = readdirSync(DIR)
       .filter((f) => f.endsWith(".json"))
       .sort();
@@ -19,10 +19,12 @@ describe("film:compare's scripts", () => {
     // (2026-10-27); `button-run.json` the camera's follow through a run
     // (2026-10-22); `video-as-code.json` the script's trim and per-click
     // zoom (2026-11-02); `same-document.json` an address change inside one
-    // document (2026-11-07). Five are input-coverage go/no-gos
-    // (keydown, select, new tab, dialog), against four fixture pages (the two
-    // native-select scripts share one). `inputs.json` the key and click
-    // marks, which executor-inputs-picture records.
+    // document (2026-11-07). Six are input-coverage go/no-gos
+    // (keydown, select, new tab, dialog), against four fixture pages (the
+    // three native-select scripts share one: `native-select.json` picks with
+    // the select step, the click and keys ones stop `useSelect` by design).
+    // `inputs.json` the key and click marks, which executor-inputs-picture
+    // records.
     expect(files).toEqual([
       "actual.json",
       "button-run.json",
@@ -33,6 +35,7 @@ describe("film:compare's scripts", () => {
       "keydown-field.json",
       "native-select-click.json",
       "native-select-keys.json",
+      "native-select.json",
       "new-tab.json",
       "same-document.json",
       "sample-app.json",
@@ -53,9 +56,9 @@ describe("film:compare's scripts", () => {
       served += 1;
       expect(existsSync(join(FIXTURES, page)), `${f}: ${page}`).toBe(true);
     }
-    // same-document.json, the five input go/no-gos and inputs.json: the
+    // same-document.json, the six input go/no-gos and inputs.json: the
     // check above ran.
-    expect(served).toBe(7);
+    expect(served).toBe(8);
   });
 
   it("fills {sample}", () => {

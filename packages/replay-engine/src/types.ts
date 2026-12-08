@@ -6,6 +6,7 @@ import type {
   StrategyName,
 } from "@demoman/scene-schema";
 import type { AnsweredDialog } from "./dialogs.js";
+import type { OpenedTab } from "./tabs.js";
 
 export interface Rect {
   x: number;
@@ -400,6 +401,36 @@ export type ReplayStopReason =
    * report it as done, so it was not begun.
    */
   | "dragNoDistance"
+  /**
+   * A click on a dropdown `<select>`, or on an `<option>` in one. The click
+   * would open an OS popup no frame shows, and an option has no box to
+   * click; the `select` step picks instead (`select.ts`).
+   */
+  | "useSelect"
+  /**
+   * A `select` step that set the option and fired `change`, and the select
+   * read back afterwards does not show it: the page put it back. A select
+   * not found again is counted when the page navigated or the node picked
+   * still shows the option (`select.ts`), and stops here otherwise.
+   */
+  | "selectNotChanged"
+  /** A `select` step's label is no option of the select. */
+  | "optionMissing"
+  /** A `select` step's option is disabled, so a person could not pick it. */
+  | "optionDisabled"
+  /** A `select` step's label names more than one option. */
+  | "optionAmbiguous"
+  /** A `select` step on a multi-select, which it cannot pick one option of. */
+  | "selectMultiple"
+  /** A `select` step on a disabled select (or one in a disabled fieldset),
+   *  which a person could not open. */
+  | "selectDisabled"
+  /**
+   * A step opened two or more tabs at once, the first was played in the
+   * recorded tab, and a later step's target is not on its page: it may be
+   * on a tab the run did not follow. The note names the tabs.
+   */
+  | "twoTabsOpened"
   | "waitTimeout"
   | "occlusionTimeout"
   | "debuggerUnavailable"
@@ -551,6 +582,19 @@ export interface ReplayResult {
    * `unconfirmedClicks` is; the walk always sets it.
    */
   dialogs?: AnsweredDialog[];
+  /**
+   * Every tab the recorded page opened, in order, with the action it opened
+   * during (null with no step acting) and whether the walk played it in the
+   * recorded tab. Optional as `dialogs` is; the walk always sets it.
+   */
+  tabs?: OpenedTab[];
+  /**
+   * Set while no target has resolved since a step opened two or more tabs
+   * and the first played in the recorded tab: the note a target not found
+   * then is said with (`twoTabsOpened`). The walk applies it to its own
+   * stop, an authored run to its source's.
+   */
+  twoTabsNote?: string;
   /**
    * True **iff** a bundle was built and the store refused to hold it.
    *

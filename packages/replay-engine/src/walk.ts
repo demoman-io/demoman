@@ -126,6 +126,14 @@ import {
   scrollIntoViewFunction,
   scrollWillMove,
 } from "./scroll.js";
+import {
+  isNativeDropdown,
+  NATIVE_DROPDOWN,
+  optionsWindow,
+  type PickReadBack,
+  pickOption,
+  type SelectOutcome,
+} from "./select.js";
 import { type SettleReport, settlePaintExpression } from "./settle.js";
 import { degradation } from "./span.js";
 import {
@@ -140,6 +148,12 @@ import {
   stepSettleExpression,
   stillEcho,
 } from "./step-settle.js";
+import {
+  createTabWatcher,
+  type OpenedTab,
+  pageOf,
+  twoTabsNote,
+} from "./tabs.js";
 import type {
   CdpSession,
   Clock,
@@ -266,10 +280,25 @@ export interface WalkStep {
    * does not stop: an app that stopped asking is not a broken take.
    */
   recordedDialog?: DialogIntent;
-  /** After a click, type or press: every dialog it opened, as answered, and
-   *  `[]` when it opened none. Called again, with all of them, when the step
+  /** After a click, type, press or select: every dialog it opened, as
+   *  answered, and `[]` when it opened none. Called again, with all of them, when the step
    *  is disarmed: a dialog can open after the verb. */
   onDialog?(records: DialogRecord[]): void;
+  /** After a verb that opened a new tab whose page the walk then played in
+   *  the recorded tab: the step navigated, as a `waitForLoad` says one will. */
+  onTabPlayed?(): void;
+  /**
+   * After a `select` whose pick the select kept: the labels it listed, at
+   * most `OPTIONS_KEPT` around the pick (`optionsWindow`), with the picked
+   * row's index in them, for the take's card; and `unconfirmed`, why it was
+   * counted without a read-back (`pickOption`). Not called for a pick that
+   * stopped the run.
+   */
+  onPicked?(pick: {
+    options: string[];
+    picked: number;
+    unconfirmed?: string;
+  }): void;
   /**
    * A re-shoot's recorded interval from the previous step's marker to this
    * one's, in ms — `to.timestamp - from.timestamp`, the number `planScene`
@@ -308,6 +337,11 @@ export interface WalkStep {
     end: AnchorIntent | null;
     onEnd?(rect: Rect, pressedAt?: DragSpot): void;
   };
+}
+
+/** A `select`'s way back to the walk: see `pickFor`. */
+interface PickPort extends PickReadBack {
+  done(outcome: SelectOutcome): void;
 }
 
 /** A drag, measured and ready: both points in CSS px, and the end's box (a
@@ -707,6 +741,9 @@ interface Located {
    * at it.
    */
   report: ResolveReport | null;
+  /** The step's own stop, where the element was found and is one the verb
+   *  cannot act on: a click on a native dropdown (`useSelect`). */
+  stop?: ReplayStopReason;
 }
 
 const LOST: Located = { handle: null, failureReason: null, report: null };
@@ -1318,6 +1355,17 @@ export async function runWalk(
   // Every JavaScript dialog is answered, as the step asks or OK, and said:
   // left open, it blocks the page and the step that opened it.
   const dialogs = createDialogAnswerer(cdp, DIALOG_BEAT_MS);
+  // Every tab the page opens is heard and listed: a step's first plays in
+  // this tab (`tabsPlayed`), and none goes unmentioned.
+  const tabs = createTabWatcher(cdp);
+  /** The tabs of a step that opened two or more, the first played here,
+   *  until a target resolves on the page it played: a target not found
+   *  before then is said as these (`twoTabsOpened`), and one found ends it,
+   *  so a later step's own failure keeps its own reason. */
+  let twoTabsWaiting: string[] | null = null;
+  /** A wait that timed out with its target nowhere on the page: after a
+   *  two-tab step, that target may be on the tab not followed. */
+  let waitedForAbsent = false;
 
   /**
    * The emulated viewport, asserted onto the page.
@@ -2546,6 +2594,11 @@ export async function runWalk(
   const measure = async (
     objectId: string,
     ask: "rendered" | "seen" = "rendered",
+    /** A click's: also asks, in the same call, whether the element is a
+     *  native dropdown, and leaves the answer here. A call of its own on
+     *  every click shifted a held take's frames against its videos (a loop
+     *  scrolled back showed where it was left, 2 runs in 6). */
+    dropdown?: { is: boolean },
   ): Promise<Rect | null> => {
     await noteZoom();
     // `DOM.getBoxModel` *rejects* for a node with no layout box — a
@@ -2584,18 +2637,28 @@ export async function runWalk(
         | { border?: number[] }
         | undefined;
       if (model?.border === undefined) return null;
-      shown = (
+      const visible =
+        ask === "seen"
+          ? `(${seenNow.toString()})(this)`
+          : "this.checkVisibility()";
+      const answer = (
         (
           await cdp.send("Runtime.callFunctionOn", {
             objectId,
             functionDeclaration:
-              ask === "seen"
-                ? `function(){return (${seenNow.toString()})(this)}`
-                : "function(){return this.checkVisibility()}",
+              dropdown === undefined
+                ? `function(){return ${visible}}`
+                : `function(){return {shown: ${visible}, dropdown: (${NATIVE_DROPDOWN}).call(this)}}`,
             returnByValue: true,
           })
         ).result as { value?: unknown } | undefined
       )?.value;
+      if (dropdown === undefined) shown = answer;
+      else {
+        const both = answer as { shown?: unknown; dropdown?: unknown } | null;
+        shown = both?.shown;
+        dropdown.is = both?.dropdown === true;
+      }
     } catch {
       return null;
     }
@@ -2655,6 +2718,9 @@ export async function runWalk(
   const locate = async (
     target: AnchorIntent | null,
     ask: "rendered" | "seen" = "rendered",
+    /** A click's: refuse a native dropdown before measuring, since its
+     *  options have no box and would otherwise read as lost. */
+    refuseDropdown = false,
   ): Promise<Located> => {
     if (target === null) return LOST;
 
@@ -2698,7 +2764,21 @@ export async function runWalk(
       | undefined;
     if (result?.objectId === undefined) return UNREACHABLE;
 
-    const rect = await measure(result.objectId, ask);
+    const dropdown = refuseDropdown ? { is: false } : undefined;
+    const rect = await measure(result.objectId, ask, dropdown);
+    // An option of a closed dropdown has no box, so `measure` never asked
+    // it: asked here, on that path alone.
+    if (
+      dropdown !== undefined &&
+      (dropdown.is ||
+        (rect === null && (await isNativeDropdown(cdp, result.objectId))))
+    )
+      return {
+        handle: null,
+        failureReason: null,
+        report: null,
+        stop: "useSelect",
+      };
     return rect === null
       ? LOST
       : {
@@ -3570,6 +3650,50 @@ export async function runWalk(
     unmarkInFlight();
     return true;
   };
+  /** The pick a `select` step's verb came to; null until it has one. */
+  let picked: SelectOutcome | null = null;
+  /** What `performVerb` needs for a `select`: the select found afresh for
+   *  the read-back, and where to leave the outcome. */
+  const pickFor = (step: WalkStep): PickPort | undefined => {
+    picked = null;
+    if (step.action.kind !== "select") return undefined;
+    const navs = navigationsSeen;
+    const commits = documentsCommitted;
+    return {
+      relocate: async () =>
+        (await locate(step.target)).handle?.objectId ?? null,
+      navigated: () =>
+        navigationsSeen !== navs || documentsCommitted !== commits,
+      done: (outcome) => {
+        picked = outcome;
+      },
+    };
+  };
+  /**
+   * A `select`'s pick, acted on: the labels to the source when the select
+   * kept it, else the run stops with the refusal and its note, which names
+   * the label and the select. True when the run stops here. A select step
+   * whose verb left no outcome is a broken contract, said by a throw.
+   */
+  const pickStopped = (step: WalkStep): boolean => {
+    if (step.action.kind !== "select") return false;
+    const outcome = picked as SelectOutcome | null;
+    picked = null;
+    if (outcome === null) throw new Error("the walk's select left no pick");
+    if (outcome.ok) {
+      step.onPicked?.({
+        ...optionsWindow(outcome.options, outcome.index),
+        ...(outcome.unconfirmed === undefined
+          ? {}
+          : { unconfirmed: outcome.unconfirmed }),
+      });
+      return false;
+    }
+    reason = outcome.reason;
+    failureNote = outcome.note;
+    unmarkInFlight();
+    return true;
+  };
   /**
    * Hands a step's dialogs to it, and stops the run when an answer could not
    * be sent, the script's answer did not fit the dialog, or (once the step
@@ -3629,8 +3753,8 @@ export async function runWalk(
     lastCompletedActionId = armed.lastCompletedActionId;
     return true;
   };
-  /** Before a click, type or press: ends the step armed before it, and arms
-   *  this one. True when what the earlier step opened stops the run. */
+  /** Before a click, type, press or select: ends the step armed before it,
+   *  and arms this one. True when what the earlier step opened stops the run. */
   const armDialogs = (step: WalkStep, actionId: string): boolean => {
     if (dialogsSettled()) return true;
     dialogs.arm(actionId, step.dialog ?? step.recordedDialog);
@@ -3641,6 +3765,77 @@ export async function runWalk(
    *  (a hover or a drag reads none the step before it still holds). */
   const dialogsOf = (step: WalkStep): DialogsSeen | null =>
     dialogStep?.step === step ? dialogs.seen() : null;
+  /**
+   * After a verb: the first tab it opened is played in this tab, navigated
+   * to as part of the step, so the step's settle waits for it as for a
+   * navigating click. True when the run stops here: the page could not be
+   * played in this tab, which is said with the tab's address.
+   *
+   * shortcut: a form posted to a new tab is navigated to by its address, a
+   * GET; `Page.windowOpen` does not say the method. And a GET with side
+   * effects (a one-time token, a magic link) has usually been requested by
+   * the opened tab already before it is closed, so it runs twice. Upgrade
+   * by reading the opened target's first request, and playing its answer,
+   * when such a page needs recording.
+   */
+  const tabsPlayed = async (
+    step: WalkStep,
+    opened: OpenedTab[],
+  ): Promise<boolean> => {
+    const first = opened[0];
+    if (first === undefined) return false;
+    // A tab opened blank (`window.open()` filled by script) has no page of
+    // its own to play: listed, not followed.
+    if (!/^(https?|file):/.test(first.url)) return false;
+    let refused: string | null = null;
+    let download = false;
+    const commits = documentsCommitted;
+    let newDocument = false;
+    try {
+      const answer = await cdp.send("Page.navigate", { url: first.url });
+      if (typeof answer.errorText === "string" && answer.errorText !== "")
+        refused = answer.errorText;
+      download = answer.isDownload === true;
+      // Only a new document has a loader; an address within this one does not.
+      newDocument = answer.loaderId !== undefined;
+    } catch (error) {
+      refused = describeSettleError(error);
+    }
+    if (refused === null) {
+      first.playedInPlace = true;
+      twoTabsWaiting = opened.length > 1 ? opened.map((tab) => tab.url) : null;
+      step.onTabPlayed?.();
+      // The load is played before anything is asked of the page, as a
+      // navigating click's is (`settleAndCaptureNow`): a still sent straight
+      // after `Page.navigate` answered "Not attached to an active page"
+      // (measured 2026-12-07). Held: asked between frames, so the frame it
+      // ends on is the page's, not the event's. A load slower than this
+      // goes on, and the next step's wait or target says what is missing.
+      const loadBy = at() + NAVIGATE_TIMEOUT_MS;
+      while (
+        newDocument &&
+        at() < loadBy &&
+        (documentsCommitted === commits ||
+          (held === undefined
+            ? topLoading
+            : held.owing() || (await documentLoading())))
+      )
+        await clock.sleep(held === undefined ? 50 : frameMs);
+      return false;
+    }
+    // Chrome answers a download (`isDownload`, measured 2026-12-07 for a
+    // .csv and a .zip) or a page with nothing to show with ERR_ABORTED, and
+    // the tab stays where it was: as a person's would, the run goes on
+    // there, and the report says the tab was not followed.
+    if (download || refused === "net::ERR_ABORTED") {
+      first.notFollowed = `${pageOf(first.url)} did not open as a page (a download, or nothing to show), so the run stayed on this one`;
+      return false;
+    }
+    reason = "portFailure";
+    failureNote = `the step opened a new tab at ${pageOf(first.url)}, and that page could not be played in the recorded tab (${refused})`;
+    unmarkInFlight();
+    return true;
+  };
   try {
     // --- setup -----------------------------------------------------------
     await cdp.send("Page.enable");
@@ -3815,6 +4010,7 @@ export async function runWalk(
               const [found] = await page.resolve([step.target]);
               const saw = found === undefined ? undefined : waitSawOf(found);
               if (saw !== undefined) step.onWaitTimedOut?.(saw);
+              waitedForAbsent = saw === "absent";
             } catch {
               // Said by absence: no `waitSaw`, so the stop keeps its generic
               // `waitTimeout` sentence rather than claim what was not seen.
@@ -3839,6 +4035,9 @@ export async function runWalk(
           reason = refused;
           break;
         }
+        // A wait for an element to show found its target on this page.
+        if (step.action.anchorId !== null && step.action.condition !== "hidden")
+          twoTabsWaiting = null;
         inFlight = step.action.id;
         const waitMarker: FrameBundle["markers"][number] = {
           actionId: step.action.id,
@@ -3934,6 +4133,7 @@ export async function runWalk(
         await stepStill(keyAction.id);
         if (armDialogs(step, keyAction.id)) break;
         if (!continuous) recorder?.open();
+        tabs.arm(keyAction.id);
         await gate.section(() =>
           pressCombo(cdp, keyAction.modifiers ?? [], keyAction.key),
         );
@@ -3943,6 +4143,10 @@ export async function runWalk(
           await shot(null);
         }
         if (dialogStopped(step, keyDialogs, false)) break;
+        // Awaited only when a tab opened: a step that opened none must not
+        // move the walk's clock (`walk-plan.test.ts`).
+        const opened = tabs.disarm();
+        if (opened.length > 0 && (await tabsPlayed(step, opened))) break;
         stillOwed = true;
         verbs++;
         if (room !== undefined) pendingAct = { marker, verbEndMs: at() };
@@ -3963,7 +4167,11 @@ export async function runWalk(
         continue;
       }
 
-      const located = await locate(step.target);
+      const located = await locate(
+        step.target,
+        "rendered",
+        step.action.kind === "click",
+      );
       // The approach is part of the take, so it is recorded. The span opens
       // BEFORE the scroll and closes after it, and it is a span of its own
       // rather than the one the verb runs in: that keeps the beat's marker
@@ -4037,9 +4245,10 @@ export async function runWalk(
           : await bringIntoView(located.handle, aim);
       if (record) await recorder?.close();
       if (handle === null) {
-        reason = stopForResolveFailure(located.failureReason);
+        reason = located.stop ?? stopForResolveFailure(located.failureReason);
         break;
       }
+      twoTabsWaiting = null;
       // Where the approach scroll ended, for the marker: the renderer plays
       // the beat's `afterScrollMs` from here (spec 2026-11-13 Part 3).
       const scrollEndAt = continuous && scrolls ? at() : undefined;
@@ -4331,13 +4540,17 @@ export async function runWalk(
       }
       if (zoomedClick) lastHeldUntil = lastZoom?.arrivalMs ?? null;
       await stepStill(step.action.id);
-      // A click or a type's click keeps what it opens; a press is armed above.
+      // A click, a type's click or a select's change handler keeps what it
+      // opens; a press is armed above.
       if (
-        (step.action.kind === "click" || step.action.kind === "type") &&
+        (step.action.kind === "click" ||
+          step.action.kind === "type" ||
+          step.action.kind === "select") &&
         armDialogs(step, step.action.id)
       )
         break;
 
+      tabs.arm(step.action.id);
       if (continuous) {
         // No span to open and no still to take after the verb: the recorder
         // keeps whatever the page paints, and a settled still follows once
@@ -4362,6 +4575,7 @@ export async function runWalk(
                 step.onFieldRead,
                 step.onLastKeyUnpainted,
                 step.onFieldNotCleared,
+                pickFor(step),
               ),
         );
         const seen = dialogsOf(step);
@@ -4371,6 +4585,11 @@ export async function runWalk(
         verbs++;
         if (seen !== null && dialogStopped(step, seen, false)) break;
         if (clickStopped(step.action.kind, clicked)) break;
+        if (pickStopped(step)) break;
+        // Awaited only when a tab opened: a step that opened none must not
+        // move the walk's clock (`walk-plan.test.ts`).
+        const opened = tabs.disarm();
+        if (opened.length > 0 && (await tabsPlayed(step, opened))) break;
         if (room !== undefined) pendingAct = { marker, verbEndMs: at() };
         if (heldPlan) heldActEnd = at();
         // A drag holds the zoom it is pressed in until it lets go, zoomed or
@@ -4411,6 +4630,7 @@ export async function runWalk(
                 step.onFieldRead,
                 step.onLastKeyUnpainted,
                 step.onFieldNotCleared,
+                pickFor(step),
               ),
         );
         const seen = dialogsOf(step);
@@ -4418,6 +4638,11 @@ export async function runWalk(
         await recorder?.close();
         if (seen !== null && dialogStopped(step, seen, false)) break;
         if (clickStopped(step.action.kind, clicked)) break;
+        if (pickStopped(step)) break;
+        // Awaited only when a tab opened: a step that opened none must not
+        // move the walk's clock (`walk-plan.test.ts`).
+        const opened = tabs.disarm();
+        if (opened.length > 0 && (await tabsPlayed(step, opened))) break;
         // v9: "did any DOM mutation follow a pure moveTo span?" A hover that
         // changed the page repaints, and a repaint is exactly what the
         // screencast reports — so the span that already exists answers the
@@ -4571,6 +4796,7 @@ export async function runWalk(
     // is said here: a page that was not answered as the run claims is not a
     // finished take.
     const unanswered = await dialogs.stop();
+    tabs.stop();
     if (unanswered !== null) {
       reason ??= "portFailure";
       failureNote =
@@ -4816,6 +5042,20 @@ export async function runWalk(
     failureNote = heldFailed.message;
   }
 
+  // A target not found (or waited for in vain, absent) before any resolved
+  // on the page a two-tab step played may be on a tab the run did not
+  // follow: that is the cause said.
+  // An authored run's own capture stop reads the same note (`authored.ts`).
+  const twoTabs = twoTabsWaiting === null ? null : twoTabsNote(twoTabsWaiting);
+  if (
+    (reason === "unresolvedAnchor" ||
+      (reason === "waitTimeout" && waitedForAbsent)) &&
+    twoTabs !== null
+  ) {
+    reason = "twoTabsOpened";
+    failureNote = failureNote === null ? twoTabs : `${twoTabs}; ${failureNote}`;
+  }
+
   if (failureNote !== null) {
     deps.onProgress?.({
       step: completed,
@@ -4841,6 +5081,8 @@ export async function runWalk(
     ignoredDrags,
     surfaceCrops,
     dialogs: dialogs.answered(),
+    tabs: tabs.opened(),
+    ...(twoTabs === null ? {} : { twoTabsNote: twoTabs }),
     storageRefused,
     hoverSensitive,
     counters,
@@ -4877,6 +5119,7 @@ async function performVerb(
   onFieldRead?: WalkStep["onFieldRead"],
   onLastKeyUnpainted?: WalkStep["onLastKeyUnpainted"],
   onFieldNotCleared?: WalkStep["onFieldNotCleared"],
+  pick?: PickPort,
 ): Promise<ClickVerdict | null> {
   // Every click is checked: the page is asked where the press and the
   // release arrived, against the point both were sent to (`click-probe.ts`).
@@ -5055,6 +5298,16 @@ async function performVerb(
     case "press":
       // Never reaches here: the loop presses a key before it locates anything.
       throw new Error("performVerb: a press is performed by pressCombo");
+    case "select":
+      // The cursor arrived as a click's would, and the video draws a press at
+      // the step's marker (the compositor's `clickKinds`, `resolve.ts`), but
+      // no press is sent: a real one opens the OS popup, which no frame shows
+      // and which stays open over a visible window. The pick is made in the
+      // page instead (`select.ts`).
+      if (pick === undefined)
+        throw new Error("performVerb: a select needs its read-back");
+      pick.done(await pickOption(cdp, objectId, action.option, pick));
+      return null;
     default: {
       const unknown: never = action;
       throw new Error(`performVerb: no verb for ${JSON.stringify(unknown)}`);

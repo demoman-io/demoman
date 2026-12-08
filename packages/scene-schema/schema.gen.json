@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 17
+      "const": 18
     },
     "meta": {
       "type": "object",
@@ -1309,6 +1309,141 @@
               "marker",
               "kind",
               "key"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "anchorId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "timestamp": {
+                "type": "number",
+                "minimum": 0
+              },
+              "marker": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rect": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "height": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "dialogs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "alert",
+                        "confirm",
+                        "prompt",
+                        "beforeunload"
+                      ]
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "answer": {
+                      "type": "string",
+                      "enum": [
+                        "accept",
+                        "dismiss"
+                      ]
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "script",
+                        "default"
+                      ]
+                    },
+                    "beatMs": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "host",
+                    "message",
+                    "answer",
+                    "by",
+                    "beatMs"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "kind": {
+                "type": "string",
+                "const": "select"
+              },
+              "option": {
+                "type": "string"
+              },
+              "options": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "picked": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "beatMs": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "anchorId",
+              "timestamp",
+              "marker",
+              "kind",
+              "option",
+              "options",
+              "picked",
+              "beatMs"
             ],
             "additionalProperties": false
           }

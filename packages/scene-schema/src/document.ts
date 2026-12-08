@@ -8,7 +8,7 @@ import { DEFAULT_WALLPAPER_ID } from "./wallpapers.js";
  *  this version a key the parse drops reads as a newer build's
  *  (`unknownFields`), and the Studio will not save the take, so a removed
  *  field needs a bump and a step that drops it. */
-export const CURRENT_SCHEMA_VERSION = 17;
+export const CURRENT_SCHEMA_VERSION = 18;
 
 const Rect = z.object({
   x: z.number(),
@@ -171,7 +171,8 @@ export const DialogRecordSchema = z.object({
 });
 export type DialogRecord = z.infer<typeof DialogRecordSchema>;
 
-/** Dialogs an action opened: a click, a type's focusing click, or a key press can. */
+/** Dialogs an action opened: a click, a type's focusing click, a key press,
+ *  or a select's change handler can. */
 const dialogs = { dialogs: z.array(DialogRecordSchema).optional() };
 
 const Click = z.object({
@@ -309,6 +310,25 @@ const Drag = z.object({
   ]),
 });
 
+/**
+ * An option picked from a native select (v18). `option` is the label chosen,
+ * and `options` the labels the popup listed, in order. The walk keeps at most
+ * 50 of a longer list; this schema refuses more. `picked` is the chosen row's
+ * index in `options`, so a card never guesses between two rows of one label
+ * (a disabled twin). `beatMs` is the beat the walk allotted the card, so the
+ * render needs no measurement. `dialogs`: what the select's change handler
+ * opened, drawn after its card.
+ */
+const Select = z.object({
+  ...actionBase,
+  ...dialogs,
+  kind: z.literal("select"),
+  option: z.string(),
+  options: z.array(z.string()).max(50),
+  picked: z.number().int().nonnegative(),
+  beatMs: z.number().positive(),
+});
+
 const Action = z.discriminatedUnion("kind", [
   MoveTo,
   Click,
@@ -317,6 +337,7 @@ const Action = z.discriminatedUnion("kind", [
   WaitFor,
   Drag,
   Press,
+  Select,
 ]);
 
 /**

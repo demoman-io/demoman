@@ -48,10 +48,13 @@ const dialog = (actionId: string | null, answer: "accept" | "dismiss") => ({
   beatMs: 0,
 });
 
-/** `held`: the actions the take holds, every step's by default. */
+/** `held`: the actions the take holds, every step's by default, each
+ *  carrying the dialogs the walk heard on it, as the take does; `carries`
+ *  false: none carries any, as a step whose action keeps no dialog. */
 const reportOf = (
   dialogs?: WalkResultLike["dialogs"],
   held: string[] = ["a1", "a2", "a3"],
+  carries = true,
 ) =>
   buildRunReport({
     ...NOT_CHECKED,
@@ -65,7 +68,16 @@ const reportOf = (
     walk: { ...walk, ...(dialogs === undefined ? {} : { dialogs }) },
     steps: [step(1), step(2), step(3)],
     scene: {
-      actions: held.map((id) => ({ id, kind: "click" })),
+      actions: held.map((id) => {
+        const own = carries
+          ? (dialogs ?? []).filter((d) => d.actionId === id)
+          : [];
+        return {
+          id,
+          kind: "click",
+          ...(own.length === 0 ? {} : { dialogs: own }),
+        };
+      }),
       edits: { trim: undefined },
       branding: BRANDING_DEFAULTS,
       cursor: CURSOR_DEFAULTS,
@@ -121,6 +133,15 @@ describe("dialogsOf", () => {
     expect(report.dialogs?.[0]?.drawn).toBe(false);
     // Control: held, the same dialog is drawn.
     expect(reportOf([dialog("a2", "accept")]).dialogs?.[0]?.drawn).toBe(true);
+  });
+
+  it("a dialog its held action does not carry is undrawn", () => {
+    // A select's change handler opened it, and the take kept no card for it
+    // on the action: held is not drawn.
+    const report = reportOf([dialog("a2", "accept")], ["a1", "a2"], false);
+    // Premise: the take holds the step, and its action carries no dialog.
+    expect(report.dialogs).toMatchObject([{ step: 2 }]);
+    expect(report.dialogs?.[0]?.drawn).toBe(false);
   });
 
   it("is absent when none opened", () => {

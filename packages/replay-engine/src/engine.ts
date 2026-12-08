@@ -69,12 +69,22 @@ export async function runReplay(
             // in place, and an action whose dialog no longer opens drops it.
             ...(action.kind === "click" ||
             action.kind === "type" ||
-            action.kind === "press"
+            action.kind === "press" ||
+            action.kind === "select"
               ? {
                   recordedDialog: recordedIntent(action.dialogs?.[0]),
                   onDialog: (records: DialogRecord[]) => {
                     if (records.length > 0) action.dialogs = records;
                     else delete action.dialogs;
+                  },
+                }
+              : {}),
+            // The labels the select lists now, as an authored run keeps them.
+            ...(action.kind === "select"
+              ? {
+                  onPicked: ({ options, picked }) => {
+                    action.options = options;
+                    action.picked = picked;
                   },
                 }
               : {}),

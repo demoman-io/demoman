@@ -1,0 +1,10 @@
+{
+  "name": "Pick a plan with the select step",
+  "target": "http://127.0.0.1:8130/native-select-app.html",
+  "viewport": { "width": 1280, "height": 800 },
+  "steps": [
+    { "do": "waitForLoad" },
+    { "do": "select", "on": { "stableId": "plan" }, "option": "Team" },
+    { "do": "click", "on": { "stableId": "continue" } }
+  ]
+}

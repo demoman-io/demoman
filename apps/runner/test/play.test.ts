@@ -67,6 +67,22 @@ describe("stopDetail", () => {
     ).toBe(clickNotDeliveredDetail("at 3,4"));
   });
 
+  // Red if a select's stop prints the reason's sentence, which cannot name
+  // the label or the select, instead of the walk's note.
+  it("says a select's stop in the walk's note, which names the label and the select", () => {
+    const note = '#plan has no option labelled "Gold"; its options are "Free"';
+    expect(
+      stopDetail(
+        target,
+        played(stoppedAt("optionMissing"), { failedNote: note }),
+      ),
+    ).toBe(note);
+    // Not every unperformable step: one with no note keeps the sentence.
+    expect(
+      stopDetail(target, played(stoppedAt("unperformableStep"))),
+    ).toBeUndefined();
+  });
+
   it("names a target that did not load", () => {
     expect(
       stopDetail(

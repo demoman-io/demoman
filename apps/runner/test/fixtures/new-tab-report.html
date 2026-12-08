@@ -4,12 +4,28 @@
     <meta charset="utf-8" />
     <title>Q3 report</title>
     <style>
-      body { font: 16px system-ui, sans-serif; margin: 40px; }
+      /* Amber, so a frame of this page is told from the white page that
+         opened it (executor-tabs.test.ts reads it off the take's frames). */
+      body { font: 16px system-ui, sans-serif; margin: 40px; background: #fde68a; }
       button { font: inherit; padding: 6px 10px; }
     </style>
   </head>
   <body>
     <h1>Q3 report</h1>
     <button type="button" id="download">Download report</button>
+    <!-- Every visibility this page has had, so a run can tell it stayed the
+         tab in front (executor-tabs.test.ts reads it off the end page). -->
+    <p id="visibility"></p>
+    <script>
+      const seen = [document.visibilityState];
+      const say = () => {
+        document.getElementById("visibility").textContent = `visibility: ${seen.join(", ")}`;
+      };
+      document.addEventListener("visibilitychange", () => {
+        seen.push(document.visibilityState);
+        say();
+      });
+      say();
+    </script>
   </body>
 </html>

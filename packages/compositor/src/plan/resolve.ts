@@ -73,6 +73,18 @@ export interface ResolvedDialogCard {
   pressedFromMs: number;
 }
 
+/** One select's popup over its hold: shown across `range` (output ms),
+ *  opened under `rect` (CSS px) with `option` picked. */
+export interface ResolvedSelectCard {
+  actionId: string;
+  range: OutputRange;
+  rect: Rect;
+  option: string;
+  options: string[];
+  /** The picked row's index in `options`. */
+  picked: number;
+}
+
 export interface ResolvedPlan {
   plan: RenderPlan;
   timeline: Timeline;
@@ -159,6 +171,10 @@ export interface ResolvedPlan {
   cosmetics: ResolvedCosmetic[];
   /** The dialog cards, in output order; empty for a take without dialogs. */
   dialogCards: ResolvedDialogCard[];
+  /** The select cards, in output order; empty for a take without selects.
+   *  A select with no rect has none, and a `selectCard` entry in
+   *  `clampedRanges` says so. */
+  selectCards: ResolvedSelectCard[];
   /** The trim, on the untrimmed output axis. The whole output when none. */
   range: OutputRange;
   /** Trim sides whose step the bundle has no marker for; that side is uncut. */
@@ -936,6 +952,7 @@ export function resolvePlan(
       cosmetics: kept.cosmetics,
       holds: kept.holds,
       dialogs: kept.dialogs,
+      selects: kept.selects,
       removedSteps: kept.removedSteps,
       attachedToCuts: kept.attachedToCuts,
     };
@@ -1040,9 +1057,13 @@ export function resolvePlan(
   // of its own.
   // A drag presses at its marker too; its release is in `heldPresses`. A key
   // press counts here too, for the screens and the rests; it ripples only on
-  // a take from before schema 17 (`planKeyMarks`).
+  // a take from before schema 17 (`planKeyMarks`). A select is drawn pressed
+  // at its marker as a click is, though the walk sends no press (its pick is
+  // made in the page: `performVerb`).
   const clickKinds = new Set(
-    bundle.source === "replay" ? ["click", "type", "drag", "press"] : ["click"],
+    bundle.source === "replay"
+      ? ["click", "type", "drag", "press", "select"]
+      : ["click"],
   );
   const clickActionIds = new Set(
     (scene?.actions ?? [])
@@ -1120,27 +1141,58 @@ export function resolvePlan(
   });
 
   // Each card over its own hold segment: the first hold standing at its
-  // marker, since `holdInstants` places dialog holds before any other.
+  // marker, since `holdInstants` places card holds before any other, a
+  // select's before a dialog's.
   // None when the bundle has no marker for the step or a cut took the
   // instant out, as `holdInstants` drops the hold itself then.
+  const holdStartMs = (actionId: string): number | undefined => {
+    const markerMs = markerSourceMs.get(actionId);
+    if (markerMs === undefined) return undefined;
+    // Where `holdInstants` put the hold: a marker past the source's end
+    // holds at its end.
+    const sourceMs = holdSourceMs(markerMs, 0, timeline.sourceDurationMs);
+    // Within a microsecond, as `buildTimeline` matches a hold to its seam.
+    return timeline.segments.find(
+      (s) => s.kind === "hold" && Math.abs(s.srcStartMs - sourceMs) <= 1e-6,
+    )?.outStartMs;
+  };
   const dialogCards: ResolvedDialogCard[] = (plan.dialogs ?? []).flatMap(
     (hold) => {
-      const markerMs = markerSourceMs.get(hold.actionId);
-      if (markerMs === undefined) return [];
-      // Where `holdInstants` put the hold: a marker past the source's end
-      // holds at its end.
-      const sourceMs = holdSourceMs(markerMs, 0, timeline.sourceDurationMs);
-      // Within a microsecond, as `buildTimeline` matches a hold to its seam.
-      const segment = timeline.segments.find(
-        (s) => s.kind === "hold" && Math.abs(s.srcStartMs - sourceMs) <= 1e-6,
-      );
-      if (segment === undefined) return [];
-      let startMs = segment.outStartMs;
+      const outStartMs = holdStartMs(hold.actionId);
+      if (outStartMs === undefined) return [];
+      // After the list of a select whose change opened it.
+      let startMs =
+        outStartMs +
+        (plan.selects?.find((s) => s.actionId === hold.actionId)?.durationMs ??
+          0);
       return hold.cards.map((card) => {
         const range = { startMs, endMs: startMs + card.beatMs };
         startMs = range.endMs;
         return { range, card, pressedFromMs: range.endMs - DIALOG_PRESS_MS };
       });
+    },
+  );
+  const selectCards: ResolvedSelectCard[] = (plan.selects ?? []).flatMap(
+    ({ actionId, durationMs, rect, option, options, picked }) => {
+      const startMs = holdStartMs(actionId);
+      if (startMs === undefined) return [];
+      // The hold is the walk's record and stays; only the card is lost.
+      const lost =
+        rect === undefined
+          ? `The run measured no box for the select that picked "${option}"`
+          : options[picked] !== option
+            ? `The take's list for the select that picked "${option}" does not hold it at row ${picked + 1} of ${options.length}`
+            : null;
+      if (lost !== null || rect === undefined) {
+        clampedRanges.push({
+          id: actionId,
+          kind: "selectCard",
+          note: `${lost}, so its list is not drawn: the video holds on the page for that beat without it.`,
+        });
+        return [];
+      }
+      const range = { startMs, endMs: startMs + durationMs };
+      return [{ actionId, range, rect, option, options, picked }];
     },
   );
 
@@ -1163,6 +1215,7 @@ export function resolvePlan(
     cursorRestOutputMs: cursorRestSpans(bridged, timeline, clickOutputMs),
     cosmetics,
     dialogCards,
+    selectCards,
     range: trim.range,
     trimUnplaced: trim.unplaced.map((side) =>
       side === "start" ? "head" : "tail",

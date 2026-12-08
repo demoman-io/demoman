@@ -83,11 +83,12 @@ export function capsOf(modifiers: readonly Modifier[], key?: string): KeyCap[] {
 }
 
 /** Whether a render of this take draws text, and so needs Geist loaded
- *  first: a dialog card, a key pill, or a ×2/×3 tag or "+ click". */
+ *  first: a dialog or select card, a key pill, or a ×2/×3 tag or "+ click". */
 export function needsTextFont(scene: SceneDocument): boolean {
   return scene.actions.some(
     (a) =>
       ("dialogs" in a && (a.dialogs?.length ?? 0) > 0) ||
+      a.kind === "select" ||
       (a.kind === "press" && a.modifiers !== undefined) ||
       (a.kind === "click" &&
         (a.clicks !== undefined || a.modifiers !== undefined)),

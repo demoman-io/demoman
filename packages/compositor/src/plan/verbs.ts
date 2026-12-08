@@ -37,4 +37,5 @@ export const VERBS: Record<SceneAction["kind"], VerbTraits> = {
   waitFor: { cursorTravels: false, approach: "none" },
   drag: { cursorTravels: true, approach: "nearest" },
   press: { cursorTravels: false, approach: "none" },
+  select: { cursorTravels: true, approach: "nearest" },
 };

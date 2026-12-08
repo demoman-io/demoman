@@ -340,5 +340,21 @@ describe("needsTextFont", () => {
         ),
       ),
     ).toBe(true);
+    // A select's card lists its options in Geist.
+    expect(
+      needsTextFont(
+        plus({
+          id: "sel",
+          anchorId: "a-search",
+          timestamp: 9500,
+          marker: "select:a-search",
+          kind: "select",
+          option: "Paid",
+          options: ["Paid"],
+          picked: 0,
+          beatMs: 1200,
+        }),
+      ),
+    ).toBe(true);
   });
 });

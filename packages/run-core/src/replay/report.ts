@@ -35,6 +35,7 @@ import type { RunLook } from "../brand-kit.js";
 import type { RecordingFrameRate } from "../recording-frame-rate.js";
 import type { RefilmInfo } from "../refilm/merge.js";
 import type { EndPage } from "../snapshot-walk.js";
+import { scrubUrl } from "../url.js";
 import type { RecordingReport } from "./fidelity.js";
 import type { FilmReport } from "./film.js";
 import { frozenRoutes, type NoticeRoute } from "./routes.js";
@@ -120,6 +121,9 @@ export interface StepReport {
    *  text went in beside it: that text (`before`), absent for a credential;
    *  or `why` the select could not say, when it threw. */
   fieldNotCleared?: { before?: string; why?: string };
+  /** A `select` counted without reading its pick back from the select
+   *  found afresh (the page navigated, hid or removed it on change): why. */
+  pickRead?: { unconfirmed: string };
   /** A `waitForLoad` that was met: false when no load started since the
    *  previous step began — a note, not a divergence. */
   loadSeen?: boolean;
@@ -424,7 +428,7 @@ export interface RunReport {
   /**
    * Every JavaScript dialog the run answered, in order. `step` is
    * the script step it opened during (1-based), null for one that opened with
-   * no click, type or press armed (a load, a drag), which the video does not
+   * no click, type, press or select armed (a load, a drag), which the video does not
    * draw (`drawn` false). Absent when no dialog opened.
    */
   dialogs?: {
@@ -435,6 +439,21 @@ export interface RunReport {
     text?: string;
     by: "script" | "default";
     drawn: boolean;
+  }[];
+  /**
+   * Every tab the page opened, in order. `step` is the script step it
+   * opened during (1-based), null for one that opened with no step acting
+   * (a timer, a load), which is listed and not followed; `playedInPlace`
+   * whether the run played its page in the recorded tab; `notFollowed` why
+   * a step's tab the run tried was not (its address was a download). `url`
+   * is scrubbed as every address the run keeps is (`scrubUrl`). Absent when
+   * none opened.
+   */
+  tabs?: {
+    step: number | null;
+    url: string;
+    playedInPlace: boolean;
+    notFollowed?: string;
   }[];
   /** What the video looks like (film-check spec §2). Always present: a run
    *  with nothing to check says why, never omits the field. */
@@ -526,6 +545,13 @@ export interface WalkResultLike {
     actionId: string | null;
   })[];
   ignoredDrags?: { actionId: string; note: string }[];
+  /** `ReplayResult.tabs`: optional there, so read as `?? []`. */
+  tabs?: {
+    actionId: string | null;
+    url: string;
+    playedInPlace: boolean;
+    notFollowed?: string;
+  }[];
   /** `AuthoredResult`'s own, carried for `trimNotes`. */
   trimClamped?: { side: "start"; askedMs: number; keptMs: number };
   trimUnplaced?: ("start" | "end")[];
@@ -610,6 +636,7 @@ function toStepReport(step: AuthoredStep): StepReport {
     ...(step.fieldNotCleared === undefined
       ? {}
       : { fieldNotCleared: step.fieldNotCleared }),
+    ...(step.pickRead === undefined ? {} : { pickRead: step.pickRead }),
     ...(step.loadSeen === undefined ? {} : { loadSeen: step.loadSeen }),
   };
 }
@@ -782,8 +809,8 @@ function unconfirmedClicksOf(
 
 /** The walk's dialogs with the script step each opened during. An action this
  *  run has no step for is undrawn like an unowned one, never dropped, and so
- *  is one the take does not hold: a step the run stopped on is not in it, and
- *  the video draws no card for it. */
+ *  is one the take does not hold (a step the run stopped on is not in it) or
+ *  whose action does not carry the dialog: the video draws no card for it. */
 function dialogsOf(
   walk: WalkResultLike,
   steps: readonly AuthoredStep[],
@@ -804,9 +831,19 @@ function dialogsOf(
         answer,
         ...(text === undefined ? {} : { text }),
         by,
+        // Drawn only by an action that carries it: the take's card is read
+        // from there (`planDialogs`), whatever the walk heard.
         drawn:
           record !== undefined &&
-          (scene?.actions.some((a) => a.id === actionId) ?? false),
+          (scene?.actions.some(
+            (a) =>
+              a.id === actionId &&
+              "dialogs" in a &&
+              (a.dialogs ?? []).some(
+                (d) => d.kind === kind && d.message === message,
+              ),
+          ) ??
+            false),
       };
     }),
   };
@@ -818,6 +855,54 @@ function dialogsClause(report: RunReport): string {
   if (all.length === 0) return "";
   const answers = all.map((d) => (d.answer === "accept" ? "OK" : "Cancel"));
   return ` The run answered ${all.length} dialog${all.length === 1 ? "" : "s"} (${answers.join(", ")}).`;
+}
+
+/** The walk's tabs with the script step each opened during, as `dialogsOf`
+ *  numbers them. */
+function tabsOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+): Pick<RunReport, "tabs"> {
+  const all = walk.tabs ?? [];
+  if (all.length === 0) return {};
+  return {
+    tabs: all.map(({ actionId, url, playedInPlace, notFollowed }) => {
+      const record =
+        actionId === null
+          ? undefined
+          : steps.find((s) => s.actionId === actionId);
+      return {
+        step: record === undefined ? null : record.index + 1,
+        url: scrubUrl(url),
+        playedInPlace,
+        ...(notFollowed === undefined ? {} : { notFollowed }),
+      };
+    }),
+  };
+}
+
+/** What became of the tabs the page opened; nothing when none did. */
+function tabsClause(report: RunReport): string {
+  const all = report.tabs ?? [];
+  const played = all.filter((t) => t.playedInPlace).length;
+  const left = all.length - played;
+  const whys = all.flatMap((t) =>
+    t.notFollowed === undefined ? [] : [t.notFollowed],
+  );
+  const why = whys.length === 0 ? "" : `: ${whys.join("; ")}`;
+  return `${
+    played === 0
+      ? ""
+      : played === 1
+        ? " A step opened a new tab; it played in this one."
+        : ` Steps opened ${played} new tabs; each played in this one.`
+  }${
+    left === 0
+      ? ""
+      : left === 1
+        ? ` A page opened a tab that was not followed${why}.`
+        : ` A page opened ${left} tabs that were not followed${why}.`
+  }`;
 }
 
 /** A planned beat that could not be placed is a degradation of the video
@@ -1155,6 +1240,7 @@ export function buildRunReport(args: BuildArgs): RunReport {
           }),
     },
     ...dialogsOf(args.walk, args.steps, args.scene),
+    ...tabsOf(args.walk, args.steps),
     video: args.film,
     recording: args.recording,
     look: args.look,
@@ -1250,9 +1336,9 @@ export function verdictLine(report: RunReport): string {
       unstored.every((w) => w.what === "session") &&
       framesClause(report) === "" &&
       ownClockClause(report) === "";
-    return `${take}: ${said}. ${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, intact)}${dialogsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
+    return `${take}: ${said}. ${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, intact)}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
   }
-  return `${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, framesClause(report) === "" && ownClockClause(report) === "")}${dialogsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
+  return `${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, framesClause(report) === "" && ownClockClause(report) === "")}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
 }
 
 /**
@@ -1275,7 +1361,8 @@ export function prVerdict(report: RunReport): {
   const quiet =
     clause === clean &&
     screensClause(report, true) === "" &&
-    dialogsClause(report) === "";
+    dialogsClause(report) === "" &&
+    tabsClause(report) === "";
   return { clause, details: quiet ? null : verdictLine(report) };
 }
 
@@ -1324,8 +1411,11 @@ function prClause(report: RunReport, clean: string): string {
     report.frames.storageRefused ||
     (report.look?.brandKitError ?? null) !== null ||
     (report.look?.wallpaperError ?? null) !== null ||
-    // A field typed into without being cleared may hold more than its text.
-    report.steps.some((s) => s.fieldNotCleared !== undefined);
+    // A field typed into without being cleared may hold more than its text,
+    // and a pick not read back may not have held.
+    report.steps.some(
+      (s) => s.fieldNotCleared !== undefined || s.pickRead !== undefined,
+    );
   return noted ? `${clean}, with notes` : clean;
 }
 
@@ -1574,17 +1664,23 @@ function screensClause(report: RunReport, intact: boolean): string {
  *  cannot be reordered by accident. */
 function runVerdictLine(report: RunReport): string {
   // Last, after any outcome: a field typed into before a stop is in the
-  // video too, holding more than its text.
-  const uncleared = report.steps
-    .filter((s) => s.fieldNotCleared !== undefined)
-    .map(
-      (s) =>
-        `Step ${s.index + 1} typed into a field it could not clear first (fieldNotCleared).`,
-    );
+  // video too, holding more than its text; and a pick not read back.
+  const notes = report.steps.flatMap((s) => [
+    ...(s.fieldNotCleared === undefined
+      ? []
+      : [
+          `Step ${s.index + 1} typed into a field it could not clear first (fieldNotCleared).`,
+        ]),
+    ...(s.pickRead === undefined
+      ? []
+      : [
+          `Step ${s.index + 1}'s pick was not read back (pickRead): ${s.pickRead.unconfirmed}.`,
+        ]),
+  ]);
   const line = runLineBeforeNotes(report);
-  return uncleared.length === 0
+  return notes.length === 0
     ? line
-    : `${line.replace(/\.?$/, ".")} ${uncleared.join(" ")}`;
+    : `${line.replace(/\.?$/, ".")} ${notes.join(" ")}`;
 }
 
 function runLineBeforeNotes(report: RunReport): string {

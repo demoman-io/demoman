@@ -22,11 +22,76 @@
     </label>
     <p id="chosen">Plan: Free</p>
     <button type="button" id="continue" hidden>Continue with Team</button>
+
+    <!-- The rest is for the select step's refusals
+         (packages/replay-engine/test/integration/select.test.ts); #plan
+         above behaves as it always has. -->
+    <label>Seats <select id="rerender"><option>Free</option><option>Team</option></select></label>
+    <label>Region <select id="refuses"><option>Free</option><option>Team</option></select></label>
+    <label>Tier
+      <select id="tier">
+        <option value="basic">Basic</option>
+        <option value="legacy" disabled>Legacy</option>
+        <option value="pro-monthly">Pro</option>
+        <option value="pro-yearly">Pro</option>
+        <option value="max-retired" disabled>Max</option>
+        <option value="max">Max</option>
+      </select>
+    </label>
+    <label>Add-ons
+      <select id="addons" multiple><option>Backups</option><option>Support</option></select>
+    </label>
+    <label>Colour
+      <select id="colour" size="3"><option>Red</option><option>Green</option><option>Blue</option></select>
+    </label>
+    <div>Team size <span id="shadow-host"></span></div>
+    <!-- A select no person could open, itself or by its fieldset. -->
+    <label>Locked <select id="locked" disabled><option>Free</option><option>Team</option></select></label>
+    <fieldset disabled><label>Fenced <select id="fenced"><option>Free</option><option>Team</option></select></label></fieldset>
+    <!-- Change handlers that alert, hide the select, take it out, or leave
+         the page (a jump menu, to a page with no #jump). -->
+    <label>Notify <select id="alerting"><option>Free</option><option>Team</option></select></label>
+    <label>Hides <select id="hides"><option>Free</option><option>Team</option></select></label>
+    <label>Removes <select id="removes"><option>Free</option><option>Team</option></select></label>
+    <label>Go to <select id="jump"><option>Here</option><option>Report</option></select></label>
+    <pre id="log"></pre>
     <script>
       const plan = document.getElementById("plan");
       plan.addEventListener("change", () => {
         document.getElementById("chosen").textContent = `Plan: ${plan.value}`;
         document.getElementById("continue").hidden = plan.value !== "Team";
+      });
+      // Every input and change any select fires, from the document, so a
+      // select rebuilt below is still heard.
+      const log = document.getElementById("log");
+      for (const type of ["input", "change"])
+        document.addEventListener(type, (e) => {
+          log.textContent += `${type} ${e.target.id} ${e.target.value}\n`;
+        }, true);
+      // A framework re-render: the select is replaced on change, by one that
+      // keeps the value (#rerender) or that puts the old one back (#refuses).
+      const rebuild = (id, keep) => {
+        document.getElementById(id).addEventListener("change", (e) => {
+          const fresh = e.target.cloneNode(true);
+          fresh.value = keep ? e.target.value : "Free";
+          e.target.replaceWith(fresh);
+          rebuild(id, keep);
+        });
+      };
+      rebuild("rerender", true);
+      rebuild("refuses", false);
+      const on = (id, handler) =>
+        document.getElementById(id).addEventListener("change", handler);
+      on("alerting", (e) => alert(`Plan: ${e.target.value}`));
+      on("hides", (e) => { e.target.style.display = "none"; });
+      on("removes", (e) => e.target.remove());
+      on("jump", () => { location.href = "new-tab-report.html?jumped"; });
+      // A select inside an open shadow root. Its `change` does not cross the
+      // root, so the root logs it itself.
+      const root = document.getElementById("shadow-host").attachShadow({ mode: "open" });
+      root.innerHTML = "<select id=\"shadowed\"><option>Free</option><option>Team</option></select>";
+      root.addEventListener("change", (e) => {
+        log.textContent += `change shadowed ${e.target.value}\n`;
       });
     </script>
   </body>

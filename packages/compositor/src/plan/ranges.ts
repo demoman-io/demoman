@@ -17,7 +17,10 @@ export type RangeKind =
    *  `zoom` clamp: the editor's "the end you set could not be reached" is
    *  about those alone. */
   | "zoomFit"
-  | "mask";
+  | "mask"
+  /** A select's popup with no box to open under (`PlannedSelectHold.rect`):
+   *  its hold plays with no card. */
+  | "selectCard";
 
 /**
  * A range the render had to cut to nothing because its end resolved at or

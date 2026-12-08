@@ -89,6 +89,7 @@ describe("the recipe's examples and snapshot reading", () => {
       waitFor: false,
       drag: false,
       press: false,
+      select: false,
       waitForLoad: false,
       pause: false,
     };

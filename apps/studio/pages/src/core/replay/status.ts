@@ -135,6 +135,17 @@ const RECOVERABLE: Record<ReplayStopReason, boolean> = {
   dialogNotOpened: false,
   dialogAnswerUnfit: false,
   dragNoDistance: false,
+  // The script's to fix: the same pick, or click on a dropdown, stops the
+  // same way again.
+  useSelect: false,
+  selectNotChanged: false,
+  optionMissing: false,
+  optionDisabled: false,
+  optionAmbiguous: false,
+  selectMultiple: false,
+  selectDisabled: false,
+  // The script's to fix: the same step opens the same tabs again.
+  twoTabsOpened: false,
   redactedWithoutReplacement: false,
   unresolvedAnchor: false,
   ambiguousAnchor: false,

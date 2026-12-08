@@ -106,10 +106,16 @@ export {
   type ResolvedCosmetic,
   type ResolvedDialogCard,
   type ResolvedPlan,
+  type ResolvedSelectCard,
   resolvePlan,
   sampleCursor,
 } from "./plan/resolve.js";
 export { inScreenSpace, transformAt } from "./plan/screen-space.js";
+export {
+  type PlannedSelectHold,
+  planSelects,
+  SELECT_BEAT_MS,
+} from "./plan/select-cards.js";
 export {
   buildTimeline,
   insideCutClosed,
@@ -203,6 +209,13 @@ export {
   drawDialogCard,
   loadDialogFont,
 } from "./render/draw-dialog.js";
+export {
+  drawSelectCard,
+  SELECT_CARD,
+  type SelectCard,
+  type SelectCardLayout,
+  selectCardLayout,
+} from "./render/draw-select.js";
 export {
   greyscaleProbe,
   meanAbsDiff,

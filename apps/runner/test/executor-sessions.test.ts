@@ -202,11 +202,19 @@ it("closes it before a run loads sessions too", async () => {
       steps: [{ do: "waitFor", on: { text: "Opener" }, until: "visible" }],
     },
     video: { new: "Opener" },
-  })) as { ok: boolean; value?: { outcome: string } };
+  })) as {
+    ok: boolean;
+    value?: { outcome: string; tabs?: { step: number | null; url: string }[] };
+  };
   // Premise: the run went past its door, where sessions load. How it ends
   // is not this case's business.
   expect(run.ok, JSON.stringify(run)).toBe(true);
   expect(run.value?.outcome, JSON.stringify(run)).not.toBe("refusedBeforeRun");
-  // The run's own page opens one pop-out; the earlier call's is gone.
-  await vi.waitFor(() => expect(app.held()).toBe(1), { timeout: 10_000 });
+  // The run's own page opened one pop-out, which the run listed and closed
+  // as it appeared (`play.ts`); it closes only pages that open during its
+  // walk, so the earlier call's is gone only if it was closed at the door.
+  expect(run.value?.tabs, JSON.stringify(run)).toEqual([
+    expect.objectContaining({ step: null, url: `${app.url}/held-page` }),
+  ]);
+  await vi.waitFor(() => expect(app.held()).toBe(0), { timeout: 10_000 });
 }, 120_000);

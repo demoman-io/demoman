@@ -124,6 +124,7 @@ export {
   SCRIPT_VERSION_KIT,
   SCRIPT_VERSION_MOTION,
   SCRIPT_VERSION_PRESS,
+  SCRIPT_VERSION_SELECT,
   type ScriptStep,
   ScriptStepSchema,
   type ScriptTarget,

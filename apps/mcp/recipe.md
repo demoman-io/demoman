@@ -219,6 +219,7 @@ re-films the flow's current video from its saved script and current
 `scene.json` (steps, name, look, pauses, added steps), as a new video, counted as a run. Refused with `unfilledHoles` when the video kept no
 value: `derive`, fill, `run`. `invalidScript` (`field` `steps.<i>.do`): a
 verb was changed by hand: `derive`, check it, `run` the draft.
+Its report has `rerecord`: `from` (the old video), `notes` (as `report.skeleton` above; `stepDropped` with `why` `actionGone` or `neverPerformed`; `migrated`, `trimClampedToStep`, `zoomNotWritten`: a `sentence`) and `notCarried` (each `removed`, `split`, mask, hold, gap or trim the old video had and the new one lacks, and each zoom added or moved in the editor, `zoom`; others are remade from clicks). Name each to the user; a mask not carried may show what the old video hid.
 
 ## 4. Run and read
 
@@ -231,14 +232,15 @@ verb was changed by hand: `derive`, check it, `run` the draft.
    - In any outcome, a step whose `textHidden` is set typed into a credential field (`"credentialField"`, or `"credentialUnchecked"` if the page could not say): its text is kept nowhere. Re-filming or deriving that video asks for a demo value. `landing`: `startedElsewhere` (where it landed), `unchecked`, `unmarked` or `markerMissed` (a sign-in check not made: tell the user), `protected` (Vercel protection: no sign-in helps). `notStored`: `what: "session"`, the saved session could not be refreshed: tell the user; `what: "video"`, nothing saved (`provenance.videoId` is null): quote its `error`.
    - `threw` - a fault in the run; report `error`.
    - Then read `frames.degradations` and `frames.storageRefused`, about the video (`surfaceMismatch`: wrong-size frames; `dragPictureMissing`: a drag's item jumps) or refresh screens (`step*`, `requestNotWaited`), not the script. `notDragged`: a drag did nothing; `verdict.diverged` lists it. Name them to the user; spend no run. `clickUnconfirmed`: a click may not have reached its target; `frames.unconfirmedClicks` names each step and why; check the video before saying so.
-   - A re-film's report has `rerecord`: `from` (the old video), `notes` (as `report.skeleton` in `recipe({ section: "fromVideo" })`; `stepDropped` with `why` `actionGone` or `neverPerformed`; `migrated`, `trimClampedToStep`, `zoomNotWritten`: a `sentence`) and `notCarried` (each `removed`, `split`, mask, hold, gap or trim the old video had and the new one lacks, and each zoom added or moved in the editor, `zoom`; others are remade from clicks). Name each to the user; a mask not carried may show what the old video hid.
+   - A re-film's report has `rerecord`: `recipe({ section: "fromVideo" })`.
 3. **Read the video.** Read `video.summary` first (counts: `inside`, `atEdge`, `cutOff`, `outOfFrame`, `strayArrival`, `detour`, `longStill`), then `video.steps[i].framing.label`, and `video.journeys[j].arrival` / `.detour` for the cursor.
    - **Which script step a video step is:** `video.steps` lists the video's actions, and a `pause` makes no action. Match `steps[k].actionId` to `video.steps[i].actionId`; `steps[k].index` is its 0-based position.
    - `video` may be `{ "unavailable": … }` (`refused`, `noVideo`, `noFrames`, `checkFailed` with `error`): not a clean bill; say so, don't retry. Likewise `video.steps[i].unknown`, `video.noCursor: true`.
    - `returnsPanned` lists each zoom whose planned return was drawn as a pan for want of room, with its `step`. Add a `pause` before that step to make room.
-   - `cameraUnchecked`: the zooms could not be checked when the video was saved; the video is unchanged and not the script's to fix: spend no run on it.
+   - `cameraUnchecked`: the zooms could not be checked when the video was saved; the video is unchanged and not the script's: spend no run on it.
    - `video.pacing: "planned"`: `plannedMs` is its length before trim, `recordedMs` how long it ran. `video.unplacedBeats`: pauses played as recorded, named in `frames.unplacedBeats[].step`.
-   - `dialogs` lists each dialog answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
+   - `dialogs` lists each answered: `step`, `kind`, `message`, `answer`, `by` (script or default), `drawn`.
+   - A tab a step opens plays in this one. `tabs` lists each opened: `step` (`null`: none), `url`, `playedInPlace`, `notFollowed` (why: a download).
    - `recording` is `{ "unavailable": … }` or `{ recordingVideoId, steps[], notInRecording[] }`: the run against the video a derived script came from.
 
    The script's findings: `cutOff`, `outOfFrame`: add a `scrollTo` on that element before the step; `atEdge`: the same if a run remains, else leave it; `opening` long: add `trim.start`; `zoomNotes`: set that click's `zoom`; `trimNotes`: name another step in `trim`. Demoman's, to leave: `longStill` beyond what a `pause` asked for (keep the steps), a stray arrival, `detour`, `zoomDefault`. Drift from the earlier video is the app's: report it. A finding that is Demoman's earns no run and is not passed on (the user can change it in the Studio). A step's `roomMs` is pacing, not a stall.
@@ -311,6 +313,7 @@ post again; tell the user to check the PR. Other reasons: section 7. An unsaved 
  "steps": [
    { "do": "type", "into": { "role": "searchbox", "name": "Search" }, "text": "invoices" },
    { "do": "press", "key": "Enter" },
+   { "do": "select", "on": { "stableId": "status" }, "option": "Done" },
    { "do": "drag", "from": { "on": { "text": "Card A" } }, "to": { "on": { "text": "Done" } } }
  ]}
 ```
@@ -320,7 +323,7 @@ post again; tell the user to check the PR. Other reasons: section 7. An unsaved 
   `{ "text" }` or `{ "treePath" }`. Two in one target is refused. Copy them
   from `snapshot` or a derived draft. A `treePath` is a position in the
   page: it breaks when the structure does.
-- **Verbs:** `click` (optional `at: { x, y }`, as drag's; absent is the centre; `button: "right"`; `clicks: 2|3`, not with a right click; `holding: "Shift"`, no `Ctrl`; a phone or tablet refuses all three; `dialog`: `"accept"` | `"dismiss"` | `{ "text" }` answers a dialog the click opens, absent is OK, `text` fills a `prompt()`), `type` (replaces the field's contents), `hover`,
+- **Verbs:** `click` (optional `at: { x, y }`, as drag's; absent is the centre; `button: "right"`; `clicks: 2|3`, not with a right click; `holding: "Shift"`, no `Ctrl`; a phone or tablet refuses all three; `dialog`: `"accept"` | `"dismiss"` | `{ "text" }` answers a dialog the click opens, absent is OK, `text` fills a `prompt()`), `select` (`on` a native `<select>`, `option` the visible label to pick; a `click` on such a dropdown or its option stops `useSelect`), `type` (replaces the field's contents), `hover`,
   `scrollTo`, `waitFor` (`until`: `visible` | `hidden`; `opacity: 0` or
   `visibility: hidden` is hidden), `waitForLoad`, `pause` (`ms`), `press` (`key`: `Enter` | `Tab` | `Escape` |
   `Backspace` | `Delete` | `ArrowUp` | `ArrowDown` | `ArrowLeft` | `ArrowRight` |
