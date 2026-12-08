@@ -182,9 +182,23 @@ describe.each(["held", "real"] as const)(
       if (ctx === null) return;
       const pages = ctx.pages();
       expect(pages, said).toHaveLength(1);
+      const kept = pages[0];
+      if (kept === undefined) return;
+      // A held run ends by sending its page to about:blank (`release()`),
+      // and Page.navigate answers before the load commits: read the page
+      // once it is there, or the read races that navigation (CI, 2026-12-08:
+      // "Execution context was destroyed").
+      if (clock === "held")
+        await kept
+          .waitForURL("about:blank", { timeout: 15_000 })
+          .catch((error: unknown) => {
+            throw new Error(
+              `the held page never reached about:blank (at ${kept.url()}): ${String(error)} ${said}`,
+            );
+          });
       expect(
-        await pages[0]?.evaluate(() => document.visibilityState),
-        said,
+        await kept.evaluate(() => document.visibilityState),
+        `${kept.url()} ${said}`,
       ).toBe("visible");
 
       // Frames went on after the open, and the last shows the report page.

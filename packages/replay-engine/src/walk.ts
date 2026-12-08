@@ -128,6 +128,7 @@ import {
 } from "./scroll.js";
 import {
   isNativeDropdown,
+  NATIVE_DROPDOWN,
   optionsWindow,
   type PickReadBack,
   pickOption,
@@ -2593,6 +2594,11 @@ export async function runWalk(
   const measure = async (
     objectId: string,
     ask: "rendered" | "seen" = "rendered",
+    /** A click's: also asks, in the same call, whether the element is a
+     *  native dropdown, and leaves the answer here. A call of its own on
+     *  every click shifted a held take's frames against its videos (a loop
+     *  scrolled back showed where it was left, 2 runs in 6). */
+    dropdown?: { is: boolean },
   ): Promise<Rect | null> => {
     await noteZoom();
     // `DOM.getBoxModel` *rejects* for a node with no layout box — a
@@ -2631,18 +2637,28 @@ export async function runWalk(
         | { border?: number[] }
         | undefined;
       if (model?.border === undefined) return null;
-      shown = (
+      const visible =
+        ask === "seen"
+          ? `(${seenNow.toString()})(this)`
+          : "this.checkVisibility()";
+      const answer = (
         (
           await cdp.send("Runtime.callFunctionOn", {
             objectId,
             functionDeclaration:
-              ask === "seen"
-                ? `function(){return (${seenNow.toString()})(this)}`
-                : "function(){return this.checkVisibility()}",
+              dropdown === undefined
+                ? `function(){return ${visible}}`
+                : `function(){return {shown: ${visible}, dropdown: (${NATIVE_DROPDOWN}).call(this)}}`,
             returnByValue: true,
           })
         ).result as { value?: unknown } | undefined
       )?.value;
+      if (dropdown === undefined) shown = answer;
+      else {
+        const both = answer as { shown?: unknown; dropdown?: unknown } | null;
+        shown = both?.shown;
+        dropdown.is = both?.dropdown === true;
+      }
     } catch {
       return null;
     }
@@ -2748,15 +2764,21 @@ export async function runWalk(
       | undefined;
     if (result?.objectId === undefined) return UNREACHABLE;
 
-    if (refuseDropdown && (await isNativeDropdown(cdp, result.objectId)))
+    const dropdown = refuseDropdown ? { is: false } : undefined;
+    const rect = await measure(result.objectId, ask, dropdown);
+    // An option of a closed dropdown has no box, so `measure` never asked
+    // it: asked here, on that path alone.
+    if (
+      dropdown !== undefined &&
+      (dropdown.is ||
+        (rect === null && (await isNativeDropdown(cdp, result.objectId))))
+    )
       return {
         handle: null,
         failureReason: null,
         report: null,
         stop: "useSelect",
       };
-
-    const rect = await measure(result.objectId, ask);
     return rect === null
       ? LOST
       : {
