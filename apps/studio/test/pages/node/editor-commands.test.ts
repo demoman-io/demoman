@@ -928,6 +928,41 @@ describe("an edit that moves the beats decides each arrival again, and records i
     expect(arrives(made.scene).every((a) => a === undefined)).toBe(true);
   });
 
+  // A stamped take whose one zoom carries no record (nothing before it to
+  // record) has nothing at stake, so a frameless edit adding a second zoom
+  // is made. Saved stamped, its new pair would carry no record and every
+  // export would say so: saved unstamped, the upcast decides it as the
+  // clock drew it. Red if the frameless branch keeps the stamp.
+  it("a frameless zoom edit with nothing at stake saves the take unstamped", () => {
+    const one = SceneDocumentSchema.parse({
+      ...planned(),
+      arrivesFinal: true,
+      camera: planned()
+        .camera.slice(0, 1)
+        .map(({ arrives: _a, ...z }) => z),
+    });
+    // Premise: stamped, one zoom, no record anywhere.
+    expect(one.arrivesFinal).toBe(true);
+    expect(arrives(one)).toEqual([undefined]);
+    const made = runCommand(
+      initEditor(one),
+      {
+        kind: "addZoom",
+        marker: { actionId: "act-3", offsetMs: 100 },
+        target: { kind: "point", x: 20, y: 20 },
+        scale: 2,
+      },
+      () => "z-new",
+    );
+    expect(made.error).toBeNull();
+    expect(made.scene.camera).toHaveLength(2);
+    expect(made.scene.arrivesFinal).toBeUndefined();
+    // Drawn from the clock's records, none left unsaid.
+    expect(
+      resolvePlan(planScene(made.scene), bundle, made.scene).cameraUnrecorded,
+    ).toEqual([]);
+  });
+
   // Final review, Important 2: smoothness sets the push-in and pull-out, so
   // the gap a return needs. Red if `applyCommand` stops asking
   // `smoothnessChanged`: every arrival would keep the old smoothness's answer.

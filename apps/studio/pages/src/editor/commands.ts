@@ -611,8 +611,8 @@ const BEAT_EDITS: ReadonlySet<EditCommand["kind"]> = new Set([
  * refused (`refuseWithoutFrames`), stamped or not, since the legacy rule
  * follows an unstamped take's records too and dropping them would hand its
  * untouched pairs to the clock. A take with no record loses nothing: the
- * edit is made, and the upcast (`resolvePlan`) decides it in memory each
- * time it is drawn, as before.
+ * edit is made, the take saved without `arrivesFinal`, and the upcast
+ * (`resolvePlan`) decides it in memory each time it is drawn, as before.
  */
 export function decideCameraAgain(
   scene: SceneDocument,
@@ -628,7 +628,11 @@ export function decideCameraAgain(
     scene,
     scene.camera.some((c) => c.arrives !== undefined),
   );
-  return forgotten;
+  // Unstamped: a stamped take with no record would warn on every export
+  // for each pair it adds. Lossless: with no record, the upcast decides an
+  // unstamped take exactly as the clock drew the stamped one.
+  const { arrivesFinal: _unrecorded, ...unstamped } = forgotten;
+  return unstamped;
 }
 
 /** Said when an edit cannot decide a take's records again: its frames are
