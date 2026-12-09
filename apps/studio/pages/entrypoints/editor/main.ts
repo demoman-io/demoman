@@ -905,10 +905,13 @@ async function refreshHints(snapshot: SessionSnapshot): Promise<void> {
   // drops a build that failed, so a throw here leaves nothing poisoned for
   // the preview.
   let frames: FrameSource;
-  const detection = framesFor(bundle).then(async (built) => {
+  // Async, so a synchronous throw from `framesFor` is a rejection the catch
+  // below says, as it was when this was awaited inside the try.
+  const detection = (async () => {
+    const built = await framesFor(bundle);
     motionHints = await detectKeyframeMotion(bundle, built, threshold);
     return built;
-  });
+  })();
   // Only "settled" for the edit that waits: the catch below says a failure.
   hintsDetected = detection.catch(() => undefined);
   try {

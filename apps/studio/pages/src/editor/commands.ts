@@ -566,6 +566,20 @@ export function applyCommand(
   );
 }
 
+/**
+ * Whether `command` can decide pan or return again in `applyCommand`: a
+ * zoom-set or beat edit, or a smoothness change (only `setMotion` moves
+ * it). The session waits for the motion hints being detected only for
+ * these; any other edit reads none, and decides nothing with them.
+ */
+export function mayDecideCamera(command: EditCommand): boolean {
+  return (
+    ZOOM_SET_EDITS.has(command.kind) ||
+    BEAT_EDITS.has(command.kind) ||
+    (command.kind === "setMotion" && command.patch.smoothness !== undefined)
+  );
+}
+
 // Smoothness sets the push-in and the pull-out, so the gap a return needs:
 // a pan or return decided at the old one may not fit the new.
 export function smoothnessChanged(

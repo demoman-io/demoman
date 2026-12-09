@@ -6,7 +6,7 @@ import {
   replayRecoverable,
   replaySentence,
 } from "../core/replay/status";
-import type { EditCommand } from "./commands";
+import { type EditCommand, mayDecideCamera } from "./commands";
 import type { HoverReport } from "./hover-report";
 import type { BundleSource, IdSource } from "./ports";
 import {
@@ -52,8 +52,9 @@ export interface SessionDeps {
   newId: IdSource;
   /** The keyframe-diff motion the preview draws the frames with, read at
    *  each edit: an edit that decides the camera decides on the timeline the
-   *  author was shown (`decideCamera`). Awaited inside the write lane, so a
-   *  detection still running is waited for (`hintsForEdit`). None: `[]`. */
+   *  author was shown (`decideCamera`). Awaited inside the write lane for
+   *  an edit that can decide it (`mayDecideCamera`), so a detection still
+   *  running is waited for (`hintsForEdit`). None: `[]`. */
   hints?: () => TimeSpan[] | Promise<TimeSpan[]>;
 }
 
@@ -395,7 +396,11 @@ export function createSession(deps: SessionDeps) {
         // below reads its own, separate copy of the STORE's document,
         // moments before it writes; that one can still go stale between its
         // own read and write. See `persist()`'s docblock.
-        const hints = (await deps.hints?.()) ?? [];
+        // Awaited only for an edit that can decide the camera: a rename
+        // must not wait on a detection it reads nothing from.
+        const hints = mayDecideCamera(command)
+          ? ((await deps.hints?.()) ?? [])
+          : [];
         const before = state;
         const next = runCommand(state, command, deps.newId, bundle, hints);
         if (next.scene === before.scene) {

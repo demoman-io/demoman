@@ -680,4 +680,14 @@ describe("editor session — the hints a camera edit decides with", () => {
     expect(session.snapshot().error).toBeNull();
     expect(arrivesOf(saved(d) ?? scene)).toEqual(withHints);
   });
+
+  // Red if every edit waits: a rename decides nothing with the hints, so
+  // it lands while the detection runs (one that never ends, here).
+  it("a rename does not wait for them", async () => {
+    const d = sessionDeps(() => new Promise<typeof hints>(() => {}));
+    const session = createSession(d);
+    await session.load();
+    await session.dispatch({ kind: "rename", name: "Renamed" });
+    expect(saved(d)?.meta.name).toBe("Renamed");
+  });
 });
