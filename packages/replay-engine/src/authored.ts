@@ -25,6 +25,7 @@
  */
 import {
   type CursorSegment,
+  cameraRulesOf,
   cursorEntryPoint,
   decideCamera,
   type FrameBundle,
@@ -1602,8 +1603,8 @@ export function assembleAuthored(
   // page time, so its own frames are that timeline (author's ruling
   // 2026-11-29); a real-time take with no plan keeps the clock's rule, as
   // it always has (`resolvePlan`'s upcast). The check's own failure costs
-  // nothing placed: the take stays unstamped, and is upcast by the same
-  // rule each time it is drawn, which is said.
+  // nothing placed: the take stays without `arrivesFinal`, and is upcast by
+  // the same rule each time it is drawn, which is said.
   let returnsPanned: string[] = [];
   if (
     bundle !== null &&
@@ -1621,14 +1622,11 @@ export function assembleAuthored(
 
   // Written whether or not the check ran or threw: it says which rules made
   // the walk's records, not that they were checked. A held walk hands on no
-  // `pacing`, so the bundle's clock is its mark (`cameraRulesOf`).
-  document = {
-    ...document,
-    cameraRules:
-      args.walked.pacing !== undefined || (bundle !== null && isHeld(bundle))
-        ? "beats"
-        : "clock",
-  };
+  // `pacing`, so the bundle's clock is its mark. A take whose plan failed
+  // still carries `pacing` and is `beats`: the walk made its records on the
+  // beats, whatever placing them on the frames did after. The reader's own
+  // fallback writes it, read before the field is set, so the two are one.
+  document = { ...document, cameraRules: cameraRulesOf(document, bundle) };
 
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here
