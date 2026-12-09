@@ -30,6 +30,10 @@ describe("cameraRulesOf", () => {
 // not handed on"), so held is read off the bundle, not the scene.
 describe("every planned fixture take is found by the inference", () => {
   const takes = cameraDecisionTakes();
+  const UNPLANNED = new Set([
+    "no beat plan",
+    "removed piece outside the frames",
+  ]);
   it("fixtures include a take with no plan, and a held one", () => {
     expect(takes.some((t) => t.scene.pacing === undefined)).toBe(true);
     expect(takes.some((t) => t.bundle.clock === "held")).toBe(true);
@@ -40,7 +44,7 @@ describe("every planned fixture take is found by the inference", () => {
     expect(cameraRulesOf(take.scene, take.bundle)).toBe(
       planned ? "beats" : "clock",
     );
-    // The fixtures that name a plan in their title carry one or are held.
-    if (take.name !== "no beat plan") expect(planned, take.name).toBe(true);
+    // Every fixture but the two made with no plan carries one or is held.
+    expect(planned, take.name).toBe(!UNPLANNED.has(take.name));
   });
 });
