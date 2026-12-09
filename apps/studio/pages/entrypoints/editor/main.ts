@@ -278,6 +278,9 @@ let sceneRevisionRead = false;
 
 const session = createSession({
   sceneId,
+  // The hints the preview draws with (`refreshDerived`), so an edit that
+  // decides the camera decides on the timeline the author was shown.
+  hints: () => motionHints,
   loadScene: async (id) => {
     // A failed read rejects with its reason, and a take that is not stored
     // reads back null. Both end in `reportLoadFailure`; the reason is what

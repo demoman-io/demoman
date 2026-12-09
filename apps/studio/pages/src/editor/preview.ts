@@ -12,7 +12,6 @@ import type {
   SceneMotion,
 } from "@demoman/scene-schema";
 import { sameBackground } from "./branding.js";
-import { decideCameraAgain, smoothnessChanged } from "./commands.js";
 
 /**
  * The preview bitmap's height DURING PLAYBACK, and the floor everywhere.
@@ -810,20 +809,17 @@ export function previewScene(
     motion === stored.motion
   )
     return stored;
-  const layered = {
+  // The records stay while the slider moves: a return the new smoothness
+  // has no room for draws squeezed, as a stamped take's does, and an
+  // unstamped take is decided in memory by the draw (`resolvePlan`'s
+  // upcast). Releasing the drag decides again and records it
+  // (`applyCommand`); dropping them here left the clock to draw them.
+  return {
     ...stored,
     cursor,
     branding,
     ...(motion === undefined ? {} : { motion }),
   };
-  // As releasing the drag will (`applyCommand`): a smoothness the pans and
-  // returns were not decided at decides them again, so the preview shows the
-  // camera the edit ends on. With every record dropped the renderer's clock
-  // draws exactly what the release records from it, so no bundle is needed
-  // here, and the drag does not resolve the take twice a frame.
-  return smoothnessChanged(stored, layered)
-    ? decideCameraAgain(layered, null)
-    : layered;
 }
 
 /**

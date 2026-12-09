@@ -787,8 +787,9 @@ export function resolvePlan(
   // `decideCamera`'s rule (`legacyArrives`), in memory, then drawn from
   // that record. On a take not stamped `arrivesFinal`, every such zoom; on
   // a stamped one, only a zoom with no record (a Studio zoom edit made with
-  // no frames loaded drops them all and keeps the stamp), where the rule
-  // with no record is the clock the renderer drew it by before. One solve
+  // no frames loaded dropped them all and kept the stamp, until 2026-12-09
+  // refused it), where the rule with no record is the clock the renderer
+  // drew it by before. One solve
   // decides, one draws, and neither upcasts again; a stamped take with
   // every record is the first solve, drawn. On the inputs this draw was
   // given, not `decideCamera`'s own `planScene`: the hints and the
@@ -1316,10 +1317,14 @@ export { sampleCamera };
  * they are. An unstamped take (saved before 2026-11-28, a held one before
  * 2026-11-29, a real-time take with no beat plan, or one whose check threw)
  * is upcast by this same rule (`legacyArrives`) each time it is drawn
- * (`resolvePlan`), so deciding it here changes no frame of the pairs the
- * edit leaves alone. A record it
- * changes is not said here: assembly compares what it was given with what
- * it returns and reports each return it recorded as a pan.
+ * (`resolvePlan`), on the timeline that draw builds. Deciding it here
+ * changes no frame of the pairs the edit leaves alone only when it decides
+ * on that same timeline: on a take with no beat plan that is not held, the
+ * draw folds its keyframe-diff `hints` into motion, so a caller deciding
+ * for a picture it drew passes the hints it drew with (the Studio). With
+ * none, the timeline is the one assembly checks, where they play no part.
+ * A record it changes is not said here: assembly compares what it was given
+ * with what it returns and reports each return it recorded as a pan.
  *
  * `before` is the take before such an edit. A pair one of its gaps or
  * removed pieces lay across is decided again from the clock too, so a gap
@@ -1329,11 +1334,13 @@ export function decideCamera(
   scene: SceneDocument,
   bundle: FrameBundle,
   before?: SceneDocument,
+  hints: TimeSpan[] = [],
 ): SceneDocument {
   const touched =
     before === undefined
       ? new Set<string>()
-      : resolveOnce(planScene(before), bundle, before, [], null).cameraEdited;
+      : resolveOnce(planScene(before), bundle, before, hints, null)
+          .cameraEdited;
   const asked = {
     ...scene,
     camera: scene.camera.map(({ arrives, ...zoom }) =>
@@ -1348,7 +1355,7 @@ export function decideCamera(
     planScene(asked),
     bundle,
     asked,
-    [],
+    hints,
     null,
   );
   return {

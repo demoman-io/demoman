@@ -1,4 +1,4 @@
-import type { FrameBundle, MadeFromStep } from "@demoman/compositor";
+import type { FrameBundle, MadeFromStep, TimeSpan } from "@demoman/compositor";
 import type { CapabilityPolicy } from "@demoman/run-core";
 import type { SceneDocument } from "@demoman/scene-schema";
 import {
@@ -50,6 +50,10 @@ export interface SessionDeps {
   saveScene(scene: SceneDocument): Promise<void>;
   bundles: Pick<BundleSource, "active">;
   newId: IdSource;
+  /** The keyframe-diff motion the preview draws the frames with, read at
+   *  each edit: an edit that decides the camera decides on the timeline the
+   *  author was shown (`decideCamera`). None: `[]`. */
+  hints?: () => TimeSpan[];
 }
 
 /**
@@ -391,7 +395,13 @@ export function createSession(deps: SessionDeps) {
         // moments before it writes; that one can still go stale between its
         // own read and write. See `persist()`'s docblock.
         const before = state;
-        const next = runCommand(state, command, deps.newId, bundle);
+        const next = runCommand(
+          state,
+          command,
+          deps.newId,
+          bundle,
+          deps.hints?.() ?? [],
+        );
         if (next.scene === before.scene) {
           state = next;
           emit();
