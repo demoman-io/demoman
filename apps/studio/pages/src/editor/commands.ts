@@ -607,10 +607,12 @@ const BEAT_EDITS: ReadonlySet<EditCommand["kind"]> = new Set([
  * Pan or return decided again, once, and recorded (author's ruling
  * 2026-11-28: the record is final, and the renderer never decides over it):
  * every record is dropped, and each zoom asks the clock. With no bundle
- * there is no timeline to decide on: a take whose records are final is
- * refused (`refuseWithoutFrames`); any other has its records dropped alone,
- * and the upcast (`resolvePlan`) decides them in memory each time the take
- * is drawn, by the rule this would have recorded with.
+ * there is no timeline to decide on: a take that carries a record is
+ * refused (`refuseWithoutFrames`), stamped or not, since the legacy rule
+ * follows an unstamped take's records too and dropping them would hand its
+ * untouched pairs to the clock. A take with no record loses nothing: the
+ * edit is made, and the upcast (`resolvePlan`) decides it in memory each
+ * time it is drawn, as before.
  */
 export function decideCameraAgain(
   scene: SceneDocument,
@@ -622,22 +624,24 @@ export function decideCameraAgain(
     camera: scene.camera.map(({ arrives: _stale, ...zoom }) => zoom),
   };
   if (bundle !== null) return decideCamera(forgotten, bundle, undefined, hints);
-  refuseWithoutFrames(forgotten);
+  refuseWithoutFrames(
+    scene,
+    scene.camera.some((c) => c.arrives !== undefined),
+  );
   return forgotten;
 }
 
-/** Said when an edit on a take whose records are final cannot decide them
- *  again: its frames are not loaded. */
+/** Said when an edit cannot decide a take's records again: its frames are
+ *  not loaded. */
 const FRAMES_NOT_LOADED =
   "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed";
 
-/** Throws, saying why, when `next`'s records are final and it has a pair
- *  to decide: with no frames, a stale record would be drawn as final, and a
- *  dropped one decided by the clock. */
-function refuseWithoutFrames(next: SceneDocument): void {
+/** Throws, saying why, when the edit has records at stake (`atStake`) and
+ *  `next` has a pair to decide: with no frames, a stale record would be
+ *  drawn, and a dropped one decided by the clock. */
+function refuseWithoutFrames(next: SceneDocument, atStake: boolean): void {
   const zooms = next.camera.filter((c) => c.kind === "zoom").length;
-  if (next.arrivesFinal === true && zooms >= 2)
-    throw new Error(FRAMES_NOT_LOADED);
+  if (atStake && zooms >= 2) throw new Error(FRAMES_NOT_LOADED);
 }
 
 /**
@@ -656,6 +660,6 @@ function decidePairsAgain(
 ): SceneDocument {
   if (!next.camera.some((c) => c.arrives !== undefined)) return next;
   if (bundle !== null) return decideCamera(next, bundle, before, hints);
-  refuseWithoutFrames(next);
+  refuseWithoutFrames(next, next.arrivesFinal === true);
   return next;
 }

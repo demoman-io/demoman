@@ -895,20 +895,37 @@ describe("an edit that moves the beats decides each arrival again, and records i
     expect(made.scene.camera).toHaveLength(4);
   });
 
-  // A take whose records are not final draws every pair from the upcast
-  // (`resolvePlan`), which decides by the rule this edit would record with,
-  // so the records are dropped and the edit is made. Red if the refusal
-  // fires on it, or `decideCameraAgain` keeps a stale record.
-  it("with no bundle, leaves no zoom carrying arrives on a take whose records are not final", () => {
-    const after = applyCommand(
-      planned(),
-      { kind: "removeZoom", id: "z-2" },
-      () => "z-new",
-    );
-    // Premise: a pair is left to decide, so only the stamp spares it.
-    expect(after.camera).toHaveLength(2);
-    expect(after.arrivesFinal).toBeUndefined();
-    expect(arrives(after).every((a) => a === undefined)).toBe(true);
+  // An unstamped take's records are followed by the legacy rule where its
+  // beats are unmoved and a return fits, so dropping them with no frames
+  // would hand its untouched pairs to the clock: refused too (ruling R10).
+  // A take with no record loses nothing, and the edit is made. Red if the
+  // refusal asks for the stamp rather than for a record.
+  it("refuses a frameless zoom edit on an unstamped take that carries records, and allows one on a take with none", () => {
+    const recorded = planned();
+    // Premise: records, no stamp, and a pair the edit leaves to decide.
+    expect(recorded.arrivesFinal).toBeUndefined();
+    expect(arrives(recorded)).toEqual(["pan", "pan", "pan"]);
+    const add = {
+      kind: "addZoom",
+      marker: { actionId: "act-1", offsetMs: 100 },
+      target: { kind: "point", x: 20, y: 20 },
+      scale: 2,
+    } as const;
+    const start = initEditor(recorded);
+    const refused = runCommand(start, add, () => "z-new");
+    expect(refused.error).toMatch(/frames are not loaded/);
+    expect(refused.scene).toBe(recorded);
+    expect(refused.past).toEqual([]);
+    // Control: the same take with no record takes the edit, unstamped.
+    const bare = SceneDocumentSchema.parse({
+      ...recorded,
+      camera: recorded.camera.map(({ arrives: _a, ...z }) => z),
+    });
+    const made = runCommand(initEditor(bare), add, () => "z-new");
+    expect(made.error).toBeNull();
+    expect(made.scene.camera).toHaveLength(4);
+    expect(made.scene.arrivesFinal).toBeUndefined();
+    expect(arrives(made.scene).every((a) => a === undefined)).toBe(true);
   });
 
   // Final review, Important 2: smoothness sets the push-in and pull-out, so
