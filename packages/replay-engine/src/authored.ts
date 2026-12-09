@@ -1619,6 +1619,17 @@ export function assembleAuthored(
     }
   }
 
+  // Written whether or not the check ran or threw: it says which rules made
+  // the walk's records, not that they were checked. A held walk hands on no
+  // `pacing`, so the bundle's clock is its mark (`cameraRulesOf`).
+  document = {
+    ...document,
+    cameraRules:
+      args.walked.pacing !== undefined || (bundle !== null && isHeld(bundle))
+        ? "beats"
+        : "clock",
+  };
+
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here
   // would lose the whole `ReplayResult` — the counters, the bundle and the

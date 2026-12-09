@@ -297,6 +297,14 @@ describe("scene document v2", () => {
     expect(() => SceneDocumentSchema.parse(doc)).not.toThrow();
   });
 
+  it("accepts the camera rules stamp and refuses another value", () => {
+    const doc = fixture("readonly-scene.json");
+    doc.cameraRules = "beats";
+    expect(SceneDocumentSchema.parse(doc).cameraRules).toBe("beats");
+    doc.cameraRules = "zones";
+    expect(() => SceneDocumentSchema.parse(doc)).toThrow();
+  });
+
   it("rejects an unknown failure reason", () => {
     const doc = fixture("readonly-scene.json");
     doc.anchors[0].resolution.failureReason = "somethingElse";

@@ -1997,6 +1997,38 @@ describe("a held take's camera check at assembly", () => {
     expect(placed.document?.arrivesFinal).toBe(true);
   });
 
+  // Red if assembly stops writing `cameraRules`, or writes one value for
+  // every take. The throwing case is the one the spec names: the stamp says
+  // who made the records, not that they were checked.
+  it("says which rules decided the camera, checked or not", async () => {
+    const driven = await drive(oneStepScript());
+    const actionId = driven.run.steps[0]?.actionId as string;
+    const held = assemble(
+      oneStepScript(),
+      driven,
+      walkedStub({ bundle: heldBundle(actionId, false) }),
+    );
+    const heldThrew = assemble(
+      oneStepScript(),
+      driven,
+      walkedStub({ bundle: heldBundle(actionId, true) }),
+    );
+    const planned = assemble(
+      oneStepScript(),
+      driven,
+      walkedStub({ pacing: { beats: [], tailMs: 0 } }),
+    );
+    const noPlan = assemble(oneStepScript(), driven, walkedStub());
+    // Premises: the check threw in one, and the no-plan take has no plan.
+    expect(heldThrew.cameraUnchecked).toBeDefined();
+    expect(held.cameraUnchecked).toBeUndefined();
+    expect(noPlan.document?.pacing).toBeUndefined();
+    expect(held.document?.cameraRules).toBe("beats");
+    expect(heldThrew.document?.cameraRules).toBe("beats");
+    expect(planned.document?.cameraRules).toBe("beats");
+    expect(noPlan.document?.cameraRules).toBe("clock");
+  });
+
   // Red if the held path's `catch` stops writing `cameraUnchecked`, or the
   // stamp is written whether or not the check ran.
   it("is kept unstamped, and says why", async () => {
@@ -2061,11 +2093,11 @@ describe("a held take's camera check at assembly", () => {
     expect(document.edits.trim, evidence).toBeDefined();
     expect(document.arrivesFinal, evidence).toBe(true);
     // Checked once, on these frames, and on the saved take bar the records
-    // it writes and its stamp.
+    // it writes and its stamps.
     expect(decideCameraCalls, evidence).toHaveLength(1);
     const [call] = decideCameraCalls;
     expect(call?.bundle).toBe(bundle);
-    const { arrivesFinal: _, ...unstamped } = document;
+    const { arrivesFinal: _, cameraRules: _r, ...unstamped } = document;
     const noRecords = (scene: SceneDocument) => ({
       ...scene,
       camera: scene.camera.map(({ arrives: _a, ...zoom }) => zoom),

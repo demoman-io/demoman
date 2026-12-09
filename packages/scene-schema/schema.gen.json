@@ -1605,6 +1605,13 @@
       "type": "boolean",
       "const": true
     },
+    "cameraRules": {
+      "type": "string",
+      "enum": [
+        "clock",
+        "beats"
+      ]
+    },
     "zoomsSkipped": {
       "type": "array",
       "items": {

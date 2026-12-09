@@ -492,6 +492,9 @@ export interface RunReport {
    *  video draws as a pan from the zoom before it, and why
    *  (`AuthoredResult.returnsPanned`). Absent when every return fit. */
   returnsPanned?: { step: string; note: string }[];
+  /** Which rules made the take's zoom records (`SceneDocument.cameraRules`).
+   *  Absent when there is no take. */
+  cameraRules?: "clock" | "beats";
 }
 
 /**
@@ -1262,6 +1265,10 @@ export function buildRunReport(args: BuildArgs): RunReport {
           cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
         }),
     ...returnsPannedOf(args.walk, args.steps),
+    // The take this run just assembled is always stamped; no bundle here.
+    ...(args.scene?.cameraRules === undefined
+      ? {}
+      : { cameraRules: args.scene.cameraRules }),
   };
 }
 
