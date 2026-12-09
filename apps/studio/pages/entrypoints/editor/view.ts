@@ -1445,7 +1445,6 @@ export interface HistoryState {
 function storedWarningCount(output: StoredOutput): number {
   return [
     output.detailViolations.length > 0,
-    (output.cameraUnrecorded ?? []).length > 0,
     output.logoWarning !== undefined,
     (output.unavailableSpans ?? []).length > 0,
     (output.unplacedStills ?? []).length > 0,
@@ -1516,17 +1515,6 @@ function drawOutputReports(
         "A wider browser window is what gives the camera more to work with: both the stills and the motion scale with it. A smaller export size is the other way to close the gap.",
       ),
     );
-    body.append(report);
-  }
-
-  const unrecorded = output.cameraUnrecorded ?? [];
-  if (unrecorded.length > 0) {
-    // A stamped take should record every zoom's pan or return; one the
-    // clock had to decide, as before, is said here rather than passed off
-    // as the camera the take chose.
-    const report = el("div", "notice");
-    report.setAttribute("data-camera-unrecorded", output.ref);
-    for (const line of unrecorded) report.append(el("div", undefined, line));
     body.append(report);
   }
 
