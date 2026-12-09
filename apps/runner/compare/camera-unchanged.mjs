@@ -6,9 +6,10 @@
 // Each root is a built checkout (`pnpm install --frozen-lockfile && pnpm -r
 // build`), e.g. a `git worktree add --detach <dir> origin/main` and this one.
 // Prints one line per take, `same (<n> frames)` or the first frame that
-// differs with both md5s, then a summary; exits 1 when any take differs or a
-// render or decode fails (each take saying why), 2 on bad arguments. Each
-// side renders in a node of its own.
+// differs with both md5s, then a summary naming each root's commit and a
+// hash of its built render.js (one root passed twice shows); exits 1 when
+// any take differs or a render or decode fails (each take saying why), 2 on
+// bad arguments. Each side renders in a node of its own.
 //
 // Decoded with ffmpeg's framemd5 (ffmpeg must be on the PATH). Same machine
 // only: the Mac and Linux encode differently, so these md5s are no golden.
@@ -18,7 +19,8 @@
 // premise is checked per take on the before side: the same take stamped with
 // each later zoom's pan-or-return flipped must render different frames, or
 // a `same` line would say nothing about the camera.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -99,9 +101,32 @@ async function main() {
   }
   const ok = same === takes.length;
   console.info(
-    `summary: ${same}/${takes.length} same (before ${beforeRoot}, after ${afterRoot})`,
+    `summary: ${same}/${takes.length} same (before ${await built(beforeRoot)}, after ${await built(afterRoot)})`,
   );
   return !ok;
+}
+
+/** `root`, its commit and a short hash of its built render.js, so one root
+ *  passed twice shows in the summary; each part that cannot be read says
+ *  why in its place. */
+async function built(root) {
+  let commit;
+  try {
+    commit = execFileSync("git", ["-C", root, "rev-parse", "--short", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch (error) {
+    commit = `no commit (${error?.message?.split("\n")[0] ?? error})`;
+  }
+  let render;
+  try {
+    const bytes = await readFile(join(root, "apps/runner/dist/render.js"));
+    render = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+  } catch (error) {
+    render = `unreadable (${error?.code ?? error})`;
+  }
+  return `${root} at ${commit}, render.js ${render}`;
 }
 
 /** `renderAll` for one root, in its own node; a child that dies fails every
