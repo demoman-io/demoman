@@ -5455,6 +5455,11 @@ describe("the Studio's screenshot set", () => {
             "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed",
           );
           expect(shown.onTop, said).toBe(true);
+          // Premise: the editor holds no bundle, and says so.
+          expect(
+            await page.getByText("This video has no frames —").count(),
+            said,
+          ).toBeGreaterThan(0);
           expect(shown.box.y, said).toBeGreaterThanOrEqual(0);
           expect(shown.box.y + shown.box.height, said).toBeLessThanOrEqual(
             shown.innerHeight,
@@ -5496,6 +5501,10 @@ describe("the Studio's screenshot set", () => {
           expect(added?.arrivesFinal, control).toBe(true);
           expect(
             await page.locator("[data-action-error]").count(),
+            control,
+          ).toBe(0);
+          expect(
+            await page.getByText("This video has no frames —").count(),
             control,
           ).toBe(0);
           await page.screenshot({
