@@ -12,9 +12,10 @@ import { readonlyScene } from "./scene.js";
 // frames, at any later commit and compared with what that commit drew.
 //
 // Every take is `readonlyScene()` with a zoom on each of its three steps
-// (act-1, act-2, act-3), each on its own point, at smoothness 1. With no record to follow, the
-// clock pans into z2 and returns into z3 on every timeline below but the
-// gap's; the golden test asserts that per take before reading the records.
+// (act-1, act-2, act-3), each on its own point, at smoothness 1. With no
+// record to follow, the clock pans into z2 and returns into z3 on every
+// timeline below but the gap's; the golden test asserts that per take
+// before reading the records.
 
 /** Smoothness 1: slow moves, so a return needs a wide gap. */
 const MOTION = { ...MOTION_DEFAULTS, smoothness: 1 };
@@ -184,7 +185,7 @@ export function cameraDecisionTakes(): DecisionTake[] {
     {
       name: "stamped, records dropped",
       exercises:
-        "what a Studio zoom edit with no frames loaded saves (decideCameraAgain with no bundle): stamped, no record left, every pair drawn by the clock",
+        "what a Studio zoom edit with no frames loaded saved before 2026-12-09 (decideCameraAgain with no bundle): stamped, no record left, every pair drawn by the clock",
       scene: scene([undefined, undefined, undefined], {
         pacing: PACING,
         arrivesFinal: true,

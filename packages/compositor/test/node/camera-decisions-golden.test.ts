@@ -68,6 +68,8 @@ describe("the fixture takes cover the rule", () => {
         gaps: take.scene.edits.gaps.length,
       };
     };
+    const recordsOf = (name: string) =>
+      byName.get(name)?.scene.camera.map((c) => c.arrives);
     expect(kind("no beat plan")).toEqual({
       planned: false,
       held: false,
@@ -79,6 +81,18 @@ describe("the fixture takes cover the rule", () => {
       held: true,
       stamped: false,
     });
+    // As "held, unstamped" but its records: z3's is a pan the clock
+    // would draw as a return.
+    expect(kind("cameraUnchecked")).toEqual(kind("held, unstamped"));
+    expect(recordsOf("held, unstamped")).toEqual([
+      "return",
+      "return",
+      "return",
+    ]);
+    expect(recordsOf("cameraUnchecked")).toEqual(["return", "return", "pan"]);
+    expect(kind("removed piece outside the frames")).toEqual(
+      kind("no beat plan"),
+    );
     expect(kind("planned real-time, unstamped")).toMatchObject({
       planned: true,
       held: false,
@@ -146,9 +160,7 @@ describe("an unstamped take planned again without a removed piece", () => {
       plan.timeline.unplacedCuts.flatMap((u) => u.ids),
       JSON.stringify(plan.timeline.unplacedCuts),
     ).toEqual([OUTSIDE_FRAMES.id]);
-    expect(isHeld(take.bundle) || take.scene.arrivesFinal === true).toBe(
-      false,
-    );
+    expect(isHeld(take.bundle) || take.scene.arrivesFinal === true).toBe(false);
   });
 
   // The upcast's records hold on the plan drawn again: none left unsaid.
