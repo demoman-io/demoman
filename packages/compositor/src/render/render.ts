@@ -39,6 +39,9 @@ export interface RenderResult {
   /** What the plan clamped (`ResolvedPlan.clampedRanges`), from the
    *  composition this render walked, so the report and the picture agree. */
   clampedRanges: ClampedRange[];
+  /** Zooms drawn as a return because they carry no recorded pan or return
+   *  (`ResolvedPlan.cameraUnrecorded`), by id. Empty unless a bug. */
+  cameraUnrecorded: string[];
   /** The still screens this render stops on (`screenMoments`), decided
    *  from the composition it walked. No scene, no steps: none. */
   screens: Screens;
@@ -227,6 +230,7 @@ export async function renderScene(args: {
     unavailableSpans: ports.frames.unavailable?.() ?? [],
     loweredZooms: composed.loweredZooms,
     clampedRanges: composed.clampedRanges,
+    cameraUnrecorded: composed.cameraUnrecorded,
     screens,
     deepestScale: composed.cameraKeys.reduce((m, k) => Math.max(m, k.scale), 1),
   };
@@ -489,6 +493,7 @@ export async function renderStills(args: {
   /** As `RenderResult`'s: the composition this still set was taken from. */
   loweredZooms: LoweredZoom[];
   clampedRanges: ClampedRange[];
+  cameraUnrecorded: string[];
 }> {
   const {
     plan,
@@ -669,5 +674,6 @@ export async function renderStills(args: {
     unplacedStills: unplaced,
     loweredZooms: composed.loweredZooms,
     clampedRanges: composed.clampedRanges,
+    cameraUnrecorded: composed.cameraUnrecorded,
   };
 }

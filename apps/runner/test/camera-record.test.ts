@@ -351,8 +351,8 @@ describe("a recorded return the gap has no room for", () => {
   });
 
   // A take saved before the change renders as it did: the pan, frame for
-  // frame. Red if `solveCamera` draws the record on a take that is not
-  // `arrivesFinal` (`drawnOf`): its corner would read the backdrop at
+  // frame. Red if `resolvePlan` draws the record on a take that is not
+  // `arrivesFinal` without upcasting it first: its corner would read the backdrop at
   // `atSec`, where the control's reads black.
   it("saved before the change, is drawn as the pan it always was", () => {
     const { worst, where } = sweepAgainstPan("saved");

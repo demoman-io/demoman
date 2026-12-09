@@ -5,6 +5,7 @@ import {
   returnsBetween,
   solveCamera,
 } from "../../src/plan/camera";
+import { legacyArrives } from "../../src/plan/camera-legacy";
 import type { Timeline } from "../../src/plan/timeline";
 import type { CameraIntent } from "../../src/plan/types";
 
@@ -59,13 +60,11 @@ const clockReturns = (secondMs: number) =>
     timings,
   );
 
-/** `final`: the take's records are final (`arrivesFinal`), as every take
- *  `decideCamera` wrote is; false is a take saved before that. */
+/** The keys draw the records; `decided` is `legacyArrives`'. */
 const solve = (
   secondMs: number,
   arrives: "pan" | "return" | undefined,
   gapAfterActionIds: string[] = [],
-  final = true,
 ) =>
   solveCamera(
     [zoomOn("z1", "first"), zoomOn("z2", "second", arrives)],
@@ -81,7 +80,19 @@ const solve = (
     undefined,
     [],
     gapAfterActionIds,
-    final,
+    legacyArrives,
+  );
+/** As `resolvePlan` draws a take saved before records were final: z2
+ *  decided by `legacyArrives`, then drawn from that record. */
+const upcast = (
+  secondMs: number,
+  arrives: "pan" | "return" | undefined,
+  gapAfterActionIds: string[] = [],
+) =>
+  solve(
+    secondMs,
+    solve(secondMs, arrives, gapAfterActionIds).decided.get("z2"),
+    gapAfterActionIds,
   );
 const scales = (r: ReturnType<typeof solve>) => r.keys.map((k) => k.scale);
 const PANNED = [1, 1.8, 1.8, 1];
@@ -104,7 +115,7 @@ describe("a zoom that records how the camera arrives", () => {
     // Premise: the clock pans here (a 1600 ms gap against 3250 at this
     // smoothness), so the record and the clock disagree.
     expect(clockReturns(PAN_AT)).toBe(false);
-    expect(scales(solve(PAN_AT, undefined))).toEqual(PANNED);
+    expect(scales(upcast(PAN_AT, undefined))).toEqual(PANNED);
     const recorded = solve(PAN_AT, "return");
     expect(scales(recorded)).toEqual(RETURNED);
     // Squeezed: the pull-out lands where the next push-in must set off, a
@@ -119,7 +130,7 @@ describe("a zoom that records how the camera arrives", () => {
     );
   });
 
-  // Red if `decidedArrives` loses its `!fits` test: the record's return
+  // Red if `legacyArrives` loses its `!fits` test: the record's return
   // would be written back, and the take keep a return it has no room for.
   it("decides a pan for a recorded return the gap has no room for", () => {
     expect(clockReturns(PAN_AT)).toBe(false); // premise
@@ -160,7 +171,7 @@ describe("a zoom that records how the camera arrives", () => {
 
   // An authored gap moved the beats the record was decided on. The keys
   // still draw the record (red if the renderer asks the clock across it);
-  // the decision asks again (red if `decidedArrives` drops its `!edited`
+  // the decision asks again (red if `legacyArrives` drops its `!edited`
   // test), and `decideCamera` writes it.
   it("draws the record across an authored gap, and decides again across it", () => {
     expect(clockReturns(RETURN_AT)).toBe(true); // premise
@@ -204,11 +215,7 @@ const cutOut = (startMs: number, endMs: number): Timeline => ({
   ],
 });
 
-const solveCut = (
-  cut: Timeline,
-  arrives: "pan" | "return" | undefined,
-  final = true,
-) =>
+const solveCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
   solveCamera(
     [zoomOn("z1", "first"), zoomOn("z2", "second", arrives)],
     rectOf,
@@ -223,8 +230,10 @@ const solveCut = (
     undefined,
     [],
     [],
-    final,
+    legacyArrives,
   );
+const upcastCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
+  solveCut(cut, solveCut(cut, arrives).decided.get("z2"));
 
 describe("a zoom with a removed piece before it", () => {
   // Red when `solveCamera`'s `edited` drops its removed-piece test
@@ -260,57 +269,88 @@ describe("a zoom with a removed piece before it", () => {
 });
 
 // The author's decision (2026-11-28): a take saved before records were
-// final renders exactly as it did when it was saved. Its keys are drawn by
-// `decidedArrives`, the rule the renderer drew it by then. Red if
-// `solveCamera`'s `drawnOf` draws the record on a take that is not
-// `arrivesFinal`.
+// final renders exactly as it did when it was saved. It is upcast by
+// `legacyArrives`, the rule the renderer drew it by then, and drawn from
+// those records. Red if `legacyArrives` parts from that rule.
 describe("a take saved before records were final", () => {
   it("draws a recorded return the gap has no room for as the clock's pan", () => {
     expect(clockReturns(PAN_AT)).toBe(false); // premise
-    // Premise: under the final rule the same record draws a return.
+    // Premise: drawn as recorded, the same record is a return.
     expect(scales(solve(PAN_AT, "return"))).toEqual(RETURNED);
-    const clock = solve(PAN_AT, undefined, [], false);
+    const clock = upcast(PAN_AT, undefined);
     expect(scales(clock)).toEqual(PANNED);
-    expect(solve(PAN_AT, "return", [], false).keys).toEqual(clock.keys);
+    expect(upcast(PAN_AT, "return").keys).toEqual(clock.keys);
   });
 
   it("asks the clock across an authored gap, not the record", () => {
     expect(clockReturns(RETURN_AT)).toBe(true); // premise
-    // Premise: under the final rule the record's pan is drawn across it.
+    // Premise: drawn as recorded, the record's pan is drawn across it.
     expect(scales(solve(RETURN_AT, "pan", ["first"]))).toEqual(PANNED);
-    expect(scales(solve(RETURN_AT, "pan", ["first"], false))).toEqual(RETURNED);
+    expect(scales(upcast(RETURN_AT, "pan", ["first"]))).toEqual(RETURNED);
   });
 
   it("asks the clock across a removed piece, not the record", () => {
     const cut = cutOut(3_000, 5_000);
     expect(clockReturns(RETURN_AT - 2_000)).toBe(true); // premise
     expect(scales(solveCut(cut, "pan"))).toEqual(PANNED); // premise
-    expect(scales(solveCut(cut, "pan", false))).toEqual(RETURNED);
+    expect(scales(upcastCut(cut, "pan"))).toEqual(RETURNED);
   });
 
   it("draws a record that fits and the author left alone as recorded", () => {
     expect(clockReturns(RETURN_AT)).toBe(true); // premise
-    expect(scales(solve(RETURN_AT, "pan", [], false))).toEqual(PANNED);
+    expect(scales(upcast(RETURN_AT, "pan"))).toEqual(PANNED);
   });
-});
 
-describe("a zoom with no record", () => {
-  // Red when the fallback stops calling `returnsBetween` with the pair's own
+  // Red when the clock stops calling `returnsBetween` with the pair's own
   // numbers. Keys captured from the code before `arrivesOf` existed.
-  it("asks the clock exactly as before", () => {
-    expect(solve(PAN_AT, undefined).keys).toEqual([
+  it("asks the clock exactly as before for a zoom with no record", () => {
+    expect(upcast(PAN_AT, undefined).keys).toEqual([
       key(0, 640, 400, 1, 0),
       key(650, 700, 440, 1.8, 1300),
       key(2250, 700, 440, 1.8, 1000),
       key(4375, 700, 440, 1, 925),
     ]);
-    expect(solve(RETURN_AT, undefined).keys).toEqual([
+    expect(upcast(RETURN_AT, undefined).keys).toEqual([
       key(0, 640, 400, 1, 0),
       key(650, 700, 440, 1.8, 1300),
       key(2775, 700, 440, 1, 925),
       key(8650, 700, 440, 1.8, 1300),
       key(10775, 700, 440, 1, 925),
     ]);
+  });
+});
+
+// A zoom with no record on the draw path is an invariant broken: every
+// take is upcast first (`resolvePlan`). Red when the draw falls back to the
+// clock again: the clock pans here.
+describe("a zoom with no record, drawn", () => {
+  it("is drawn as a return, never decided by the clock, and named", () => {
+    expect(clockReturns(PAN_AT)).toBe(false); // premise
+    const drawn = solve(PAN_AT, undefined);
+    expect(scales(drawn)).toEqual(RETURNED);
+    expect(drawn.keys).toEqual(solve(PAN_AT, "return").keys);
+    expect(drawn.unrecorded).toEqual(["z2"]);
+    // The first zoom has no zoom before it, so no record to want.
+    expect(solve(PAN_AT, "return").unrecorded).toEqual([]);
+  });
+
+  it("takes no arrivesFinal flag: the keys draw records on every take", () => {
+    const flagged = () =>
+      solveCamera(
+        [],
+        rectOf,
+        timeline,
+        new Map(),
+        viewport,
+        null,
+        undefined,
+        undefined,
+        [],
+        [],
+        // @ts-expect-error: the slot is the rule `decided` is asked of
+        true,
+      );
+    expect(flagged).toBeTypeOf("function");
   });
 });
 

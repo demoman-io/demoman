@@ -16,6 +16,7 @@ import {
   solveCamera,
 } from "./camera.js";
 import { type FollowStretch, solveFollow } from "./camera-follow.js";
+import { legacyArrives } from "./camera-legacy.js";
 import { sampleSegment } from "./cursor.js";
 import {
   CURSOR_SPRING_TAU_MS,
@@ -99,9 +100,13 @@ export interface ResolvedPlan {
   cameraFollow: FollowStretch[];
   cameraSegments: CameraSegment[];
   /** `solveCamera`'s `decided`: pan or return by zoom id, as this take's
-   *  timing decides it. What `decideCamera` records; the keys draw the
-   *  record instead. */
+   *  timing decides it (`legacyArrives`). What `decideCamera` records; the
+   *  keys draw the record instead. */
   cameraDecided: Map<string, "pan" | "return">;
+  /** `solveCamera`'s `unrecorded`: the zooms drawn as a return because
+   *  they carry no record, by id. Empty after the upcast; anything here is
+   *  a bug, said in the export's warnings and the Studio's notes. */
+  cameraUnrecorded: string[];
   /** `solveCamera`'s `edited`: the zooms an authored gap or a removed piece
    *  lies before, which `cameraDecided` asks the clock for. */
   cameraEdited: Set<string>;
@@ -774,6 +779,54 @@ export function resolvePlan(
   hints: TimeSpan[] = [],
   cameraFitWindow: { width: number; height: number } | null = null,
 ): ResolvedPlan {
+  if (givenScene?.arrivesFinal === true) {
+    return resolveOnce(givenPlan, given, givenScene, hints, cameraFitWindow);
+  }
+  // The upcast (spec 2026-12-09 §2): a take not stamped `arrivesFinal` is
+  // decided by `decideCamera`'s rule, in memory, then drawn from those
+  // records. One solve decides, one draws, and neither upcasts again. On
+  // the inputs this draw was given, not `decideCamera`'s own `planScene`:
+  // the hints and the target's plan are what the renderer decided on
+  // before, so the records are what it drew. A throw here is the render's.
+  const { cameraDecided } = resolveOnce(
+    givenPlan,
+    given,
+    givenScene,
+    hints,
+    cameraFitWindow,
+  );
+  return resolveOnce(
+    {
+      ...givenPlan,
+      cameraIntents: recorded(givenPlan.cameraIntents, cameraDecided),
+    },
+    given,
+    givenScene,
+    hints,
+    cameraFitWindow,
+  );
+}
+
+/** Each zoom's `arrives` as `decided` has it; a zoom it has none for keeps
+ *  what it carried. */
+function recorded<T extends { id: string; arrives?: "pan" | "return" }>(
+  zooms: T[],
+  decided: ReadonlyMap<string, "pan" | "return">,
+): T[] {
+  return zooms.map((zoom) => {
+    const arrives = decided.get(zoom.id);
+    return arrives === undefined ? zoom : { ...zoom, arrives };
+  });
+}
+
+/** `resolvePlan` without the upcast: draws the records the plan carries. */
+function resolveOnce(
+  givenPlan: RenderPlan,
+  given: FrameBundle,
+  givenScene: SceneDocument | undefined,
+  hints: TimeSpan[],
+  cameraFitWindow: { width: number; height: number } | null,
+): ResolvedPlan {
   // The page's layout px onto the screen the frames show (`screen-space.ts`).
   // Here and not in `planScene`: the plan's cursor segments are also
   // replay's input, which speaks layout px.
@@ -1006,7 +1059,7 @@ export function resolvePlan(
     actEnds,
     holdOutputMs,
     (scene?.edits.gaps ?? []).map((gap) => gap.afterActionId),
-    scene?.arrivesFinal === true,
+    legacyArrives,
   );
   const intentAction = new Map(
     plan.cameraIntents.map((intent) => [intent.id, intent.actionId] as const),
@@ -1203,6 +1256,7 @@ export function resolvePlan(
     cameraFollow,
     cameraSegments: camera.segments,
     cameraDecided: camera.decided,
+    cameraUnrecorded: camera.unrecorded,
     cameraEdited: camera.edited,
     cursor: bridged,
     clickOutputMs,
@@ -1241,8 +1295,9 @@ export { sampleCamera };
  * Stamps the take `arrivesFinal`, so the renderer draws these records as
  * they are. An unstamped take (saved before 2026-11-28, a held one before
  * 2026-11-29, a real-time take with no beat plan, or one whose check threw)
- * is drawn with this same rule (`decidedArrives`) until then, so deciding
- * it here changes no frame of the pairs the edit leaves alone. A record it
+ * is upcast by this same rule (`legacyArrives`) each time it is drawn
+ * (`resolvePlan`), so deciding it here changes no frame of the pairs the
+ * edit leaves alone. A record it
  * changes is not said here: assembly compares what it was given with what
  * it returns and reports each return it recorded as a pan.
  *
@@ -1258,7 +1313,7 @@ export function decideCamera(
   const touched =
     before === undefined
       ? new Set<string>()
-      : resolvePlan(planScene(before), bundle, before).cameraEdited;
+      : resolveOnce(planScene(before), bundle, before, [], null).cameraEdited;
   const asked = {
     ...scene,
     camera: scene.camera.map(({ arrives, ...zoom }) =>
@@ -1267,13 +1322,18 @@ export function decideCamera(
         : { ...zoom, arrives },
     ),
   };
-  const { cameraDecided } = resolvePlan(planScene(asked), bundle, asked);
+  // `resolveOnce`, not `resolvePlan`: the upcast calls this rule, so it
+  // must not upcast again. One solve, two with `before`.
+  const { cameraDecided } = resolveOnce(
+    planScene(asked),
+    bundle,
+    asked,
+    [],
+    null,
+  );
   return {
     ...scene,
     arrivesFinal: true,
-    camera: scene.camera.map((c) => {
-      const arrives = cameraDecided.get(c.id);
-      return arrives === undefined ? c : { ...c, arrives };
-    }),
+    camera: recorded(scene.camera, cameraDecided),
   };
 }

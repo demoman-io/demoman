@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  CAMERA_DEFAULTS,
-  sampleCamera,
-  solveCamera,
-} from "../../src/plan/camera";
+import { CAMERA_DEFAULTS, sampleCamera } from "../../src/plan/camera";
 import type { Timeline } from "../../src/plan/timeline";
 import type { CameraIntent } from "../../src/plan/types";
+import { solveUpcast } from "../fixtures/solve-upcast";
 
 // Excalidraw, 2026-10-21: a drag pressed at 5150 and let go at 6250 inside
 // its zoom, with the next zoomed click at 8300. The zoom returned on a
@@ -49,8 +46,9 @@ const markers = new Map([
 ]);
 const HOLD = { startMs: 5150, endMs: 6250 };
 
+// A take that records no pan or return, drawn as `resolvePlan` upcasts it.
 const solve = (holds: { startMs: number; endMs: number }[]) =>
-  solveCamera(
+  solveUpcast(
     [zoomOn("z1", "drag"), zoomOn("z2", "next")],
     rectOf,
     timeline,
@@ -87,7 +85,7 @@ describe("a zoom with a drag held in it", () => {
       ["drag", 1_000],
       ["next", 15_000],
     ]);
-    const { keys } = solveCamera(
+    const { keys } = solveUpcast(
       [zoomOn("z1", "drag"), zoomOn("z2", "next")],
       rectOf,
       timeline,

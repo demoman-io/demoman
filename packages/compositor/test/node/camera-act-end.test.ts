@@ -6,6 +6,7 @@ import {
   returnsBetween,
   solveCamera,
 } from "../../src/plan/camera";
+import { legacyArrives } from "../../src/plan/camera-legacy";
 import { planScene } from "../../src/plan/plan";
 import { resolvePlan } from "../../src/plan/resolve";
 import type { Timeline } from "../../src/plan/timeline";
@@ -243,7 +244,8 @@ describe("a pan inside a run of zooms", () => {
     solveCamera(
       [
         { ...zoomOn("za", "a"), scale: 2 },
-        { ...zoomOn("zb", "b"), scale: 2.4 },
+        // The walk records a pan inside a run; the renderer draws it.
+        { ...zoomOn("zb", "b"), scale: 2.4, arrives: "pan" },
       ],
       rectOf,
       timeline,
@@ -281,29 +283,40 @@ describe("a pan inside a run of zooms", () => {
     expect(pan.transitionMs).toBeGreaterThan(actSettleMs + 250);
   });
 
-  // /code-review 2026-10-22: pan or return is the camera's own decision,
-  // made where it knows the holds. A drag held in the zoom before keeps it
-  // in until its release, so a click soon after the release is a pan — and
-  // gets no settle — even when the zoom's arrival is long past.
+  // /code-review 2026-10-22: pan or return is decided where the holds are
+  // known (`legacyArrives`, for a take that records none). A drag held in
+  // the zoom before keeps it in until its release, so a click soon after
+  // the release is a pan — and gets no settle — even when the zoom's
+  // arrival is long past.
   it("counts a drag held in the zoom before, as the return does", () => {
     const marks = new Map([
       ["a", 5000],
       ["b", 7800],
     ]);
-    const { keys, segments } = solveCamera(
-      [
-        { ...zoomOn("za", "a"), scale: 2 },
-        { ...zoomOn("zb", "b"), scale: 2.4 },
-      ],
-      rectOf,
-      timeline,
-      marks,
-      viewport,
-      null,
-      undefined,
-      new Map([["a", 6000]]),
-      [{ startMs: 5100, endMs: 6000 }],
-    );
+    const solveHeld = (arrives?: "pan" | "return") =>
+      solveCamera(
+        [
+          { ...zoomOn("za", "a"), scale: 2 },
+          {
+            ...zoomOn("zb", "b"),
+            scale: 2.4,
+            ...(arrives === undefined ? {} : { arrives }),
+          },
+        ],
+        rectOf,
+        timeline,
+        marks,
+        viewport,
+        null,
+        undefined,
+        new Map([["a", 6000]]),
+        [{ startMs: 5100, endMs: 6000 }],
+        [],
+        legacyArrives,
+      );
+    const decided = solveHeld().decided.get("zb");
+    expect(decided).toBe("pan");
+    const { keys, segments } = solveHeld(decided);
     // Premise: from the zoom's arrival (4650) the gap to the next (7450)
     // would be a return; from the release (6000) it is a pan, and the
     // segments say pan.
