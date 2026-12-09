@@ -386,8 +386,9 @@ export function solveCamera(
   gapAfterActionIds: readonly string[] = [],
   /**
    * The rule `decided` is asked of (`legacyArrives`, passed by
-   * `resolvePlan`). Null: `decided` is empty. The keys never ask it: they
-   * draw each zoom's record (`arrivesOf`).
+   * `resolvePlan`). Null: `decided` is empty, which reads as "nothing to
+   * decide", so only a caller that never reads `decided` (tests) passes
+   * null. The keys never ask it: they draw each zoom's record (`arrivesOf`).
    */
   decide: ArrivesRule | null = null,
 ): {
@@ -583,7 +584,9 @@ export function fitScaleFor(
   return Math.floor(fit * 100) / 100;
 }
 
-/** The keys alone. Every caller that wants the segments too uses `solveCamera`. */
+/** The keys alone. Every caller that wants the segments too uses
+ *  `solveCamera`. Drops `unrecorded`, so a zoom with no record is drawn as a
+ *  return unsaid: tests only; product code draws through `resolvePlan`. */
 export function solveCameraKeys(
   intents: CameraIntent[],
   rectOf: (anchorId: string, actionId: string) => Rect | null,

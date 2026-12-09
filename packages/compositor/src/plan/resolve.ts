@@ -789,12 +789,11 @@ export function resolvePlan(
   // a stamped one, only a zoom with no record (a Studio zoom edit made with
   // no frames loaded dropped them all and kept the stamp, until 2026-12-09
   // refused it), where the rule with no record is the clock the renderer
-  // drew it by before. One solve
-  // decides, one draws, and neither upcasts again; a stamped take with
-  // every record is the first solve, drawn. On the inputs this draw was
-  // given, not `decideCamera`'s own `planScene`: the hints and the
-  // target's plan are what the renderer decided on before, so the records
-  // are what it drew. A throw here is the render's.
+  // drew it by before. One solve decides, one draws, and neither upcasts
+  // again; a stamped take with every record is the first solve, drawn. On
+  // the inputs this draw was given, not `decideCamera`'s own `planScene`:
+  // the hints and the target's plan are what the renderer decided on
+  // before, so the records are what it drew. A throw here is the render's.
   const first = resolveOnce(
     givenPlan,
     given,
