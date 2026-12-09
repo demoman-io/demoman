@@ -401,8 +401,8 @@ export function solveCamera(
    */
   decided: Map<string, "pan" | "return">;
   /** The zooms with a zoom before them that carry no record, by id: each
-   *  drawn as a return (`arrivesOf`). Empty on every take `resolvePlan`
-   *  upcast or `decideCamera` stamped; anything here is a bug, said. */
+   *  drawn as a return (`arrivesOf`). `resolvePlan` reads it to record
+   *  them before it draws; anything left after that is a bug, said. */
   unrecorded: string[];
   /** The zooms whose arrival an authored gap or a removed piece lies
    *  across (`edited`), by id: the pairs `decided` asks the clock for. */
@@ -702,10 +702,10 @@ export function returnsBetween(
  * Whether the camera pans or returns on its way to `seed`, as drawn: the
  * record (`seed.arrives`), never decided over, so a record that leaves no
  * room for a return draws a return squeezed into the gap it has; its fit
- * is checked where it is written (`decideCamera`). A zoom with no record is
- * an invariant broken (`resolvePlan` upcasts every unstamped take first),
- * drawn as a return and named in `solveCamera`'s `unrecorded`, never
- * decided by the clock.
+ * is checked where it is written (`decideCamera`). A zoom with no record
+ * here is an invariant broken (`resolvePlan` records every missing one
+ * before it draws), drawn as a return and named in `solveCamera`'s
+ * `unrecorded`, never decided by the clock.
  */
 function arrivesOf(seed: Seed): "pan" | "return" {
   return seed.arrives ?? "return";

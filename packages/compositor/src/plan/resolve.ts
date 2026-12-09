@@ -104,8 +104,9 @@ export interface ResolvedPlan {
    *  keys draw the record instead. */
   cameraDecided: Map<string, "pan" | "return">;
   /** `solveCamera`'s `unrecorded`: the zooms drawn as a return because
-   *  they carry no record, by id. Empty after the upcast; anything here is
-   *  a bug, said in the export's warnings and the Studio's notes. */
+   *  they carry no record, by id. Empty after the upcast, which records
+   *  every missing one; anything here is a bug, said in the export's
+   *  warnings and the Studio's notes. */
   cameraUnrecorded: string[];
   /** `solveCamera`'s `edited`: the zooms an authored gap or a removed piece
    *  lies before, which `cameraDecided` asks the clock for. */
@@ -779,26 +780,37 @@ export function resolvePlan(
   hints: TimeSpan[] = [],
   cameraFitWindow: { width: number; height: number } | null = null,
 ): ResolvedPlan {
-  if (givenScene?.arrivesFinal === true) {
-    return resolveOnce(givenPlan, given, givenScene, hints, cameraFitWindow);
-  }
-  // The upcast (spec 2026-12-09 §2): a take not stamped `arrivesFinal` is
-  // decided by `decideCamera`'s rule, in memory, then drawn from those
-  // records. One solve decides, one draws, and neither upcasts again. On
-  // the inputs this draw was given, not `decideCamera`'s own `planScene`:
-  // the hints and the target's plan are what the renderer decided on
-  // before, so the records are what it drew. A throw here is the render's.
-  const { cameraDecided } = resolveOnce(
+  // The upcast (spec 2026-12-09 §2, ruling R6): every zoom with a zoom
+  // before it that the renderer would otherwise decide is decided by
+  // `decideCamera`'s rule (`legacyArrives`), in memory, then drawn from
+  // that record. On a take not stamped `arrivesFinal`, every such zoom; on
+  // a stamped one, only a zoom with no record (a Studio zoom edit made with
+  // no frames loaded drops them all and keeps the stamp), where the rule
+  // with no record is the clock the renderer drew it by before. One solve
+  // decides, one draws, and neither upcasts again; a stamped take with
+  // every record is the first solve, drawn. On the inputs this draw was
+  // given, not `decideCamera`'s own `planScene`: the hints and the
+  // target's plan are what the renderer decided on before, so the records
+  // are what it drew. A throw here is the render's.
+  const first = resolveOnce(
     givenPlan,
     given,
     givenScene,
     hints,
     cameraFitWindow,
   );
+  const missing =
+    givenScene?.arrivesFinal === true ? new Set(first.cameraUnrecorded) : null;
+  const records = new Map(
+    [...first.cameraDecided].filter(
+      ([id]) => missing === null || missing.has(id),
+    ),
+  );
+  if (records.size === 0) return first;
   return resolveOnce(
     {
       ...givenPlan,
-      cameraIntents: recorded(givenPlan.cameraIntents, cameraDecided),
+      cameraIntents: recorded(givenPlan.cameraIntents, records),
     },
     given,
     givenScene,

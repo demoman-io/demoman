@@ -172,6 +172,26 @@ export function cameraDecisionTakes(): DecisionTake[] {
       }),
       bundle: realTime,
     },
+    {
+      name: "stamped, records dropped",
+      exercises:
+        "what a Studio zoom edit with no frames loaded saves (decideCameraAgain with no bundle): stamped, no record left, every pair drawn by the clock",
+      scene: scene([undefined, undefined, undefined], {
+        pacing: PACING,
+        arrivesFinal: true,
+      }),
+      bundle: realTime,
+    },
+    {
+      name: "stamped, one record dropped",
+      exercises:
+        "a stamped take missing z2's record: z2 drawn by the clock, z3's record drawn as recorded",
+      scene: scene(["return", undefined, "pan"], {
+        pacing: PACING,
+        arrivesFinal: true,
+      }),
+      bundle: realTime,
+    },
   ];
 }
 

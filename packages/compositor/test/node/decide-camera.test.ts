@@ -121,9 +121,11 @@ describe("the renderer draws records, never decides them", () => {
   const resolved = (scene: SceneDocument) =>
     resolvePlan(planScene(scene), bundle, scene);
 
-  // Red before the change: the clock decided the missing record silently
-  // (a pan: no room into z2) and nothing named it.
-  it("draws a stamped zoom with no record as a return, and names it", () => {
+  // Ruling R6: a stamped take missing a record (a Studio zoom edit made
+  // with no frames loaded drops them and keeps the stamp) draws that zoom
+  // as the renderer's clock drew it before: the upcast records it by the
+  // legacy rule. Red if the upcast skips stamped takes: drawn as a return.
+  it("draws a stamped zoom with no record as the clock drew it", () => {
     // Premise: the clock pans into z2, and the choice moves the keys.
     expect(returnsBetween(400, 3200, motionTimings(1))).toBe(false);
     expect(keysOf(stamped("pan"))).not.toEqual(keysOf(stamped("return")));
@@ -131,9 +133,8 @@ describe("the renderer draws records, never decides them", () => {
       stamped(undefined).camera.find((c) => c.id === "z2"),
     ).not.toHaveProperty("arrives");
     const missing = resolved(stamped(undefined));
-    expect(missing.cameraKeys).toEqual(keysOf(stamped("return")));
-    expect(missing.cameraUnrecorded).toEqual(["z2"]);
-    expect(resolved(stamped("return")).cameraUnrecorded).toEqual([]);
+    expect(missing.cameraKeys).toEqual(keysOf(stamped("pan")));
+    expect(missing.cameraUnrecorded).toEqual([]);
   });
 
   // Red if the upcast stops filling the records: every zoom of an
@@ -167,6 +168,18 @@ describe("one solve decides, one draws", () => {
     const final = { ...scene, arrivesFinal: true as const };
     resolvePlan(planScene(final), bundle, final);
     expect(solves).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stamped take missing a record costs two", () => {
+    const final = {
+      ...scene,
+      arrivesFinal: true as const,
+      camera: scene.camera.map(({ arrives, ...zoom }) =>
+        zoom.id === "z2" ? zoom : { ...zoom, arrives },
+      ),
+    };
+    resolvePlan(planScene(final), bundle, final);
+    expect(solves).toHaveBeenCalledTimes(2);
   });
 
   // Red if `decideCamera` resolves through the upcasting `resolvePlan`: it
