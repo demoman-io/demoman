@@ -1,4 +1,4 @@
-import type { FrameBundle } from "@demoman/compositor";
+import { type FrameBundle, isHeld, type TimeSpan } from "@demoman/compositor";
 import type { SceneDocument } from "@demoman/scene-schema";
 import type { SessionSnapshot } from "./session";
 
@@ -53,4 +53,25 @@ export function hintsCurrent(
     actionIdsKey(snapshot.scene) === mark.actionIds &&
     snapshot.hoverReport !== null
   );
+}
+
+/**
+ * The hints an edit decides the camera with: `read()` once `detecting` (the
+ * detection in flight, settled or not) has settled, on a take whose
+ * timeline folds them in (no beat plan, not held: `buildTimeline`'s
+ * `keyframeHints`). The preview drew `[]` until the detection ended, so an
+ * edit that read them then decided on a timeline the author is not shown
+ * once it ends. Any other take reads them at once: they move nothing there.
+ * A failed detection settles too, said where it failed (`refreshHints`).
+ */
+export async function hintsForEdit(
+  snapshot: Pick<SessionSnapshot, "scene" | "bundle">,
+  detecting: Promise<unknown>,
+  read: () => TimeSpan[],
+): Promise<TimeSpan[]> {
+  const { scene, bundle } = snapshot;
+  if (bundle !== null && scene.pacing === undefined && !isHeld(bundle)) {
+    await detecting;
+  }
+  return read();
 }
