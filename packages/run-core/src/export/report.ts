@@ -139,9 +139,9 @@ export function zoomWarnings(
 }
 
 /**
- * Each zoom a render drew as a return for want of a recorded pan or return
- * (`RenderResult.cameraUnrecorded`), as the export's warnings say it: the
- * zoom and the step it is on.
+ * Each zoom of a stamped take with no recorded pan or return, which the
+ * render decided by the clock as before (`RenderResult.cameraUnrecorded`),
+ * as the export's warnings say it: the zoom and the step it is on.
  */
 export function cameraUnrecordedNotes(
   scene: SceneDocument,
@@ -151,7 +151,7 @@ export function cameraUnrecordedNotes(
     const actionId = scene.camera.find((c) => c.id === id)?.marker.actionId;
     const step =
       actionId === undefined ? "" : ` on ${clickName(scene, actionId)}`;
-    return `zoom "${id}"${step} has no recorded pan or return, so it is drawn as a return`;
+    return `zoom "${id}"${step} has no recorded pan or return, so the clock decided it, as before`;
   });
 }
 
@@ -200,10 +200,10 @@ export interface ExportWarnings {
   wallpaperWarning?: WallpaperWarning;
   unavailableSpans: UnavailableSpan[];
   detailViolations: DetailViolation[];
-  /** Zooms drawn as a return because the take records no pan or return
-   *  for them (`cameraUnrecordedNotes`), one sentence each. A bug, not a
-   *  choice: every take is upcast before it is drawn. Absent: this door
-   *  does not report them; empty: every zoom drew its record. */
+  /** Zooms of a take stamped with final records that carry none, decided
+   *  by the clock as before (`cameraUnrecordedNotes`), one sentence each.
+   *  Absent: this door does not report them; empty: every zoom drew its
+   *  record, or the take predates final records. */
   cameraUnrecorded?: string[];
   /** Steps a stills export made no file for (`UnplacedStill`). Present on
    *  a stills report only. */

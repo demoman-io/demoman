@@ -775,7 +775,8 @@ async function exportLeased(a: {
     // The take's own skips under the floor and the render's caps and
     // narrowings: an export whose zooms did not play as asked says which.
     zooms: zoomWarnings(scene, rendered.loweredZooms),
-    // A zoom drawn as a return because it carries no record: a bug, said.
+    // A stamped take's zoom with no record, decided by the clock as before:
+    // said, since the take should have recorded it.
     cameraUnrecorded: cameraUnrecordedNotes(scene, rendered.cameraUnrecorded),
     // What reading the take took away from it (schema 12: text overlays),
     // or may have moved (schema 13: a mask drawn before 0.7.3).

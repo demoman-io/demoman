@@ -103,10 +103,12 @@ export interface ResolvedPlan {
    *  timing decides it (`legacyArrives`). What `decideCamera` records; the
    *  keys draw the record instead. */
   cameraDecided: Map<string, "pan" | "return">;
-  /** `solveCamera`'s `unrecorded`: the zooms drawn as a return because
-   *  they carry no record, by id. Empty after the upcast, which records
-   *  every missing one; anything here is a bug, said in the export's
-   *  warnings and the Studio's notes. */
+  /** The zooms of a stamped take that carry no recorded pan or return, by
+   *  id: `resolvePlan`'s upcast decided each by the clock, as the renderer
+   *  did before records were final, and says so in the export's warnings
+   *  and the Studio's notes (a stamped take should carry every record).
+   *  Empty on an unstamped take, where the legacy rule decides every zoom
+   *  by design. */
   cameraUnrecorded: string[];
   /** `solveCamera`'s `edited`: the zooms an authored gap or a removed piece
    *  lies before, which `cameraDecided` asks the clock for. */
@@ -807,7 +809,7 @@ export function resolvePlan(
     ),
   );
   if (records.size === 0) return first;
-  return resolveOnce(
+  const drawn = resolveOnce(
     {
       ...givenPlan,
       cameraIntents: recorded(givenPlan.cameraIntents, records),
@@ -817,6 +819,12 @@ export function resolvePlan(
     hints,
     cameraFitWindow,
   );
+  // A stamped take should carry every record, so the ones the clock had to
+  // decide are said. An unstamped take is decided by the legacy rule
+  // throughout, by design: nothing to say.
+  return missing === null
+    ? drawn
+    : { ...drawn, cameraUnrecorded: first.cameraUnrecorded };
 }
 
 /** Each zoom's `arrives` as `decided` has it; a zoom it has none for keeps

@@ -255,7 +255,7 @@ export interface Rendered {
   wallpaperWarning: WallpaperWarning | null;
   /** What the plan clamped. */
   clampedRanges: ClampedRange[];
-  /** Zooms drawn as a return for want of a record; see
+  /** Zooms with no record, decided by the clock as before; see
    *  `cameraUnrecordedNotes`. */
   cameraUnrecorded: string[];
   /** The size the file was rendered at: the target, or wider for a GIF

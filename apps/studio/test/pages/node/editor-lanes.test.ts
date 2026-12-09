@@ -373,7 +373,7 @@ describe("a zoom with no recorded pan or return", () => {
     })),
   };
   const said =
-    /^zoom "z2" on .+ has no recorded pan or return, so it is drawn as a return$/;
+    /^zoom "z2" on .+ has no recorded pan or return, so the clock decided it, as before$/;
   const notices = (cameraUnrecorded: string[]) => {
     const bundle = proceduralBundle();
     const resolved = {

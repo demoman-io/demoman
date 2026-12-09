@@ -134,7 +134,10 @@ describe("the renderer draws records, never decides them", () => {
     ).not.toHaveProperty("arrives");
     const missing = resolved(stamped(undefined));
     expect(missing.cameraKeys).toEqual(keysOf(stamped("pan")));
-    expect(missing.cameraUnrecorded).toEqual([]);
+    // Ruling R8: the clock had to decide it, so it is said, by its zoom.
+    // Red if the upcast returns the draw's own (empty) list.
+    expect(missing.cameraUnrecorded).toEqual(["z2"]);
+    expect(resolved(stamped("pan")).cameraUnrecorded).toEqual([]);
   });
 
   // Red if the upcast stops filling the records: every zoom of an

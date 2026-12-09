@@ -1521,9 +1521,9 @@ function drawOutputReports(
 
   const unrecorded = output.cameraUnrecorded ?? [];
   if (unrecorded.length > 0) {
-    // Every take is upcast before it is drawn, so a zoom with no record is
-    // a bug; drawn as a return, and said here rather than passed off as
-    // the camera the take chose.
+    // A stamped take should record every zoom's pan or return; one the
+    // clock had to decide, as before, is said here rather than passed off
+    // as the camera the take chose.
     const report = el("div", "notice");
     report.setAttribute("data-camera-unrecorded", output.ref);
     for (const line of unrecorded) report.append(el("div", undefined, line));

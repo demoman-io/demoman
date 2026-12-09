@@ -1013,7 +1013,7 @@ describe("a zoom with no recorded pan or return", () => {
 
   it("names the zoom and its step", () => {
     expect(cameraUnrecordedNotes(scene, ["z2"])).toEqual([
-      'zoom "z2" on click on button "Save" has no recorded pan or return, so it is drawn as a return',
+      'zoom "z2" on click on button "Save" has no recorded pan or return, so the clock decided it, as before',
     ]);
     expect(cameraUnrecordedNotes(scene, [])).toEqual([]);
   });

@@ -350,6 +350,9 @@ describe("a zoom with no record, drawn", () => {
         // @ts-expect-error: the slot is the rule `decided` is asked of
         true,
       );
+    // Nothing at runtime: the check is the `@ts-expect-error` above, which
+    // `pnpm typecheck` (tsconfig.check.json) fails on once the slot takes a
+    // flag again.
     expect(flagged).toBeTypeOf("function");
   });
 });

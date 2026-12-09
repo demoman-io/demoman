@@ -145,7 +145,7 @@ export interface RenderFacts {
    *  that the image is too small for the deepest zoom; null when neither. */
   wallpaperWarning: WallpaperWarning | null;
   clampedRanges: ClampedRange[];
-  /** Zooms drawn as a return for want of a recorded pan or return
+  /** Zooms with no recorded pan or return, decided by the clock as before
    *  (`RenderResult.cameraUnrecorded`), by id. */
   cameraUnrecorded: string[];
   /** The size the file was rendered at. The target, except for a GIF with

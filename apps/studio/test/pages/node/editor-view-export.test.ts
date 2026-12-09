@@ -894,7 +894,7 @@ describe("renderExport", () => {
   // its output as detail violations are. Red if the row drops it.
   it("reports a zoom with no recorded pan or return beside its output", () => {
     const line =
-      'zoom "z2" on click on button "Save" has no recorded pan or return, so it is drawn as a return';
+      'zoom "z2" on click on button "Save" has no recorded pan or return, so the clock decided it, as before';
     drawLatest(
       root,
       {

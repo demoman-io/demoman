@@ -50,8 +50,8 @@ export interface StoredOutput {
   byteLength: number;
   contentType: string;
   detailViolations: DetailViolation[];
-  /** Zooms drawn as a return for want of a recorded pan or return, one
-   *  sentence each (`cameraUnrecordedNotes`). Optional: rows stored before
+  /** Zooms with no recorded pan or return, decided by the clock as
+   *  before, one sentence each (`cameraUnrecordedNotes`). Optional: rows stored before
    *  this field existed carry none. */
   cameraUnrecorded?: string[];
   /** See `RenderedFile.unavailableSpans`. */

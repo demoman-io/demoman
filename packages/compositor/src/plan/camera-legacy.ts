@@ -11,12 +11,13 @@ import {
  * `beats` (the walk's records on the designed clock, checked for fit), the
  * two values of `SceneDocument.cameraRules`.
  *
- * FROZEN. A saved take that is not stamped `arrivesFinal` is decided by
- * this rule every time it is drawn (`resolvePlan`'s upcast, through
- * `decideCamera`'s path), so a change to it changes how saved takes render.
- * The decisions golden (`camera-decisions-golden.test.ts`) pins it. Only
- * that path imports this module: the draw path draws records and never
- * decides (`camera-legacy-imports.test.ts`).
+ * FROZEN. A saved take that is not stamped `arrivesFinal`, and a stamped
+ * one's zoom with no record, is decided by this rule every time it is drawn
+ * (resolve.ts: the upcast and decideCamera), so a change to it changes how
+ * saved takes render. The decisions golden
+ * (`camera-decisions-golden.test.ts`) pins it. Only resolve.ts imports this
+ * module: the draw path draws records and never decides
+ * (`camera-legacy-imports.test.ts`).
  */
 
 /** `returnsBetween` for the move from `before` to `seed`, holds included. */

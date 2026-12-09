@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 // The renderer draws pan-or-return records and never decides them (spec
 // 2026-12-09 §2). The rule an older take is decided by lives in
-// `camera-legacy.ts`, and only the file that defines `decideCamera` (whose
-// path the upcast shares) may import it. Red when any other module imports
-// it: the draw path deciding again.
+// `camera-legacy.ts`, and only resolve.ts (the upcast and decideCamera)
+// may import it. Red when any other module imports it: the draw path
+// deciding again.
 
 const src = fileURLToPath(new URL("../../src", import.meta.url));
 

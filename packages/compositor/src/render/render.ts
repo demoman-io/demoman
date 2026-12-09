@@ -39,8 +39,8 @@ export interface RenderResult {
   /** What the plan clamped (`ResolvedPlan.clampedRanges`), from the
    *  composition this render walked, so the report and the picture agree. */
   clampedRanges: ClampedRange[];
-  /** Zooms drawn as a return because they carry no recorded pan or return
-   *  (`ResolvedPlan.cameraUnrecorded`), by id. Empty unless a bug. */
+  /** Zooms of a stamped take with no recorded pan or return, decided by
+   *  the clock as before (`ResolvedPlan.cameraUnrecorded`), by id. */
   cameraUnrecorded: string[];
   /** The still screens this render stops on (`screenMoments`), decided
    *  from the composition it walked. No scene, no steps: none. */

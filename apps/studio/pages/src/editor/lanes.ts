@@ -327,7 +327,8 @@ export function buildLaneModel(args: LaneModelArgs): LaneModel {
   );
   for (const clamped of resolved?.clampedRanges ?? [])
     notices.push(clamped.note);
-  // A zoom drawn as a return because it carries no record: a bug, said.
+  // A stamped take's zoom with no record, decided by the clock as before:
+  // said, since the take should have recorded it.
   notices.push(
     ...cameraUnrecordedNotes(scene, resolved?.cameraUnrecorded ?? []),
   );
