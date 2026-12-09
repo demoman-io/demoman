@@ -88,6 +88,15 @@ describe("the fixture takes cover the rule", () => {
     });
   });
 
+  // A pan that never moved the centre would draw the same as a hold: the
+  // golden has to see the centre move between zooms to pin where it goes.
+  it.each(takes)("$name: the centre moves between zooms", (take) => {
+    const zoomed = decisionsOf(take).keys.filter((k) => k.scale > 1);
+    const centres = new Set(zoomed.map((k) => `${k.center.x},${k.center.y}`));
+    expect(centres.size, JSON.stringify(zoomed)).toBe(zoomed.length);
+    expect(zoomed.length, JSON.stringify(zoomed)).toBeGreaterThanOrEqual(3);
+  });
+
   it("a recorded return drawn as a pan, and a recorded pan asked again across a gap", () => {
     const pairs = takes.flatMap((take) => {
       const { drawn } = decisionsOf(take);

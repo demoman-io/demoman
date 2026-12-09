@@ -1,6 +1,6 @@
 import { MOTION_DEFAULTS, type SceneDocument } from "@demoman/scene-schema";
 import type { FrameBundle } from "../../src/bundle.js";
-import { CAMERA_DEFAULTS } from "../../src/plan/camera.js";
+import { CAMERA_DEFAULTS, type CameraKey } from "../../src/plan/camera.js";
 import { planScene } from "../../src/plan/plan.js";
 import { resolvePlan } from "../../src/plan/resolve.js";
 import { readonlyScene } from "./scene.js";
@@ -12,7 +12,7 @@ import { readonlyScene } from "./scene.js";
 // frames, at any later commit and compared with what that commit drew.
 //
 // Every take is `readonlyScene()` with a zoom on each of its three steps
-// (act-1, act-2, act-3), at smoothness 1. With no record to follow, the
+// (act-1, act-2, act-3), each on its own point, at smoothness 1. With no record to follow, the
 // clock pans into z2 and returns into z3 on every timeline below but the
 // gap's; the golden test asserts that per take before reading the records.
 
@@ -31,6 +31,15 @@ const PACING: NonNullable<SceneDocument["pacing"]> = {
 
 type Arrives = "pan" | "return" | undefined;
 
+/** Each zoom's target, far apart so a pan moves the centre, and inside the
+ *  centres a 1.8 zoom of a 1280x800 page can show (`clampCameraCenter`:
+ *  x in [356, 924], y in [222, 578]), so no clamp hides the move. */
+const POINTS = [
+  { x: 420, y: 260 },
+  { x: 880, y: 540 },
+  { x: 440, y: 520 },
+];
+
 function scene(
   arrives: [Arrives, Arrives, Arrives],
   extra: Partial<SceneDocument> = {},
@@ -42,7 +51,7 @@ function scene(
     camera: (["act-1", "act-2", "act-3"] as const).map((actionId, i) => ({
       id: `z${i + 1}`,
       kind: "zoom" as const,
-      point: { x: 640, y: 400 },
+      point: POINTS[i] ?? { x: 640, y: 400 },
       marker: { actionId, offsetMs: CAMERA_DEFAULTS.leadInMs },
       scale: 1.8,
       ...(arrives[i] === undefined ? {} : { arrives: arrives[i] }),
@@ -74,9 +83,18 @@ function bundle(overrides: Partial<FrameBundle> = {}): FrameBundle {
       byteLength: 0,
     })),
     motionSpans: [],
+    // The pointer rests, then walks to each zoom's target in the 300 ms
+    // before its step: the rest is dead air, which an authored gap needs
+    // to have to place (a pointer moving the whole way leaves it none).
     cursorSamples: [
       { sourceTimeMs: 0, x: 640, y: 400 },
-      { sourceTimeMs: 9000, x: 640, y: 400 },
+      ...times.slice(1).flatMap((sourceTimeMs, i) => [
+        {
+          sourceTimeMs: sourceTimeMs - 300,
+          ...(POINTS[i - 1] ?? { x: 640, y: 400 }),
+        },
+        { sourceTimeMs, ...(POINTS[i] ?? { x: 640, y: 400 }) },
+      ]),
     ],
     cursorGaps: [],
     anchorRects: [],
@@ -160,8 +178,9 @@ export function cameraDecisionTakes(): DecisionTake[] {
 /** What the golden pins for one take. */
 export interface TakeDecisions {
   name: string;
-  /** Every camera key, rounded so the file reads the same on any machine. */
-  keys: { t: number; x: number; y: number; scale: number }[];
+  /** Every camera key whole, as `resolvePlan` returns it, its numbers
+   *  rounded so the file reads the same on any machine. */
+  keys: CameraKey[];
   /** Per zoom with a zoom before it, what the keys draw: a key at full
    *  frame between the two arrivals is a return, none is a pan. */
   drawn: Record<string, "pan" | "return">;
@@ -169,19 +188,24 @@ export interface TakeDecisions {
   decided: Record<string, "pan" | "return">;
 }
 
-const round = (n: number) => Math.round(n * 1000) / 1000;
+/** Every number in `value` to 0.001, whatever its shape. */
+const rounded = <T>(value: T): T =>
+  (typeof value === "number"
+    ? Math.round(value * 1000) / 1000
+    : Array.isArray(value)
+      ? value.map(rounded)
+      : value !== null && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k, rounded(v)]),
+          )
+        : value) as T;
 
 /** Resolves `take` with the code it is run against, through the public
  *  `resolvePlan` every reader draws through, and reads its pan-or-return
  *  from the keys it draws, not from the rule that chose them. */
 export function decisionsOf(take: DecisionTake): TakeDecisions {
   const plan = resolvePlan(planScene(take.scene), take.bundle, take.scene);
-  const keys = plan.cameraKeys.map((k) => ({
-    t: round(k.outputTimeMs),
-    x: round(k.center.x),
-    y: round(k.center.y),
-    scale: round(k.scale),
-  }));
+  const keys = rounded(plan.cameraKeys);
   const arrivals = [...plan.cameraSegments].sort(
     (a, b) => a.startMs - b.startMs,
   );
