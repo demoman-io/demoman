@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isHeld } from "../../src/bundle.js";
+import { planScene } from "../../src/plan/plan.js";
+import { resolvePlan } from "../../src/plan/resolve.js";
 import {
   cameraDecisionTakes,
   type DecisionTake,
   decisionsOf,
+  OUTSIDE_FRAMES,
   type TakeDecisions,
 } from "../fixtures/camera-decisions-takes.js";
 
@@ -129,6 +132,28 @@ describe("the fixture takes cover the rule", () => {
       ),
       said,
     ).toBe(true);
+  });
+});
+
+describe("an unstamped take planned again without a removed piece", () => {
+  const take = takes.find((t) => t.name === "removed piece outside the frames");
+  if (take === undefined) throw new Error("no take with a removed piece");
+  const plan = resolvePlan(planScene(take.scene), take.bundle, take.scene);
+
+  it("removes nothing: its piece is past the last frame", () => {
+    expect(take.scene.edits.removed).toEqual([OUTSIDE_FRAMES]);
+    expect(
+      plan.timeline.unplacedCuts.flatMap((u) => u.ids),
+      JSON.stringify(plan.timeline.unplacedCuts),
+    ).toEqual([OUTSIDE_FRAMES.id]);
+    expect(isHeld(take.bundle) || take.scene.arrivesFinal === true).toBe(
+      false,
+    );
+  });
+
+  // The upcast's records hold on the plan drawn again: none left unsaid.
+  it("draws every zoom from a record", () => {
+    expect(plan.cameraUnrecorded).toEqual([]);
   });
 });
 

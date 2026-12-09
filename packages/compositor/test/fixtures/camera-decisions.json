@@ -572,5 +572,78 @@
       "z2": "pan",
       "z3": "pan"
     }
+  },
+  {
+    "name": "removed piece outside the frames",
+    "keys": [
+      {
+        "outputTimeMs": 0,
+        "center": {
+          "x": 640,
+          "y": 400
+        },
+        "scale": 1,
+        "transitionMs": 0,
+        "stiffness": 5.5
+      },
+      {
+        "outputTimeMs": 50,
+        "center": {
+          "x": 420,
+          "y": 260
+        },
+        "scale": 1.8,
+        "transitionMs": 1600,
+        "stiffness": 5.5
+      },
+      {
+        "outputTimeMs": 2850,
+        "center": {
+          "x": 880,
+          "y": 540
+        },
+        "scale": 1.8,
+        "transitionMs": 1600,
+        "stiffness": 5.5
+      },
+      {
+        "outputTimeMs": 5200,
+        "center": {
+          "x": 660,
+          "y": 530
+        },
+        "scale": 1,
+        "transitionMs": 1150,
+        "stiffness": 5.5
+      },
+      {
+        "outputTimeMs": 8650,
+        "center": {
+          "x": 440,
+          "y": 520
+        },
+        "scale": 1.8,
+        "transitionMs": 1600,
+        "stiffness": 5.5
+      },
+      {
+        "outputTimeMs": 9000,
+        "center": {
+          "x": 440,
+          "y": 520
+        },
+        "scale": 1,
+        "transitionMs": 1150,
+        "stiffness": 5.5
+      }
+    ],
+    "drawn": {
+      "z2": "pan",
+      "z3": "return"
+    },
+    "decided": {
+      "z2": "pan",
+      "z3": "return"
+    }
   }
 ]

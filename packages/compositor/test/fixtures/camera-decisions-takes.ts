@@ -108,6 +108,15 @@ function bundle(overrides: Partial<FrameBundle> = {}): FrameBundle {
   };
 }
 
+/** A removed piece from 500 ms after act-3 to the end: the frames end on
+ *  act-3 (9000 ms), so it covers none and `resolvePlan` plans the take
+ *  again without it. */
+export const OUTSIDE_FRAMES = {
+  id: "removed-past-end",
+  start: { actionId: "act-3", sourceOffsetMs: 500 },
+  end: null,
+};
+
 const realTime = bundle({ timing: "real" });
 const held = bundle({ timing: "real", clock: "held", heldFrameMs: 1000 / 30 });
 
@@ -191,6 +200,18 @@ export function cameraDecisionTakes(): DecisionTake[] {
         arrivesFinal: true,
       }),
       bundle: realTime,
+    },
+    {
+      name: "removed piece outside the frames",
+      exercises:
+        "no records, and a removed piece past the last frame: the take is planned again without it, and the clock's pan still drawn",
+      scene: scene([undefined, undefined, undefined], {
+        edits: {
+          ...readonlyScene().edits,
+          removed: [OUTSIDE_FRAMES],
+        },
+      }),
+      bundle: bundle(),
     },
   ];
 }

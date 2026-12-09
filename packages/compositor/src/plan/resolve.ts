@@ -811,14 +811,12 @@ export function resolvePlan(
   );
   if (records.size === 0) return first;
   const drawn = resolveOnce(
-    {
-      ...givenPlan,
-      cameraIntents: recorded(givenPlan.cameraIntents, records),
-    },
+    givenPlan,
     given,
     givenScene,
     hints,
     cameraFitWindow,
+    records,
   );
   // A stamped take should carry every record, so the ones the clock had to
   // decide are said. An unstamped take is decided by the legacy rule
@@ -830,7 +828,7 @@ export function resolvePlan(
 
 /** Each zoom's `arrives` as `decided` has it; a zoom it has none for keeps
  *  what it carried. */
-function recorded<T extends { id: string; arrives?: "pan" | "return" }>(
+function withRecords<T extends { id: string; arrives?: "pan" | "return" }>(
   zooms: T[],
   decided: ReadonlyMap<string, "pan" | "return">,
 ): T[] {
@@ -840,19 +838,24 @@ function recorded<T extends { id: string; arrives?: "pan" | "return" }>(
   });
 }
 
-/** `resolvePlan` without the upcast: draws the records the plan carries. */
+/** `resolvePlan` without the upcast: draws the records the plan carries,
+ *  each overridden by `records` (the upcast's), on any plan it draws. */
 function resolveOnce(
   givenPlan: RenderPlan,
   given: FrameBundle,
   givenScene: SceneDocument | undefined,
   hints: TimeSpan[],
   cameraFitWindow: { width: number; height: number } | null,
+  records: ReadonlyMap<string, "pan" | "return"> = new Map(),
 ): ResolvedPlan {
   // The page's layout px onto the screen the frames show (`screen-space.ts`).
   // Here and not in `planScene`: the plan's cursor segments are also
   // replay's input, which speaks layout px.
   // Reassigned once below, when a removed piece removed no frames.
-  let plan = givenPlan;
+  let plan = {
+    ...givenPlan,
+    cameraIntents: withRecords(givenPlan.cameraIntents, records),
+  };
   const { bundle, scene } = inScreenSpace(given, givenScene);
   // Two maps, not one. `anchorRects` entries are per-ACTION — replay
   // re-measures the element at every action, and capture now records the rect
@@ -1022,7 +1025,9 @@ function resolveOnce(
     );
     plan = {
       ...plan,
-      cameraIntents: kept.cameraIntents,
+      // The upcast's records hold on the plan drawn again too: without
+      // them its zooms draw what the scene carried, not what was decided.
+      cameraIntents: withRecords(kept.cameraIntents, records),
       cosmetics: kept.cosmetics,
       holds: kept.holds,
       dialogs: kept.dialogs,
@@ -1361,6 +1366,6 @@ export function decideCamera(
   return {
     ...scene,
     arrivesFinal: true,
-    camera: recorded(scene.camera, cameraDecided),
+    camera: withRecords(scene.camera, cameraDecided),
   };
 }
