@@ -12,6 +12,11 @@ import {
   proceduralBundle,
 } from "../../../../../packages/replay-engine/test/helpers/bundles";
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
+import {
+  HINTS_WAIT_MS,
+  hintsForEdit,
+  MOTION_NOT_READ,
+} from "../../../pages/src/editor/hint-gate";
 import { createSession } from "../../../pages/src/editor/session";
 
 function deps(overrides: Record<string, unknown> = {}) {
@@ -679,6 +684,55 @@ describe("editor session — the hints a camera edit decides with", () => {
     await edit;
     expect(session.snapshot().error).toBeNull();
     expect(arrivesOf(saved(d) ?? scene)).toEqual(withHints);
+  });
+
+  // A detection that never ends (neither step has a timeout) must not hold
+  // the write lane: the camera edit is refused after the bound, saying
+  // why, and the next edit lands. Red without the bound: the edit, and
+  // every one queued behind it, waits forever.
+  it("refuses a camera edit whose hints never come, and the next edit lands", async () => {
+    vi.useFakeTimers();
+    try {
+      let session: ReturnType<typeof createSession> | null = null;
+      const d = sessionDeps(() => {
+        if (session === null) throw new Error("no session yet");
+        return hintsForEdit(
+          session.snapshot(),
+          new Promise(() => {}),
+          () => hints,
+        );
+      });
+      session = createSession(d);
+      await session.load();
+      const edit = session.dispatch(noOpZoomEdit);
+      await vi.advanceTimersByTimeAsync(HINTS_WAIT_MS - 1);
+      expect(d.saveScene).not.toHaveBeenCalled();
+      expect(session.snapshot().error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await edit;
+      expect(session.snapshot().error).toBe(MOTION_NOT_READ);
+      expect(d.saveScene).not.toHaveBeenCalled();
+      expect(session.snapshot().scene).toBe(scene);
+      await session.dispatch({ kind: "rename", name: "Renamed" });
+      expect(saved(d)?.meta.name).toBe("Renamed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A gap on a take with no record decides nothing (`decidePairsAgain`),
+  // so it does not wait either.
+  it("a beat edit with no record at stake does not wait", async () => {
+    expect(scene.camera.some((c) => c.arrives !== undefined)).toBe(false);
+    const d = sessionDeps(() => new Promise<typeof hints>(() => {}));
+    const session = createSession(d);
+    await session.load();
+    await session.dispatch({
+      kind: "setGap",
+      afterActionId: "act-1",
+      durationMs: 900,
+    });
+    expect(saved(d)?.edits.gaps).toHaveLength(2);
   });
 
   // Red if every edit waits: a rename decides nothing with the hints, so

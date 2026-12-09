@@ -55,23 +55,57 @@ export function hintsCurrent(
   );
 }
 
+/** Said when an edit that decides the camera cannot wait any longer for
+ *  the motion hints (`hintsForEdit`): it is refused, not decided on none. */
+export const MOTION_NOT_READ =
+  "this video's motion is still being read, so the camera's pan or return across this edit cannot be decided yet; nothing was changed";
+
+/**
+ * How long an edit waits for the motion hints being detected. Measured
+ * 2026-12-09 in Playwright's Chromium on an M-series Mac, frame source
+ * built and `detectKeyframeMotion` run on saved takes: 0.5-0.65 s for a
+ * typical one (22 keyframes, 9 spans), 5.0-5.5 s for the largest in the
+ * library (144 keyframes, 51 spans, 5130x3321 frames). Six times the
+ * largest, for a slower machine or a busier one; a detection that has not
+ * ended by then has hung (neither step has a timeout of its own), and the
+ * write lane must not wait on it forever.
+ */
+export const HINTS_WAIT_MS = 30_000;
+
 /**
  * The hints an edit decides the camera with: `read()` once `detecting` (the
- * detection in flight, settled or not) has settled, on a take whose
- * timeline folds them in (no beat plan, not held: `buildTimeline`'s
- * `keyframeHints`). The preview drew `[]` until the detection ended, so an
- * edit that read them then decided on a timeline the author is not shown
- * once it ends. Any other take reads them at once: they move nothing there.
- * A failed detection settles too, said where it failed (`refreshHints`).
+ * detection in flight) has settled, on a take whose timeline folds them in
+ * (no beat plan, not held: `buildTimeline`'s `keyframeHints`). The preview
+ * drew `[]` until the detection ended, so an edit that read them then
+ * decided on a timeline the author is not shown once it ends. Any other
+ * take reads them at once: they move nothing there. A failed detection
+ * settles too, said where it failed (`refreshHints`), and the preview draws
+ * `[]` for good. One still running after `boundMs` rejects with
+ * `MOTION_NOT_READ`.
  */
 export async function hintsForEdit(
   snapshot: Pick<SessionSnapshot, "scene" | "bundle">,
   detecting: Promise<unknown>,
   read: () => TimeSpan[],
+  boundMs: number = HINTS_WAIT_MS,
 ): Promise<TimeSpan[]> {
   const { scene, bundle } = snapshot;
   if (bundle !== null && scene.pacing === undefined && !isHeld(bundle)) {
-    await detecting;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<"expired">((done) => {
+      timer = setTimeout(() => done("expired"), boundMs);
+    });
+    const settled = detecting.then(
+      () => "settled" as const,
+      () => "settled" as const,
+    );
+    try {
+      if ((await Promise.race([settled, expired])) === "expired") {
+        throw new Error(MOTION_NOT_READ);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
   return read();
 }

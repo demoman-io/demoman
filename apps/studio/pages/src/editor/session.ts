@@ -397,10 +397,22 @@ export function createSession(deps: SessionDeps) {
         // moments before it writes; that one can still go stale between its
         // own read and write. See `persist()`'s docblock.
         // Awaited only for an edit that can decide the camera: a rename
-        // must not wait on a detection it reads nothing from.
-        const hints = mayDecideCamera(command)
-          ? ((await deps.hints?.()) ?? [])
-          : [];
+        // must not wait on a detection it reads nothing from. Hints that
+        // cannot be had refuse the edit, saying why, as `runCommand`
+        // refuses: never decided on none.
+        let hints: TimeSpan[] = [];
+        if (mayDecideCamera(command, state.scene)) {
+          try {
+            hints = (await deps.hints?.()) ?? [];
+          } catch (error) {
+            state = {
+              ...state,
+              error: error instanceof Error ? error.message : String(error),
+            };
+            emit();
+            return;
+          }
+        }
         const before = state;
         const next = runCommand(state, command, deps.newId, bundle, hints);
         if (next.scene === before.scene) {

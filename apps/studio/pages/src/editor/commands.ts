@@ -567,15 +567,21 @@ export function applyCommand(
 }
 
 /**
- * Whether `command` can decide pan or return again in `applyCommand`: a
- * zoom-set or beat edit, or a smoothness change (only `setMotion` moves
- * it). The session waits for the motion hints being detected only for
- * these; any other edit reads none, and decides nothing with them.
+ * Whether `command` can decide pan or return again in `applyCommand` on
+ * `scene`: a zoom-set edit, a smoothness change (only `setMotion` moves
+ * it), or a beat edit on a take with a record at stake (`decidePairsAgain`
+ * decides nothing on one with none). The session waits for the motion
+ * hints being detected only for these; any other edit reads none, and
+ * decides nothing with them.
  */
-export function mayDecideCamera(command: EditCommand): boolean {
+export function mayDecideCamera(
+  command: EditCommand,
+  scene: SceneDocument,
+): boolean {
   return (
     ZOOM_SET_EDITS.has(command.kind) ||
-    BEAT_EDITS.has(command.kind) ||
+    (BEAT_EDITS.has(command.kind) &&
+      scene.camera.some((c) => c.arrives !== undefined)) ||
     (command.kind === "setMotion" && command.patch.smoothness !== undefined)
   );
 }
