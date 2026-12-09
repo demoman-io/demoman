@@ -139,6 +139,23 @@ export function zoomWarnings(
 }
 
 /**
+ * Each zoom a render drew as a return for want of a recorded pan or return
+ * (`RenderResult.cameraUnrecorded`), as the export's warnings say it: the
+ * zoom and the step it is on.
+ */
+export function cameraUnrecordedNotes(
+  scene: SceneDocument,
+  zoomIds: readonly string[],
+): string[] {
+  return zoomIds.map((id) => {
+    const actionId = scene.camera.find((c) => c.id === id)?.marker.actionId;
+    const step =
+      actionId === undefined ? "" : ` on ${clickName(scene, actionId)}`;
+    return `zoom "${id}"${step} has no recorded pan or return, so it is drawn as a return`;
+  });
+}
+
+/**
  * Where a rendered file was saved, as the CLI's folder save
  * (`apps/runner/src/executor/save.ts`) says. `downloadId` was the retired
  * extension's Chrome download id; that save always writes null, never a
@@ -183,6 +200,11 @@ export interface ExportWarnings {
   wallpaperWarning?: WallpaperWarning;
   unavailableSpans: UnavailableSpan[];
   detailViolations: DetailViolation[];
+  /** Zooms drawn as a return because the take records no pan or return
+   *  for them (`cameraUnrecordedNotes`), one sentence each. A bug, not a
+   *  choice: every take is upcast before it is drawn. Absent: this door
+   *  does not report them; empty: every zoom drew its record. */
+  cameraUnrecorded?: string[];
   /** Steps a stills export made no file for (`UnplacedStill`). Present on
    *  a stills report only. */
   unplacedStills?: UnplacedStill[];
@@ -422,6 +444,8 @@ export function reportForSave(args: {
   target: { width: number; height: number; fps: number };
   /** See `warnings.zooms`. Omitted by a door that does not measure them. */
   zooms?: ZoomWarning[];
+  /** See `warnings.cameraUnrecorded`. */
+  cameraUnrecorded?: string[];
   /** See `warnings.migration`. */
   migration?: string[];
   /** See `warnings.editedSinceRecorded`. */
@@ -511,6 +535,7 @@ function warningsOf(
   },
   args: {
     zooms?: ZoomWarning[];
+    cameraUnrecorded?: string[];
     migration?: string[];
     editedSinceRecorded?: EditedStep[];
     targetCheck?: TargetCheck;
@@ -531,6 +556,9 @@ function warningsOf(
       : { wallpaperWarning: facts.wallpaperWarning }),
     unavailableSpans: facts.unavailableSpans,
     detailViolations: facts.detailViolations,
+    ...(args.cameraUnrecorded === undefined
+      ? {}
+      : { cameraUnrecorded: args.cameraUnrecorded }),
     ...(facts.unplacedStills === undefined
       ? {}
       : { unplacedStills: facts.unplacedStills }),
@@ -587,6 +615,8 @@ export function reportForStillsSave(args: {
     unplacedStills: UnplacedStill[];
   };
   zooms?: ZoomWarning[];
+  /** See `warnings.cameraUnrecorded`. */
+  cameraUnrecorded?: string[];
   migration?: string[];
   editedSinceRecorded?: EditedStep[];
   targetCheck?: TargetCheck;

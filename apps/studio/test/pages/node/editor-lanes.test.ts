@@ -356,6 +356,39 @@ describe("a zoom a cover crop narrowed", () => {
   });
 });
 
+// A zoom drawn as a return because the take records no pan or return for it
+// is a bug (every take is upcast before it is drawn): said under the
+// timeline, naming the step. Red if the lane drops `cameraUnrecorded`.
+describe("a zoom with no recorded pan or return", () => {
+  const stamped = (z2: "pan" | undefined) => {
+    const scene = readonlyScene();
+    return {
+      ...scene,
+      arrivesFinal: true as const,
+      camera: (["act-1", "act-2"] as const).map((actionId, i) => ({
+        id: `z${i + 1}`,
+        kind: "zoom" as const,
+        point: { x: 400 + 300 * i, y: 400 },
+        marker: { actionId, offsetMs: CAMERA_DEFAULTS.leadInMs },
+        scale: 1.8,
+        ...(i === 1 && z2 !== undefined ? { arrives: z2 } : {}),
+      })),
+    };
+  };
+  const said =
+    /^zoom "z2" on .+ has no recorded pan or return, so it is drawn as a return$/;
+
+  it("is said in the notices, naming the step", () => {
+    const { model, resolved } = modelOf(stamped(undefined));
+    expect(resolved.cameraUnrecorded).toEqual(["z2"]); // premise
+    expect(model.notices.filter((n) => said.test(n))).toHaveLength(1);
+    // A recorded zoom says nothing.
+    const recorded = modelOf(stamped("pan"));
+    expect(recorded.resolved.cameraUnrecorded).toEqual([]);
+    expect(recorded.model.notices.filter((n) => said.test(n))).toEqual([]);
+  });
+});
+
 describe("masks", () => {
   it("resolves a ranged mask and marks a pre-spec mask whole-take", () => {
     let scene = applyCommand(

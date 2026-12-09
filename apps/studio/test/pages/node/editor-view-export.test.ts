@@ -890,6 +890,35 @@ describe("renderExport", () => {
     expect(report?.querySelector("strong")?.textContent).toMatch(/reduced/i);
   });
 
+  // A zoom drawn as a return for want of a record is a bug, said beside
+  // its output as detail violations are. Red if the row drops it.
+  it("reports a zoom with no recorded pan or return beside its output", () => {
+    const line =
+      'zoom "z2" on click on button "Save" has no recorded pan or return, so it is drawn as a return';
+    drawLatest(
+      root,
+      {
+        ...idle,
+        outputs: [
+          {
+            kind: "stored" as const,
+            output: { ...oneOutput, cameraUnrecorded: [line] },
+          },
+        ],
+      },
+      handlers,
+    );
+    expect(
+      root.querySelector("[data-camera-unrecorded='r1']")?.textContent,
+    ).toBe(line);
+    drawLatest(
+      root,
+      { ...idle, outputs: [{ kind: "stored" as const, output: oneOutput }] },
+      handlers,
+    );
+    expect(root.querySelector("[data-camera-unrecorded]")).toBeNull();
+  });
+
   it("says nothing about violations when there are none", () => {
     drawLatest(
       root,

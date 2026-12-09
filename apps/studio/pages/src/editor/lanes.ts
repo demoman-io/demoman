@@ -6,7 +6,11 @@ import {
   type TimeSpan,
   toOutputMs,
 } from "@demoman/compositor";
-import { zoomDefaultMs, zoomSkippedNote } from "@demoman/run-core";
+import {
+  cameraUnrecordedNotes,
+  zoomDefaultMs,
+  zoomSkippedNote,
+} from "@demoman/run-core";
 import {
   MOTION_DEFAULTS,
   type SceneDocument,
@@ -323,6 +327,10 @@ export function buildLaneModel(args: LaneModelArgs): LaneModel {
   );
   for (const clamped of resolved?.clampedRanges ?? [])
     notices.push(clamped.note);
+  // A zoom drawn as a return because it carries no record: a bug, said.
+  notices.push(
+    ...cameraUnrecordedNotes(scene, resolved?.cameraUnrecorded ?? []),
+  );
 
   const segmentOf = new Map(
     (resolved?.cameraSegments ?? []).map((s) => [s.id, s] as const),

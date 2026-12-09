@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { proceduralBundle } from "../../../replay-engine/test/helpers/bundles";
 import {
   CLICK_NAME_MAX,
+  cameraUnrecordedNotes,
   type ExportReport,
   exportVerdict,
   fileSize,
@@ -988,6 +989,64 @@ describe("zoomWarnings and the verdict", () => {
     expect(JSON.parse(click.slice("click on button ".length))).toBe(
       `${"a".repeat(CLICK_NAME_MAX - 2)}🚀…`,
     );
+  });
+});
+
+// A zoom drawn as a return because the take records no pan or return for
+// it is a bug, said beside the render's other warnings, naming the step.
+describe("a zoom with no recorded pan or return", () => {
+  const scene = {
+    actions: [{ id: "ac-1", kind: "click", anchorId: "an-1" }],
+    anchors: [
+      {
+        id: "an-1",
+        fingerprint: {
+          stableId: null,
+          role: "button",
+          accessibleName: "Save",
+          textContent: null,
+        },
+      },
+    ],
+    camera: [{ id: "z2", marker: { actionId: "ac-1", offsetMs: 0 } }],
+  } as unknown as SceneDocument;
+
+  it("names the zoom and its step", () => {
+    expect(cameraUnrecordedNotes(scene, ["z2"])).toEqual([
+      'zoom "z2" on click on button "Save" has no recorded pan or return, so it is drawn as a return',
+    ]);
+    expect(cameraUnrecordedNotes(scene, [])).toEqual([]);
+  });
+
+  // Red if `warningsOf` drops it: the export would read as a camera the
+  // take chose.
+  it("rides the export's warnings beside detailViolations", () => {
+    const notes = cameraUnrecordedNotes(scene, ["z2"]);
+    const report = reportForSave({
+      screens: NO_SCREENS,
+      fileType: "mp4",
+      takeId: "t1",
+      file: {
+        ref: "t1:a.mp4",
+        name: "a.mp4",
+        byteLength: 10,
+        contentType: "video/mp4",
+        detailViolations: [],
+      },
+      saved: {
+        kind: "saved",
+        downloadId: null,
+        savedAs: "a.mp4",
+        path: "/x/a.mp4",
+      },
+      aspect: "16:9",
+      target: { width: 1920, height: 1080, fps: 60 },
+      cameraUnrecorded: notes,
+    });
+    expect(report).toMatchObject({
+      outcome: "saved",
+      warnings: { detailViolations: [], cameraUnrecorded: notes },
+    });
   });
 });
 

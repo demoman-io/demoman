@@ -50,6 +50,10 @@ export interface StoredOutput {
   byteLength: number;
   contentType: string;
   detailViolations: DetailViolation[];
+  /** Zooms drawn as a return for want of a recorded pan or return, one
+   *  sentence each (`cameraUnrecordedNotes`). Optional: rows stored before
+   *  this field existed carry none. */
+  cameraUnrecorded?: string[];
   /** See `RenderedFile.unavailableSpans`. */
   unavailableSpans?: UnavailableSpan[];
   /** Why the logo is missing from this file, when it is. Optional: rows

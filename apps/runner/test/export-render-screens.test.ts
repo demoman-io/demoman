@@ -47,6 +47,7 @@ describe("a full export whose render reports no screens", () => {
       logoWarning: null,
       wallpaperWarning: null,
       clampedRanges: [],
+      cameraUnrecorded: [],
       rendered: { width: 1280, height: 720, fps: 30 },
     });
     const library = createLibrary(home);
