@@ -324,12 +324,16 @@ export function createSession(deps: SessionDeps) {
    * Adopting the read is what keeps a lost race from refusing the next edit
    * too. `label` names a command for "<Label> wasn't applied"; an undo or
    * redo brings its own refusal.
+   *
+   * Resolves to whether this write saved: a refusal, a re-run that no
+   * longer applies and a change of nothing are not, though a read on the
+   * lane meanwhile may have changed the scene on screen.
    */
   const commit = (
     operation: (state: EditorState, hints: TimeSpan[]) => EditorState,
     label: string | null,
     mayDecide: (state: EditorState) => boolean,
-  ): Promise<void> =>
+  ): Promise<boolean> =>
     serialize(async () => {
       let rebasedOn: WriterSaid | null = null;
       for (let attempt = 1; attempt <= SCENE_TRIES; attempt += 1) {
@@ -343,7 +347,7 @@ export function createSession(deps: SessionDeps) {
             hints = (await deps.hints?.()) ?? [];
           } catch (error) {
             refuse(messageOf(error));
-            return;
+            return false;
           }
         }
         let next: EditorState;
@@ -370,7 +374,7 @@ export function createSession(deps: SessionDeps) {
           if (state.error !== from.error) reloadSaid = false;
           if (changed && state.error !== null) failedWrites += 1;
           if (changed || rebasedOn !== null) emit();
-          return;
+          return false;
         }
         let answer: Awaited<ReturnType<SessionDeps["saveScene"]>>;
         try {
@@ -380,7 +384,7 @@ export function createSession(deps: SessionDeps) {
           // Its answer may have been lost on the way: kept for `adopt`.
           refuse(messageOf(error));
           unanswered = { from, next, error: state.error };
-          return;
+          return false;
         }
         if ("saved" in answer) {
           unanswered = null;
@@ -398,7 +402,7 @@ export function createSession(deps: SessionDeps) {
           revision = answer.saved;
           notice = rebasedOn === null ? null : appliedOnTop(rebasedOn);
           emit();
-          return;
+          return true;
         }
         let read: SceneRead | null;
         try {
@@ -407,11 +411,11 @@ export function createSession(deps: SessionDeps) {
           refuse(
             `This change was not saved: the video could not be read again (${why(error)}).`,
           );
-          return;
+          return false;
         }
         if (read === null) {
           refuse(NOT_STORED);
-          return;
+          return false;
         }
         try {
           await adopt(read);
@@ -420,12 +424,13 @@ export function createSession(deps: SessionDeps) {
           refuse(
             `This change was not saved: the frames could not be read again (${why(error)}).`,
           );
-          return;
+          return false;
         }
         notice = updatedBy(read.writer);
         rebasedOn = read.writer;
       }
       refuse(SCENE_BUSY);
+      return false;
     });
 
   return {
@@ -528,14 +533,14 @@ export function createSession(deps: SessionDeps) {
       return () => listeners.delete(listener);
     },
 
-    dispatch: (command: EditCommand): Promise<void> =>
+    dispatch: (command: EditCommand): Promise<boolean> =>
       commit(
         (current, hints) =>
           commandOn(current, command, deps.newId, bundle, hints),
         labelOf(command),
         (current) => mayDecideCamera(command, current.scene),
       ),
-    undo: (): Promise<void> =>
+    undo: (): Promise<boolean> =>
       commit(
         (current, hints) => undo(current, bundle, hints),
         null,
@@ -544,7 +549,7 @@ export function createSession(deps: SessionDeps) {
           return entry !== undefined && entryMayDecideCamera(entry);
         },
       ),
-    redo: (): Promise<void> =>
+    redo: (): Promise<boolean> =>
       commit(
         (current, hints) => redo(current, bundle, hints),
         null,

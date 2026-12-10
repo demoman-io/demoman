@@ -525,6 +525,64 @@ describe("editor main — a change made elsewhere", () => {
     return box;
   };
 
+  // A refusal line stands until an edit of the author's lands. Red if that
+  // is read off the scene: a reload queued before an edit that writes
+  // nothing changes the scene, and the line went with no edit landed.
+  it("an edit that writes nothing behind a reload keeps the refusal line", async () => {
+    memory = createMemoryPlatform({
+      scenes: [solid],
+      bundles: { [ID]: proceduralBundle({ motionSpans: [] }) },
+    });
+    state.memory = memory;
+    const pause = await typingAPause("-500");
+    pause.dispatchEvent(new Event("change", { bubbles: true }));
+    const refused = (): string =>
+      document.querySelector("[data-refusal]")?.textContent ?? "";
+    // Premise: the pause was refused, with a line that says so.
+    expect(refused()).toMatch(/shorter than nothing/i);
+    pause.blur();
+    document
+      .querySelector<HTMLButtonElement>('#rail [data-rail="background"]')
+      ?.click();
+    const box = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLInputElement>(
+        "#inspector [data-colour-text]",
+      );
+      if (node === null) throw new Error("no colour box");
+      return node;
+    });
+    const puts = memory.putCalls().length;
+
+    // The colour it already is, committed just behind the reload's read.
+    box.value = "#1b2a4a";
+    memory.writeAsOther(
+      { ...solid, cursor: { ...solid.cursor, scale: 1.6 } },
+      { page: "editor", window: "other" },
+    );
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      if (notice() === null) throw new Error("not reloaded yet");
+    });
+    await drain();
+    // Premise: nothing was written.
+    expect(memory.putCalls()).toHaveLength(puts);
+    expect(refused()).toMatch(/shorter than nothing/i);
+
+    // The control: an edit that lands retires it.
+    const again = document.querySelector<HTMLInputElement>(
+      "#inspector [data-colour-text]",
+    );
+    if (again === null) throw new Error("no colour box");
+    again.value = "#123456";
+    again.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      if (memory.putCalls().length === puts) throw new Error("not saved yet");
+    });
+    await vi.waitFor(() => {
+      if (refused() !== "") throw new Error(`still says ${refused()}`);
+    });
+  }, 20_000);
+
   it("a commit that writes nothing still pays the render its field held", async () => {
     // The colour it already is: `setBranding` writes nothing.
     const box = await typingAColour("#1b2a4a");

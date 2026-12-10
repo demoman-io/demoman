@@ -333,15 +333,12 @@ const session = createSession({
  * every command passes through. See `retireRefusal`.
  */
 function dispatch(command: EditCommand): Promise<void> {
-  const before = session.snapshot().scene;
-  return session
-    .dispatch(command)
-    .catch(reportError)
-    .then(() => retireRefusal(before));
+  return session.dispatch(command).then(retireRefusal, reportError);
 }
 
 /**
- * Take down a standing refusal, once an edit has actually landed.
+ * Take down a standing refusal, once an edit has actually landed: `saved`,
+ * the session's answer for that write.
  *
  * `TimelineState.refusal`'s contract is that it stands "until the next
  * successful command", and only `applyGesture` used to honour it: a refused
@@ -349,19 +346,17 @@ function dispatch(command: EditCommand): Promise<void> {
  * insert popover and undo/redo, describing a gesture the author had long
  * since moved on from.
  *
- * The SCENE is what says whether something succeeded, not the promise and not
- * the error field alone. `session.dispatch` resolves normally for a command
- * the reducer rejects, and for one whose commit loop ended unsaved; an undo with
- * nothing to undo returns without touching anything at all. Every one of
- * those leaves the document exactly as it was, and none of them is a command
- * the author should read as having retired their last refusal.
+ * The session's answer says whether this write saved, not the scene: a
+ * command the reducer rejects, one whose commit loop ended unsaved and an
+ * undo with nothing to undo all leave the author's document as it was, yet
+ * a reload queued on the lane before them can still change the scene on
+ * screen meanwhile. None of them is a command the author should read as
+ * having retired their last refusal.
  */
-function retireRefusal(before: SceneDocument): void {
-  if (refusal === null) return;
-  const snapshot = session.snapshot();
-  if (snapshot.scene === before || snapshot.error !== null) return;
+function retireRefusal(saved: boolean): void {
+  if (refusal === null || !saved) return;
   refusal = null;
-  render(snapshot);
+  render(session.snapshot());
 }
 
 /** This page's own export (`export-flow.ts`). Only this page's job moves it. */
@@ -386,9 +381,9 @@ function showPreviewError(message: string): void {
 /**
  * A logo the picker handed over that is not an image, or null. Page-local:
  * the scene never saw it — that is the point — so `snapshot.error` cannot
- * carry it. Cleared by the next logo attempt, and by any edit that lands
- * after it (the scene is the ground truth for "landed", as `retireRefusal`
- * reads it), so it does not outlive the mistake it describes.
+ * carry it. Cleared by the next logo attempt, and by any change to the
+ * scene after it (an edit, or a change made elsewhere), so it does not
+ * outlive the mistake it describes.
  */
 let logoError: string | null = null;
 let logoErrorScene: SceneDocument | null = null;
@@ -3724,12 +3719,9 @@ platform.nav.onOpen?.((path) =>
 });
 /** Undo and redo do not go through `dispatch`, so they retire a standing
  *  refusal here rather than being the two edits that leave one up. */
-const stepHistory = (run: () => Promise<void>): (() => void) => {
+const stepHistory = (run: () => Promise<boolean>): (() => void) => {
   return () => {
-    const before = session.snapshot().scene;
-    void run()
-      .catch(reportError)
-      .then(() => retireRefusal(before));
+    void run().then(retireRefusal, reportError);
   };
 };
 $("undo").addEventListener(
