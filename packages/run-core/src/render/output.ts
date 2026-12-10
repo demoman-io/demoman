@@ -145,6 +145,9 @@ export interface RenderFacts {
    *  that the image is too small for the deepest zoom; null when neither. */
   wallpaperWarning: WallpaperWarning | null;
   clampedRanges: ClampedRange[];
+  /** Zooms with no recorded pan or return, decided by the clock as before
+   *  (`RenderResult.cameraUnrecorded`), by id. */
+  cameraUnrecorded: string[];
   /** The size the file was rendered at. The target, except for a GIF with
    *  a budget, which may render wider (`gifBudget`), and an MP4 with a
    *  cap, which may be the frame rate and frame of a later step
@@ -528,6 +531,7 @@ export async function renderOutput(input: {
         logoWarning,
         wallpaperWarning: wallpaperWarning(at, deepest, wallpaper.failed),
         clampedRanges: result.clampedRanges,
+        cameraUnrecorded: result.cameraUnrecorded,
         rendered: { width: at.width, height: at.height, fps: at.fps },
         ...(sized.cappedFrom === null
           ? {}
@@ -732,6 +736,7 @@ export async function renderOutput(input: {
       logoWarning,
       wallpaperWarning: wallpaperSaid,
       clampedRanges: result.clampedRanges,
+      cameraUnrecorded: result.cameraUnrecorded,
       rendered: { width: at.width, height: at.height, fps: at.fps },
       ...(budget === undefined
         ? {}

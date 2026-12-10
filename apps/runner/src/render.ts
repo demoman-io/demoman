@@ -255,6 +255,9 @@ export interface Rendered {
   wallpaperWarning: WallpaperWarning | null;
   /** What the plan clamped. */
   clampedRanges: ClampedRange[];
+  /** Zooms with no record, decided by the clock as before; see
+   *  `cameraUnrecordedNotes`. */
+  cameraUnrecorded: string[];
   /** The size the file was rendered at: the target, or wider for a GIF
    *  with a budget. */
   rendered: { width: number; height: number; fps: number };
@@ -430,6 +433,7 @@ export async function renderToFiles(input: {
           : facts.logoWarning,
       wallpaperWarning: facts.wallpaperWarning,
       clampedRanges: facts.clampedRanges,
+      cameraUnrecorded: facts.cameraUnrecorded,
       rendered: facts.rendered,
       ...(facts.gifBudget === undefined ? {} : { gifBudget: facts.gifBudget }),
       ...(facts.videoCap === undefined ? {} : { videoCap: facts.videoCap }),

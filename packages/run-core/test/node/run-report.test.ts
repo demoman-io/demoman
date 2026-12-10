@@ -1934,6 +1934,21 @@ describe("RunReport opening, trim and zoom notes", () => {
     ]);
   });
 
+  // Red if `buildRunReport` stops carrying the scene's stamp.
+  it("names the rules that decided the camera", () => {
+    const built = opening({});
+    if (!("walk" in built) || built.scene === null)
+      throw new Error("walked, with a scene");
+    // Premise: the fixture scene is unstamped, so the report says nothing.
+    expect(built.scene.cameraRules).toBeUndefined();
+    expect(buildRunReport(built).cameraRules).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      scene: { ...built.scene, cameraRules: "beats" },
+    });
+    expect(report.cameraRules).toBe("beats");
+  });
+
   it("a start trim whose step never ran says so", () => {
     const report = buildRunReport(
       opening({

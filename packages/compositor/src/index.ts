@@ -3,6 +3,7 @@ export {
   COVERAGE_TOLERANCE,
   type CursorGap,
   type CursorSample,
+  cameraRulesOf,
   coversViewport,
   type Degradation,
   type FrameBundle,

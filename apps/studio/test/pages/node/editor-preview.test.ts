@@ -820,24 +820,23 @@ describe("previewScene", () => {
     expect("motion" in withCursor).toBe(false);
   });
 
-  // Red if `previewScene` keeps the stored `arrives` under a dragged
-  // smoothness: the preview would pan where releasing the drag returns.
-  it("decides each arrival again under a dragged smoothness, and only then", () => {
+  // The drag keeps every record and the release decides (`applyCommand`):
+  // dropped, a stamped take's pairs were left to the renderer's clock. Red
+  // if `previewScene` drops or re-decides them under a dragged smoothness.
+  it("keeps every arrives and the stamp under a dragged smoothness", () => {
     const base = zoomed();
     const stored: SceneDocument = {
       ...base,
+      arrivesFinal: true,
       camera: base.camera.map((c) => ({ ...c, arrives: "pan" as const })),
     };
     const dragged = layered(stored, { ...MOTION_DEFAULTS, smoothness: 1 });
-    // Premise: the drag is a different smoothness from the stored one.
+    // Premise: the drag is a different smoothness from the stored one, and
+    // it reaches the layered document.
     expect((stored.motion ?? MOTION_DEFAULTS).smoothness).not.toBe(1);
-    expect(dragged.camera.map((c) => "arrives" in c)).toEqual([false]);
-    const cursorOnly = previewScene(stored, {
-      cursor: { ...stored.cursor, scale: 1.5 },
-      branding: stored.branding,
-      motion: stored.motion,
-    });
-    expect(cursorOnly.camera.map((c) => c.arrives)).toEqual(["pan"]);
+    expect(dragged.motion?.smoothness).toBe(1);
+    expect(dragged.camera.map((c) => c.arrives)).toEqual(["pan"]);
+    expect(dragged.arrivesFinal).toBe(true);
   });
 
   // The camera preview re-solves the camera: a smoothness drag layered here

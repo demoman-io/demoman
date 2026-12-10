@@ -1000,6 +1000,18 @@ export const SceneDocumentSchema = z
      * saved, so those videos do not change.
      */
     arrivesFinal: z.literal(true).optional(),
+    /**
+     * The rules that made this take's pan-or-return records. `clock`: the
+     * renderer, from the gap between two clicks on the output timeline
+     * (`returnsBetween`); takes with no beat plan. `beats`: the walk on the
+     * designed clock, checked for fit at assembly (`decideCamera`); planned
+     * takes, real-time or held. Written at assembly, also when the check
+     * threw (it says who made the records, not that they were checked).
+     * Absent on a take saved before the field: read it through
+     * `cameraRulesOf` in the compositor, which needs the bundle for a held
+     * take. An optional field, so no schema version.
+     */
+    cameraRules: z.enum(["clock", "beats"]).optional(),
     /** See `ZoomSkipped`. */
     zoomsSkipped: z.array(ZoomSkipped).optional(),
     /** See `ZoomDefault`. */

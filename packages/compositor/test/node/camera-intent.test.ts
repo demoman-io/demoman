@@ -25,6 +25,7 @@ import {
   sceneWithCamera,
   sceneWithNavigationWait,
 } from "../fixtures/scene";
+import { solveUpcast } from "../fixtures/solve-upcast";
 
 /**
  * These cases are about camera planning, not about cuts: no step is cut, so
@@ -623,7 +624,9 @@ describe("solveCameraKeys zoom segments", () => {
     overrides: { timeline?: Timeline } = {},
   ): CameraKey[] {
     const rects = new Map(beats.map((b) => [b.anchorId, rect(b.at.x, b.at.y)]));
-    return solveCameraKeys(
+    // A take that records no pan or return, drawn as `resolvePlan`
+    // upcasts it.
+    return solveUpcast(
       beats.map((b, i) => ({
         id: `cam-${i}`,
         kind: "zoom" as const,
@@ -638,7 +641,7 @@ describe("solveCameraKeys zoom segments", () => {
       overrides.timeline ?? timeline,
       new Map(beats.map((b, i) => [`act-${i}`, b.markerMs])),
       viewport,
-    );
+    ).keys;
   }
 
   /** Arrival is `leadInMs` before the marker, so the beat has landed by then. */

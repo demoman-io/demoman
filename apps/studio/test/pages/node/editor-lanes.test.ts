@@ -356,6 +356,46 @@ describe("a zoom a cover crop narrowed", () => {
   });
 });
 
+// A zoom drawn as a return because the take records no pan or return for it
+// is a bug: `resolvePlan` records every missing one before it draws, so
+// only a draw that skipped that reaches here. Said under the timeline,
+// naming the step. Red if the lane drops `cameraUnrecorded`.
+describe("a zoom with no recorded pan or return", () => {
+  const scene = {
+    ...readonlyScene(),
+    arrivesFinal: true as const,
+    camera: (["act-1", "act-2"] as const).map((actionId, i) => ({
+      id: `z${i + 1}`,
+      kind: "zoom" as const,
+      point: { x: 400 + 300 * i, y: 400 },
+      marker: { actionId, offsetMs: CAMERA_DEFAULTS.leadInMs },
+      scale: 1.8,
+    })),
+  };
+  const said =
+    /^zoom "z2" on .+ has no recorded pan or return, so the clock decided it, as before$/;
+  const notices = (cameraUnrecorded: string[]) => {
+    const bundle = proceduralBundle();
+    const resolved = {
+      ...resolvePlan(planScene(scene), bundle, scene),
+      cameraUnrecorded,
+    };
+    return buildLaneModel({
+      rerunLine: "re-film it",
+      scene,
+      view: buildTimelineView({ scene, bundle, resolved }),
+      bundle,
+      resolved,
+      hoverReport: null,
+    }).notices;
+  };
+
+  it("is said in the notices, naming the step", () => {
+    expect(notices(["z2"]).filter((n) => said.test(n))).toHaveLength(1);
+    expect(notices([]).filter((n) => said.test(n))).toEqual([]);
+  });
+});
+
 describe("masks", () => {
   it("resolves a ranged mask and marks a pre-spec mask whole-take", () => {
     let scene = applyCommand(

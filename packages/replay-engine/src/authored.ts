@@ -25,6 +25,7 @@
  */
 import {
   type CursorSegment,
+  cameraRulesOf,
   cursorEntryPoint,
   decideCamera,
   type FrameBundle,
@@ -437,9 +438,9 @@ export interface AuthoredResult extends ReplayResult {
   trimPlanFailed?: string;
   /** On a planned take placed on its video, or a held take: why the walk's
    *  pan-or-return records could not be checked against it (`decideCamera`
-   *  threw). The take is kept unstamped (`arrivesFinal`), so the renderer
-   *  checks them as it draws, as it does a take saved before records were
-   *  final. Absent otherwise. */
+   *  threw). The take is kept unstamped (`arrivesFinal`), so it is upcast
+   *  by the legacy rule each time it is drawn (`resolvePlan`), as a take
+   *  saved before records were final is. Absent otherwise. */
   cameraUnchecked?: string;
   /** The action of each zoom the walk planned as a return through full
    *  frame that the check at assembly recorded as a pan instead: the take's
@@ -1600,10 +1601,10 @@ export function assembleAuthored(
   // these frames. A return with no room for one is recorded as the pan it
   // will draw, and said (`returnsPanned`). A held take played its plan as
   // page time, so its own frames are that timeline (author's ruling
-  // 2026-11-29); a real-time take with no plan keeps the renderer's clock,
-  // as it always has. The check's own failure costs nothing placed: the
-  // take stays unstamped, and the renderer checks the records as it draws,
-  // which is said.
+  // 2026-11-29); a real-time take with no plan keeps the clock's rule, as
+  // it always has (`resolvePlan`'s upcast). The check's own failure costs
+  // nothing placed: the take stays without `arrivesFinal`, and is upcast by
+  // the same rule each time it is drawn, which is said.
   let returnsPanned: string[] = [];
   if (
     bundle !== null &&
@@ -1618,6 +1619,14 @@ export function assembleAuthored(
       cameraUnchecked = error instanceof Error ? error.message : String(error);
     }
   }
+
+  // Written whether or not the check ran or threw: it says which rules made
+  // the walk's records, not that they were checked. A held walk hands on no
+  // `pacing`, so the bundle's clock is its mark. A take whose plan failed
+  // still carries `pacing` and is `beats`: the walk made its records on the
+  // beats, whatever placing them on the frames did after. The reader's own
+  // fallback writes it, read before the field is set, so the two are one.
+  document = { ...document, cameraRules: cameraRulesOf(document, bundle) };
 
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here

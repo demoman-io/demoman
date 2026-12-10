@@ -95,6 +95,7 @@ import {
 import {
   type HintMark,
   hintsCurrent,
+  hintsForEdit,
   markHints,
 } from "../../src/editor/hint-gate";
 import {
@@ -278,6 +279,11 @@ let sceneRevisionRead = false;
 
 const session = createSession({
   sceneId,
+  // The hints the preview draws with (`refreshDerived`), so an edit that
+  // decides the camera decides on the timeline the author was shown: once
+  // the detection in flight has ended, where they fold into the timeline.
+  hints: () =>
+    hintsForEdit(session.snapshot(), hintsDetected, () => motionHints),
   loadScene: async (id) => {
     // A failed read rejects with its reason, and a take that is not stored
     // reads back null. Both end in `reportLoadFailure`; the reason is what
@@ -792,6 +798,9 @@ stageFrameBox.observe($("stage"));
 // Async and mildly expensive, so it runs on bundle change rather than per
 // scrub; until it resolves the preview uses `[]` and then re-derives.
 let motionHints: TimeSpan[] = [];
+/** The detection writing `motionHints`, settled once it has written them or
+ *  failed (the failure said in `refreshHints`): what an edit waits on. */
+let hintsDetected: Promise<unknown> = Promise.resolve();
 /** What `motionHints` and the hover report were computed against — see
  *  `hint-gate.ts` for why the bundle alone was not enough. */
 let hinted: HintMark | null = null;
@@ -896,9 +905,17 @@ async function refreshHints(snapshot: SessionSnapshot): Promise<void> {
   // drops a build that failed, so a throw here leaves nothing poisoned for
   // the preview.
   let frames: FrameSource;
+  // Async, so a synchronous throw from `framesFor` is a rejection the catch
+  // below says, as it was when this was awaited inside the try.
+  const detection = (async () => {
+    const built = await framesFor(bundle);
+    motionHints = await detectKeyframeMotion(bundle, built, threshold);
+    return built;
+  })();
+  // Only "settled" for the edit that waits: the catch below says a failure.
+  hintsDetected = detection.catch(() => undefined);
   try {
-    frames = await framesFor(bundle);
-    motionHints = await detectKeyframeMotion(bundle, frames, threshold);
+    frames = await detection;
   } catch (error) {
     reportError(error);
     if (stillCurrent()) session.setHoverReport(HOVER_CHECK_FAILED);

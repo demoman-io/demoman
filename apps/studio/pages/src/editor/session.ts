@@ -1,4 +1,4 @@
-import type { FrameBundle, MadeFromStep } from "@demoman/compositor";
+import type { FrameBundle, MadeFromStep, TimeSpan } from "@demoman/compositor";
 import type { CapabilityPolicy } from "@demoman/run-core";
 import type { SceneDocument } from "@demoman/scene-schema";
 import {
@@ -6,7 +6,7 @@ import {
   replayRecoverable,
   replaySentence,
 } from "../core/replay/status";
-import type { EditCommand } from "./commands";
+import { type EditCommand, mayDecideCamera } from "./commands";
 import type { HoverReport } from "./hover-report";
 import type { BundleSource, IdSource } from "./ports";
 import {
@@ -50,6 +50,12 @@ export interface SessionDeps {
   saveScene(scene: SceneDocument): Promise<void>;
   bundles: Pick<BundleSource, "active">;
   newId: IdSource;
+  /** The keyframe-diff motion the preview draws the frames with, read at
+   *  each edit: an edit that decides the camera decides on the timeline the
+   *  author was shown (`decideCamera`). Awaited inside the write lane for
+   *  an edit that can decide it (`mayDecideCamera`), so a detection still
+   *  running is waited for (`hintsForEdit`). None: `[]`. */
+  hints?: () => TimeSpan[] | Promise<TimeSpan[]>;
 }
 
 /**
@@ -390,8 +396,25 @@ export function createSession(deps: SessionDeps) {
         // below reads its own, separate copy of the STORE's document,
         // moments before it writes; that one can still go stale between its
         // own read and write. See `persist()`'s docblock.
+        // Awaited only for an edit that can decide the camera: a rename
+        // must not wait on a detection it reads nothing from. Hints that
+        // cannot be had refuse the edit, saying why, as `runCommand`
+        // refuses: never decided on none.
+        let hints: TimeSpan[] = [];
+        if (mayDecideCamera(command, state.scene)) {
+          try {
+            hints = (await deps.hints?.()) ?? [];
+          } catch (error) {
+            state = {
+              ...state,
+              error: error instanceof Error ? error.message : String(error),
+            };
+            emit();
+            return;
+          }
+        }
         const before = state;
-        const next = runCommand(state, command, deps.newId, bundle);
+        const next = runCommand(state, command, deps.newId, bundle, hints);
         if (next.scene === before.scene) {
           state = next;
           emit();

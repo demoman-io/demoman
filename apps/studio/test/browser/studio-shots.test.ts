@@ -5314,6 +5314,216 @@ describe("the Studio's screenshot set", () => {
     LANE_MS,
   );
 
+  // A zoom added while the take's frames are not loaded, on a take whose
+  // pans and returns are final records: refused, with the sentence the
+  // session's edit error carries into the failure band (spec 2026-12-09
+  // §4), and nothing saved. The control is the same take with its frames:
+  // the same click adds the zoom, and no card is drawn. Shot at 1440x900
+  // and stacked at 900x800, dark (the Studio's one theme), each asserted on
+  // its paint: the card on screen, on top at its sentence, and its words'
+  // ink standing off its fill.
+  it.runIf(process.platform === "darwin")(
+    "shoots the refusal of a zoom added before the frames load, and a framed take that takes it, each asserted on its paint",
+    async () => {
+      const home = await mkdtemp(join(tmpdir(), "studio-shots-unloaded-"));
+      homes.push(home);
+      await seedHome(home);
+      await mkdir(SHOTS, { recursive: true });
+      const library = createLibrary(home);
+      const [frameless, framed] = PLAIN as [PlainTake, PlainTake];
+      /** Two zooms with final records, on the take's first two steps. */
+      const stamp = async (id: string) => {
+        const scene = await library.getScene(id);
+        if (scene === null) throw new Error(`${id} was not seeded`);
+        const steps = scene.actions.filter((a) => a.anchorId !== null);
+        // Premise: a third step the camera can aim at, for the zoom added.
+        expect(
+          steps.map((a) => a.id),
+          `${id}: three steps with something on screen`,
+        ).toHaveLength(3);
+        await library.putScene({
+          ...scene,
+          arrivesFinal: true,
+          camera: steps.slice(0, 2).map((a, i) => ({
+            id: `cam-${i + 1}`,
+            kind: "zoom" as const,
+            anchorId: a.anchorId as string,
+            marker: { actionId: a.id, offsetMs: 0 },
+            scale: 1.8,
+            ...(i === 0 ? {} : { arrives: "pan" as const }),
+          })),
+        });
+        return steps[2]?.id as string;
+      };
+      const step = await stamp(frameless.id);
+      expect(await stamp(framed.id)).toBe(step);
+      // The frameless take's frames: gone, so its editor holds no bundle.
+      const bundles = execFileSync(
+        "find",
+        [
+          home,
+          "-path",
+          "*/bundles/*",
+          "-name",
+          `${encodeURIComponent(frameless.id)}.json`,
+        ],
+        { encoding: "utf8" },
+      )
+        .split("\n")
+        .filter((l) => l !== "");
+      expect(
+        bundles,
+        "premise: the frameless take had one bundle",
+      ).toHaveLength(1);
+      await rm(bundles[0] as string);
+
+      const studio = await startStudio(home, join(home, "out"));
+      running = studio;
+      const opened = await api(studio, "/api/window", {
+        method: "POST",
+        body: {},
+      });
+      expect(opened.status, `${opened.text}\n${studio.logs.join("\n")}`).toBe(
+        200,
+      );
+      const context = studio.context();
+      const page = context.pages()[0] as Page;
+      const console_ = watchConsole(page);
+
+      /** Opens `id`'s editor and asks for a zoom on `step`, by a real
+       *  pointer: its tick, then the step panel's button. */
+      const zoomOn = async (id: string) => {
+        await page.goto(`${studio.origin}/editor.html?scene=${id}`);
+        const tick = page.locator(`[data-tick="${step}"]`);
+        await tick.waitFor({ timeout: PAINT_MS });
+        await tick.click();
+        const button = page.locator(`[data-zoom-on-step="${step}"]`);
+        await button.waitFor({ timeout: PAINT_MS });
+        await button.click();
+      };
+      /** The edit error card as painted: its box, its sentence's box, and
+       *  whether the point at the sentence's middle lands inside the card. */
+      const card = () =>
+        page.evaluate(() => {
+          const box = document.querySelector<HTMLElement>(
+            "[data-action-error]",
+          );
+          const words = box?.querySelector<HTMLElement>("div") ?? null;
+          if (box === null || words === null) return null;
+          const r = box.getBoundingClientRect();
+          const w = words.getBoundingClientRect();
+          const hit = document.elementFromPoint(
+            w.left + w.width / 2,
+            w.top + w.height / 2,
+          );
+          return {
+            box: { x: r.left, y: r.top, width: r.width, height: r.height },
+            words: { x: w.left, y: w.top, width: w.width, height: w.height },
+            text: words.textContent ?? "",
+            onTop: hit !== null && box.contains(hit),
+            innerWidth: window.innerWidth,
+            innerHeight: window.innerHeight,
+          };
+        });
+
+      for (const theme of THEMES) {
+        for (const size of [
+          { width: 1440, height: 900 },
+          { width: 900, height: 800 },
+        ]) {
+          const at = `zoom unloaded ${size.width}x${size.height} ${theme}`;
+          await sizeWindow(context, page, size.width, size.height);
+          await zoomOn(frameless.id);
+          const c = await vi.waitFor(
+            async () => {
+              const got = await card();
+              if (got === null) throw new Error(`${at}: no card yet`);
+              return got;
+            },
+            { timeout: PAINT_MS, interval: 50 },
+          );
+          await page.locator("[data-action-error]").scrollIntoViewIfNeeded();
+          const shown = (await card()) ?? c;
+          await page.screenshot({
+            path: join(
+              SHOTS,
+              `editor-zoom-unloaded-${size.width}x${size.height}-${theme}.png`,
+            ),
+          });
+          const said = `${at}: ${JSON.stringify(shown)}`;
+          expect(shown.text, said).toBe(
+            "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed",
+          );
+          expect(shown.onTop, said).toBe(true);
+          // Premise: the editor holds no bundle, and says so.
+          expect(
+            await page.getByText("This video has no frames —").count(),
+            said,
+          ).toBeGreaterThan(0);
+          expect(shown.box.y, said).toBeGreaterThanOrEqual(0);
+          expect(shown.box.y + shown.box.height, said).toBeLessThanOrEqual(
+            shown.innerHeight,
+          );
+          expect(shown.box.x, said).toBeGreaterThanOrEqual(0);
+          expect(shown.box.x + shown.box.width, said).toBeLessThanOrEqual(
+            shown.innerWidth,
+          );
+          const [ink] = await inkOnFill(page, [
+            { name: "the refusal", ...shown.box, words: shown.words },
+          ]);
+          expect(
+            ink?.contrast,
+            `${said} ${JSON.stringify(ink)}`,
+          ).toBeGreaterThanOrEqual(INK_CONTRAST);
+          // Nothing saved: the take still holds its two zooms and records.
+          const kept = await library.getScene(frameless.id);
+          expect(
+            kept?.camera.map((z) => [z.id, z.arrives]),
+            said,
+          ).toEqual([
+            ["cam-1", undefined],
+            ["cam-2", "pan"],
+          ]);
+
+          // The control: the same click on the framed take adds the zoom,
+          // and draws no card.
+          const control = `${at} control`;
+          await zoomOn(framed.id);
+          const added = await vi.waitFor(
+            async () => {
+              const got = await library.getScene(framed.id);
+              if ((got?.camera.length ?? 0) < 3)
+                throw new Error(`${control}: not saved yet`);
+              return got;
+            },
+            { timeout: PAINT_MS, interval: 50 },
+          );
+          expect(added?.arrivesFinal, control).toBe(true);
+          expect(
+            await page.locator("[data-action-error]").count(),
+            control,
+          ).toBe(0);
+          expect(
+            await page.getByText("This video has no frames —").count(),
+            control,
+          ).toBe(0);
+          await page.screenshot({
+            path: join(
+              SHOTS,
+              `editor-zoom-framed-${size.width}x${size.height}-${theme}.png`,
+            ),
+          });
+          // Back to two zooms for the next size.
+          await stamp(framed.id);
+        }
+      }
+      expect(console_.faults(), console_.lines.join("\n")).toEqual([]);
+      running = null;
+      expect(await studio.stop(), studio.logs.join("\n")).toBe(0);
+    },
+    LANE_MS,
+  );
+
   // A phone, emulated as Playwright makes one (CDP overrides on
   // the app window until then): a context of its own, 390x844 at 3x,
   // mobile, touch, and a dark system, on the Studio's cookie. Not a resized

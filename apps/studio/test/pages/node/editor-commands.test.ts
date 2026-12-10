@@ -1,4 +1,12 @@
-import { motionTimings, returnsBetween } from "@demoman/compositor";
+import {
+  decideCamera,
+  type FrameBundle,
+  isHeld,
+  motionTimings,
+  planScene,
+  resolvePlan,
+  returnsBetween,
+} from "@demoman/compositor";
 import { refilmScript } from "@demoman/run-core";
 import {
   MOTION_DEFAULTS,
@@ -7,6 +15,7 @@ import {
 } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import { proceduralBundle } from "../../../../../packages/compositor/test/fixtures/bundle";
+import { cameraDecisionTakes } from "../../../../../packages/compositor/test/fixtures/camera-decisions-takes";
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
 import { applyCommand } from "../../../pages/src/editor/commands";
 import { initEditor, runCommand, undo } from "../../../pages/src/editor/state";
@@ -840,17 +849,118 @@ describe("an edit that moves the beats decides each arrival again, and records i
     },
   );
 
-  // With no frames there is no timeline to decide on, so no stale record is
-  // left for the renderer to draw; the clock draws what deciding would have
-  // recorded. Red if `decideCameraAgain` keeps them.
-  it("with no bundle, leaves no zoom carrying arrives", () => {
-    const after = applyCommand(
-      planned(),
-      { kind: "removeZoom", id: "z-2" },
+  // With no frames there is no timeline to decide on. A take whose records
+  // are final is refused, saying why, and nothing changes: dropping them
+  // left a stamped take for the renderer's clock to draw (spec 2026-12-09
+  // §4). Red if `decideCameraAgain` stops refusing.
+  it("refuses a zoom edit on a take with final records and no frames, and changes nothing", () => {
+    const stamped = { ...planned(), arrivesFinal: true as const };
+    const start = initEditor(stamped);
+    const added = runCommand(
+      start,
+      {
+        kind: "addZoom",
+        marker: { actionId: "act-1", offsetMs: 100 },
+        target: { kind: "point", x: 20, y: 20 },
+        scale: 2,
+      },
       () => "z-new",
     );
-    expect(after.camera.length).toBeGreaterThan(0);
-    expect(arrives(after).every((a) => a === undefined)).toBe(true);
+    expect(added.error).toBe(
+      "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed",
+    );
+    expect(added.scene).toBe(stamped);
+    expect(added.past).toEqual([]);
+    // A smoothness edit decides every pair again too, and is refused alike.
+    expect(() =>
+      applyCommand(
+        stamped,
+        { kind: "setMotion", patch: { smoothness: 1 } },
+        () => "z-new",
+      ),
+    ).toThrow(/frames are not loaded/);
+    // Control: with the frames, the same edit is made and recorded.
+    const made = runCommand(
+      start,
+      {
+        kind: "addZoom",
+        marker: { actionId: "act-1", offsetMs: 100 },
+        target: { kind: "point", x: 20, y: 20 },
+        scale: 2,
+      },
+      () => "z-new",
+      bundle,
+    );
+    expect(made.error).toBeNull();
+    expect(made.scene.camera).toHaveLength(4);
+  });
+
+  // An unstamped take's records are followed by the legacy rule where its
+  // beats are unmoved and a return fits, so dropping them with no frames
+  // would hand its untouched pairs to the clock: refused too (ruling R10).
+  // A take with no record loses nothing, and the edit is made. Red if the
+  // refusal asks for the stamp rather than for a record.
+  it("refuses a frameless zoom edit on an unstamped take that carries records, and allows one on a take with none", () => {
+    const recorded = planned();
+    // Premise: records, no stamp, and a pair the edit leaves to decide.
+    expect(recorded.arrivesFinal).toBeUndefined();
+    expect(arrives(recorded)).toEqual(["pan", "pan", "pan"]);
+    const add = {
+      kind: "addZoom",
+      marker: { actionId: "act-1", offsetMs: 100 },
+      target: { kind: "point", x: 20, y: 20 },
+      scale: 2,
+    } as const;
+    const start = initEditor(recorded);
+    const refused = runCommand(start, add, () => "z-new");
+    expect(refused.error).toMatch(/frames are not loaded/);
+    expect(refused.scene).toBe(recorded);
+    expect(refused.past).toEqual([]);
+    // Control: the same take with no record takes the edit, unstamped.
+    const bare = SceneDocumentSchema.parse({
+      ...recorded,
+      camera: recorded.camera.map(({ arrives: _a, ...z }) => z),
+    });
+    const made = runCommand(initEditor(bare), add, () => "z-new");
+    expect(made.error).toBeNull();
+    expect(made.scene.camera).toHaveLength(4);
+    expect(made.scene.arrivesFinal).toBeUndefined();
+    expect(arrives(made.scene).every((a) => a === undefined)).toBe(true);
+  });
+
+  // A stamped take whose one zoom carries no record (nothing before it to
+  // record) has nothing at stake, so a frameless edit adding a second zoom
+  // is made. Saved stamped, its new pair would carry no record and every
+  // export would say so: saved unstamped, the upcast decides it as the
+  // clock drew it. Red if the frameless branch keeps the stamp.
+  it("a frameless zoom edit with nothing at stake saves the take unstamped", () => {
+    const one = SceneDocumentSchema.parse({
+      ...planned(),
+      arrivesFinal: true,
+      camera: planned()
+        .camera.slice(0, 1)
+        .map(({ arrives: _a, ...z }) => z),
+    });
+    // Premise: stamped, one zoom, no record anywhere.
+    expect(one.arrivesFinal).toBe(true);
+    expect(arrives(one)).toEqual([undefined]);
+    const made = runCommand(
+      initEditor(one),
+      {
+        kind: "addZoom",
+        marker: { actionId: "act-3", offsetMs: 100 },
+        target: { kind: "point", x: 20, y: 20 },
+        scale: 2,
+      },
+      () => "z-new",
+    );
+    expect(made.error).toBeNull();
+    expect(made.scene.camera).toHaveLength(2);
+    expect(made.scene.arrivesFinal).toBeUndefined();
+    // Drawn from the clock's records, none left unsaid.
+    expect(
+      resolvePlan(planScene(made.scene), bundle, made.scene).cameraUnrecorded,
+    ).toEqual([]);
   });
 
   // Final review, Important 2: smoothness sets the push-in and pull-out, so
@@ -974,5 +1084,75 @@ describe("an edit that moves the beats decides each arrival again, and records i
         () => "z-new",
       ).edits.gaps,
     ).toHaveLength(1);
+  });
+});
+
+describe("an unstamped take's upcast, written by an edit, draws what it drew in memory", () => {
+  // Spec 2026-12-09 §6: a take not stamped `arrivesFinal` is decided in
+  // memory each time it is drawn (`resolvePlan`'s upcast), and written with
+  // the next camera edit. The two must draw the same camera. The take has no
+  // beat plan and is not held, so the draw folds its keyframe-diff hints into
+  // motion: the edit has to decide with the hints the preview drew with.
+  const take = cameraDecisionTakes().find((t) => t.name === "no beat plan");
+  if (take === undefined) throw new Error("no 'no beat plan' fixture take");
+  // Real time, so the authored gap below sets the idle between act-2 and
+  // act-3 (`authoredRegions`); the hint says that stretch moved.
+  const bundle: FrameBundle = { ...take.bundle, timing: "real" };
+  const scene: SceneDocument = SceneDocumentSchema.parse({
+    ...take.scene,
+    edits: {
+      ...take.scene.edits,
+      gaps: [{ id: "gap-1", afterActionId: "act-2", durationMs: 300 }],
+    },
+  });
+  const hints = [{ startMs: 3500, endMs: 8600 }];
+  const keys = (s: SceneDocument) =>
+    resolvePlan(planScene(s), bundle, s, hints).cameraKeys;
+  const arrivesOf = (s: SceneDocument) => s.camera.map((c) => c.arrives);
+
+  it("the fixture's premise: unstamped, no plan, and the hints move a decision", () => {
+    expect(scene.arrivesFinal).toBeUndefined();
+    expect(scene.pacing).toBeUndefined();
+    expect(isHeld(bundle)).toBe(false);
+    expect(arrivesOf(scene)).toEqual([undefined, undefined, undefined]);
+    // Decided without the hints, a pair comes out other than with them:
+    // otherwise the test below passes whichever the edit decides with.
+    expect(arrivesOf(decideCamera(scene, bundle))).not.toEqual(
+      arrivesOf(decideCamera(scene, bundle, undefined, hints)),
+    );
+  });
+
+  // Red if the edit decides on a timeline other than the draw's (the hints
+  // left out between `applyCommand` and `decideCamera`).
+  it("a no-op zoom edit writes the upcast, stamps it, and draws the same keys", () => {
+    const z2 = scene.camera[1];
+    if (z2 === undefined) throw new Error("no second zoom");
+    const written = applyCommand(
+      scene,
+      { kind: "setZoomRange", id: z2.id, start: z2.marker, end: null },
+      ids(),
+      bundle,
+      hints,
+    );
+    expect(written.arrivesFinal).toBe(true);
+    // Written: every zoom with a zoom before it carries its record.
+    expect(arrivesOf(written).slice(1)).not.toContain(undefined);
+    // And nothing else moved: the edit itself is a no-op.
+    expect({
+      ...written,
+      arrivesFinal: undefined,
+      camera: written.camera.map(({ arrives: _a, ...z }) => z),
+    }).toEqual({ ...scene, arrivesFinal: undefined });
+    expect(keys(written)).toEqual(keys(scene));
+    // A rename decides nothing: the take stays unstamped and draws as read.
+    const renamed = applyCommand(
+      scene,
+      { kind: "rename", name: "renamed" },
+      ids(),
+      bundle,
+      hints,
+    );
+    expect(renamed.arrivesFinal).toBeUndefined();
+    expect(keys(renamed)).toEqual(keys(scene));
   });
 });

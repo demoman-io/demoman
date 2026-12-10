@@ -13,7 +13,11 @@ import {
   type MemoryPlatform,
 } from "../helpers/memory-platform";
 
-const state = vi.hoisted(() => ({ memory: null as MemoryPlatform | null }));
+const state = vi.hoisted(() => ({
+  memory: null as MemoryPlatform | null,
+  /** The motion detection's answer; null: none found, at once. */
+  detect: null as null | (() => Promise<{ startMs: number; endMs: number }[]>),
+}));
 // The real module's other exports (the studio's own copy, such as
 // `refilmLine`) stay; only the platform the page builds is the memory one.
 vi.mock("#platform", async (importOriginal) => ({
@@ -38,7 +42,7 @@ vi.mock("@demoman/compositor", async (importOriginal) => {
     ...actual,
     // Real motion detection and a real hover check would read a frame store
     // jsdom does not have. Neither is what this file tests.
-    detectKeyframeMotion: vi.fn().mockResolvedValue([]),
+    detectKeyframeMotion: vi.fn(() => state.detect?.() ?? Promise.resolve([])),
     hoverVerdicts: vi.fn().mockResolvedValue([]),
   };
 });
@@ -140,6 +144,7 @@ describe("editor main — the polish rows of the Cursor panel", () => {
         original(...args);
       });
     stored = zoomedScene();
+    state.detect = null;
     memory = createMemoryPlatform();
     state.memory = memory;
     memory.serveScene(() => stored);
@@ -264,6 +269,32 @@ describe("editor main — the polish rows of the Cursor panel", () => {
     expect(slider("[data-motion-smoothness]").value).toBe("0.85");
     expect(readoutOf("[data-motion-smoothness]")).toBe("85%");
     expect(slider("[data-cursor-tilt]").value).toBe("0.15");
+  });
+
+  // A smoothness change decides the camera again, with the motion hints the
+  // preview draws with: on this take (no beat plan, not held) it waits for
+  // the detection in flight. Red if `main.ts` hands the session no
+  // detection to wait on (`hintsDetected` left settled).
+  it("a smoothness change waits for the motion still being detected", async () => {
+    expect(stored.pacing).toBeUndefined();
+    let finish!: (spans: { startMs: number; endMs: number }[]) => void;
+    state.detect = () =>
+      new Promise((done) => {
+        finish = done;
+      });
+    await boot();
+    await vi.waitFor(() => {
+      if (finish === undefined) throw new Error("detection not started yet");
+    });
+    const smooth = slider("[data-motion-smoothness]");
+    smooth.value = "1";
+    smooth.dispatchEvent(new Event("change"));
+    // Past several renders and the write lane's own turns: still waiting.
+    for (let i = 0; i < 5; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(puts()).toHaveLength(0);
+    finish([]);
+    await vi.waitFor(() => expect(savedMotion()?.smoothness).toBe(1));
   });
 
   /**

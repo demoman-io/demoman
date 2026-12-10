@@ -1,4 +1,4 @@
-import type { FrameBundle } from "@demoman/compositor";
+import type { FrameBundle, TimeSpan } from "@demoman/compositor";
 import type { SceneDocument } from "@demoman/scene-schema";
 import { sameBranding } from "./branding";
 import { applyCommand, type EditCommand } from "./commands";
@@ -47,10 +47,12 @@ export function runCommand(
   newId: IdSource,
   /** The take's frames, for an edit that decides the camera again. */
   bundle: FrameBundle | null = null,
+  /** The keyframe-diff motion the preview draws those frames with. */
+  hints: TimeSpan[] = [],
 ): EditorState {
   let next: SceneDocument;
   try {
-    next = applyCommand(state.scene, command, newId, bundle);
+    next = applyCommand(state.scene, command, newId, bundle, hints);
   } catch (error) {
     return {
       ...state,

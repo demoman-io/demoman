@@ -1,9 +1,10 @@
 import { MOTION_DEFAULTS, type SceneDocument } from "@demoman/scene-schema";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMERA_DEFAULTS,
   motionTimings,
   returnsBetween,
+  solveCamera,
 } from "../../src/plan/camera";
 import { planScene } from "../../src/plan/plan";
 import { decideCamera, resolvePlan } from "../../src/plan/resolve";
@@ -11,11 +12,16 @@ import { proceduralBundle } from "../fixtures/bundle";
 import { readonlyScene } from "../fixtures/scene";
 
 // `decideCamera` writes the take's pan-or-return records once and stamps
-// them final. On a take saved before records were final the renderer draws
-// `decidedArrives`, the same rule `decideCamera` records, so deciding such a
-// take, as the Studio does on its first beat edit, changes none of its
-// camera. Red if the two rules part: `solveCamera`'s `drawnOf` for a take
-// that is not `arrivesFinal`, or `decidedArrives` itself.
+// them final. A take saved before records were final is upcast by the same
+// rule (`legacyArrives`) each time it is drawn (`resolvePlan`), so deciding
+// such a take, as the Studio does on its first beat edit, changes none of
+// its camera. Red if the two part: the upcast, or `legacyArrives` itself.
+
+// Counts the solves: the same `solveCamera`, wrapped.
+vi.mock("../../src/plan/camera", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/plan/camera")>();
+  return { ...actual, solveCamera: vi.fn(actual.solveCamera) };
+});
 
 const bundle = proceduralBundle();
 /** Smoothness 1: the 2.8 s between act-1 (400) and act-2 (3200) has no room
@@ -88,11 +94,104 @@ describe("decideCamera on a take saved before records were final", () => {
     expect(keysOf(decided)).toEqual(before);
   });
 
-  // The other half of the switch: a stamped take draws its record, so the
-  // same unchanged record would move the camera. Red if `drawnOf` ignores
-  // `arrivesFinal`.
+  // The other half: a stamped take draws its record, so the same unchanged
+  // record would move the camera. Red if the upcast also runs on a stamped
+  // take.
   it("a stamped take with the same records draws them as recorded", () => {
     const scene = saved(["return", "return", "pan"]);
     expect(keysOf({ ...scene, arrivesFinal: true })).not.toEqual(keysOf(scene));
+  });
+});
+
+describe("the renderer draws records, never decides them", () => {
+  const stamped = (z2: "pan" | "return" | undefined): SceneDocument => {
+    const scene = saved(["return", "return", "return"]);
+    return {
+      ...scene,
+      arrivesFinal: true,
+      camera: scene.camera.map(({ arrives, ...zoom }) =>
+        zoom.id !== "z2"
+          ? { ...zoom, arrives }
+          : z2
+            ? { ...zoom, arrives: z2 }
+            : zoom,
+      ),
+    };
+  };
+  const resolved = (scene: SceneDocument) =>
+    resolvePlan(planScene(scene), bundle, scene);
+
+  // Ruling R6: a stamped take missing a record (a Studio zoom edit made
+  // with no frames loaded drops them and keeps the stamp) draws that zoom
+  // as the renderer's clock drew it before: the upcast records it by the
+  // legacy rule. Red if the upcast skips stamped takes: drawn as a return.
+  it("draws a stamped zoom with no record as the clock drew it", () => {
+    // Premise: the clock pans into z2, and the choice moves the keys.
+    expect(returnsBetween(400, 3200, motionTimings(1))).toBe(false);
+    expect(keysOf(stamped("pan"))).not.toEqual(keysOf(stamped("return")));
+    expect(
+      stamped(undefined).camera.find((c) => c.id === "z2"),
+    ).not.toHaveProperty("arrives");
+    const missing = resolved(stamped(undefined));
+    expect(missing.cameraKeys).toEqual(keysOf(stamped("pan")));
+    // Ruling R8: the clock had to decide it, so it is said, by its zoom.
+    // Red if the upcast returns the draw's own (empty) list.
+    expect(missing.cameraUnrecorded).toEqual(["z2"]);
+    expect(resolved(stamped("pan")).cameraUnrecorded).toEqual([]);
+  });
+
+  // Red if the upcast stops filling the records: every zoom of an
+  // unstamped take with no records would be named.
+  it("an unstamped take is upcast before it is drawn: nothing unrecorded", () => {
+    const scene = saved(["return", "return", "return"]);
+    const bare = {
+      ...scene,
+      camera: scene.camera.map(({ arrives: _, ...zoom }) => zoom),
+    };
+    expect(bare.arrivesFinal).toBeUndefined(); // premise
+    expect(resolved(bare).cameraUnrecorded).toEqual([]);
+  });
+});
+
+describe("one solve decides, one draws", () => {
+  const solves = vi.mocked(solveCamera);
+  // Braces: a function `beforeEach` returns is run as its teardown.
+  beforeEach(() => {
+    solves.mockClear();
+  });
+  const scene = saved(["return", "return", "pan"]);
+
+  it("an unstamped take costs two solves", () => {
+    expect(scene.arrivesFinal).toBeUndefined(); // premise
+    resolvePlan(planScene(scene), bundle, scene);
+    expect(solves).toHaveBeenCalledTimes(2);
+  });
+
+  it("a stamped take costs one", () => {
+    const final = { ...scene, arrivesFinal: true as const };
+    resolvePlan(planScene(final), bundle, final);
+    expect(solves).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stamped take missing a record costs two", () => {
+    const final = {
+      ...scene,
+      arrivesFinal: true as const,
+      camera: scene.camera.map(({ arrives, ...zoom }) =>
+        zoom.id === "z2" ? zoom : { ...zoom, arrives },
+      ),
+    };
+    resolvePlan(planScene(final), bundle, final);
+    expect(solves).toHaveBeenCalledTimes(2);
+  });
+
+  // Red if `decideCamera` resolves through the upcasting `resolvePlan`: it
+  // would solve twice for its one decision, and recurse through itself.
+  it("decideCamera does not upcast again", () => {
+    decideCamera(scene, bundle);
+    expect(solves).toHaveBeenCalledTimes(1);
+    solves.mockClear();
+    decideCamera(scene, bundle, scene);
+    expect(solves).toHaveBeenCalledTimes(2);
   });
 });

@@ -2,6 +2,7 @@ import {
   CAMERA_DEFAULTS,
   decideCamera,
   type FrameBundle,
+  type TimeSpan,
 } from "@demoman/compositor";
 import type {
   SceneAspect,
@@ -552,14 +553,36 @@ export function applyCommand(
   newId: IdSource,
   /** The take's frames, which pan or return is decided on. */
   bundle: FrameBundle | null = null,
+  /** The keyframe-diff motion the preview draws with (`decideCamera`). */
+  hints: TimeSpan[] = [],
 ): SceneDocument {
   const next = reduce(scene, command, newId);
   return SceneDocumentSchema.parse(
     ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next)
-      ? decideCameraAgain(next, bundle)
+      ? decideCameraAgain(next, bundle, hints)
       : BEAT_EDITS.has(command.kind)
-        ? decidePairsAgain(scene, next, bundle)
+        ? decidePairsAgain(scene, next, bundle, hints)
         : next,
+  );
+}
+
+/**
+ * Whether `command` can decide pan or return again in `applyCommand` on
+ * `scene`: a zoom-set edit, a smoothness change (only `setMotion` moves
+ * it), or a beat edit on a take with a record at stake (`decidePairsAgain`
+ * decides nothing on one with none). The session waits for the motion
+ * hints being detected only for these; any other edit reads none, and
+ * decides nothing with them.
+ */
+export function mayDecideCamera(
+  command: EditCommand,
+  scene: SceneDocument,
+): boolean {
+  return (
+    ZOOM_SET_EDITS.has(command.kind) ||
+    (BEAT_EDITS.has(command.kind) &&
+      scene.camera.some((c) => c.arrives !== undefined)) ||
+    (command.kind === "setMotion" && command.patch.smoothness !== undefined)
   );
 }
 
@@ -604,24 +627,51 @@ const BEAT_EDITS: ReadonlySet<EditCommand["kind"]> = new Set([
  * Pan or return decided again, once, and recorded (author's ruling
  * 2026-11-28: the record is final, and the renderer never decides over it):
  * every record is dropped, and each zoom asks the clock. With no bundle
- * there is no timeline to decide on, and the records are dropped alone: the
- * renderer's clock then draws exactly what deciding would have recorded.
+ * there is no timeline to decide on: a take that carries a record is
+ * refused (`refuseWithoutFrames`), stamped or not, since the legacy rule
+ * follows an unstamped take's records too and dropping them would hand its
+ * untouched pairs to the clock. A take with no record loses nothing: the
+ * edit is made, the take saved without `arrivesFinal`, and the upcast
+ * (`resolvePlan`) decides it in memory each time it is drawn, as before.
  */
 export function decideCameraAgain(
   scene: SceneDocument,
   bundle: FrameBundle | null,
+  hints: TimeSpan[] = [],
 ): SceneDocument {
   const forgotten = {
     ...scene,
     camera: scene.camera.map(({ arrives: _stale, ...zoom }) => zoom),
   };
-  return bundle === null ? forgotten : decideCamera(forgotten, bundle);
+  if (bundle !== null) return decideCamera(forgotten, bundle, undefined, hints);
+  refuseWithoutFrames(
+    scene,
+    scene.camera.some((c) => c.arrives !== undefined),
+  );
+  // Unstamped: a stamped take with no record would warn on every export
+  // for each pair it adds. Lossless: with no record, the upcast decides an
+  // unstamped take exactly as the clock drew the stamped one.
+  const { arrivesFinal: _unrecorded, ...unstamped } = forgotten;
+  return unstamped;
+}
+
+/** Said when an edit cannot decide a take's records again: its frames are
+ *  not loaded. */
+const FRAMES_NOT_LOADED =
+  "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed";
+
+/** Throws, saying why, when the edit has records at stake (`atStake`) and
+ *  `next` has a pair to decide: with no frames, a stale record would be
+ *  drawn, and a dropped one decided by the clock. */
+function refuseWithoutFrames(next: SceneDocument, atStake: boolean): void {
+  const zooms = next.camera.filter((c) => c.kind === "zoom").length;
+  if (atStake && zooms >= 2) throw new Error(FRAMES_NOT_LOADED);
 }
 
 /**
  * The pairs a gap or a removed piece moves, decided again and recorded.
- * Nothing goes stale on a take whose records are not final (the renderer
- * asks the clock across a gap or a piece on those as it draws), nor on one
+ * Nothing goes stale on a take whose records are not final (the upcast
+ * decides across a gap or a piece on those as it draws), nor on one
  * with fewer than two zooms. With final records and no frames the edit is
  * refused, saying why: dropping them would turn the walk's pans elsewhere
  * into the clock's returns.
@@ -630,13 +680,10 @@ function decidePairsAgain(
   before: SceneDocument,
   next: SceneDocument,
   bundle: FrameBundle | null,
+  hints: TimeSpan[],
 ): SceneDocument {
   if (!next.camera.some((c) => c.arrives !== undefined)) return next;
-  const zooms = next.camera.filter((c) => c.kind === "zoom").length;
-  if (bundle === null && (next.arrivesFinal !== true || zooms < 2)) return next;
-  if (bundle === null)
-    throw new Error(
-      "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed",
-    );
-  return decideCamera(next, bundle, before);
+  if (bundle !== null) return decideCamera(next, bundle, before, hints);
+  refuseWithoutFrames(next, next.arrivesFinal === true);
+  return next;
 }

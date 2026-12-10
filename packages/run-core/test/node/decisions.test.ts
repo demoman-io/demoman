@@ -46,6 +46,7 @@ function scene(over: Partial<SceneDocument> = {}): SceneDocument {
       tailMs: 900,
     },
     arrivesFinal: true,
+    cameraRules: "beats",
     zoomsSkipped: [{ actionId: "act-1", reason: "off" }],
     ...over,
   } as SceneDocument;
@@ -77,6 +78,7 @@ describe("decisionRecord", () => {
 
   it("the record carries every decided field", () => {
     expect(decisionRecord(scene(), report())).toEqual({
+      cameraRules: "beats",
       arrivesFinal: true,
       tailMs: 900,
       zoomDefault: null,
@@ -179,6 +181,16 @@ describe("decisionRecord", () => {
       "tailMs reference=900 this run=null",
       'step 1 "click": beat reference={"restMs":500,"arriveMs":300,"afterScrollMs":null} this run=null',
       'step 2 "click": beat reference={"restMs":700,"arriveMs":400,"afterScrollMs":120} this run=null',
+    ]);
+  });
+
+  // Red if the field is left out of the record or of the comparison.
+  it("names a rule change first, not forty differing zooms", () => {
+    const beats = decisionRecord(scene(), report());
+    const clock = decisionRecord(scene({ cameraRules: "clock" }), report());
+    expect(beats.cameraRules).toBe("beats");
+    expect(decisionDifferences(beats, clock)).toEqual([
+      'cameraRules reference="beats" this run="clock"',
     ]);
   });
 

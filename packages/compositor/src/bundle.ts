@@ -834,3 +834,19 @@ export function madeFromOf(scene: SceneDocument): MadeFromStep[] {
 export function isHeld(bundle: Pick<FrameBundle, "clock">): boolean {
   return bundle.clock === "held";
 }
+
+/**
+ * Which rules made the take's pan-or-return records: the stamp when present,
+ * else `beats` for a take with a beat plan (`pacing`) or recorded on the held
+ * clock (a held walk hands on no `pacing`, so the bundle's clock is its
+ * mark), else `clock`.
+ */
+export function cameraRulesOf(
+  scene: Pick<SceneDocument, "cameraRules" | "pacing">,
+  bundle: Pick<FrameBundle, "clock"> | null,
+): "clock" | "beats" {
+  if (scene.cameraRules !== undefined) return scene.cameraRules;
+  return scene.pacing !== undefined || (bundle !== null && isHeld(bundle))
+    ? "beats"
+    : "clock";
+}

@@ -1,11 +1,22 @@
-import { madeFromOf } from "@demoman/compositor";
-import type { SceneDocument } from "@demoman/scene-schema";
+import {
+  decideCamera,
+  type FrameBundle,
+  isHeld,
+  madeFromOf,
+} from "@demoman/compositor";
+import { type SceneDocument, SceneDocumentSchema } from "@demoman/scene-schema";
 import { describe, expect, it, vi } from "vitest";
+import { cameraDecisionTakes } from "../../../../../packages/compositor/test/fixtures/camera-decisions-takes";
 import {
   captureBundle,
   proceduralBundle,
 } from "../../../../../packages/replay-engine/test/helpers/bundles";
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
+import {
+  HINTS_WAIT_MS,
+  hintsForEdit,
+  MOTION_NOT_READ,
+} from "../../../pages/src/editor/hint-gate";
 import { createSession } from "../../../pages/src/editor/session";
 
 function deps(overrides: Record<string, unknown> = {}) {
@@ -600,5 +611,137 @@ describe("editor session — the write lane", () => {
     // either job ran.
     expect(session.snapshot().scene.edits.gaps).toEqual([]);
     expect(session.snapshot().scene.camera).toHaveLength(1);
+  });
+});
+
+describe("editor session — the hints a camera edit decides with", () => {
+  // The take of `editor-commands.test.ts`'s upcast case: no beat plan, not
+  // held, so the draw folds the keyframe-diff hints into motion, and with
+  // them one pair decides otherwise.
+  const take = cameraDecisionTakes().find((t) => t.name === "no beat plan");
+  if (take === undefined) throw new Error("no 'no beat plan' fixture take");
+  const bundle: FrameBundle = { ...take.bundle, timing: "real" };
+  const scene: SceneDocument = SceneDocumentSchema.parse({
+    ...take.scene,
+    edits: {
+      ...take.scene.edits,
+      gaps: [{ id: "gap-1", afterActionId: "act-2", durationMs: 300 }],
+    },
+  });
+  const hints = [{ startMs: 3500, endMs: 8600 }];
+  const arrivesOf = (s: SceneDocument) => s.camera.map((c) => c.arrives);
+  const withHints = arrivesOf(decideCamera(scene, bundle, undefined, hints));
+  const z2 = scene.camera[1];
+  if (z2 === undefined) throw new Error("no second zoom");
+  const noOpZoomEdit = {
+    kind: "setZoomRange" as const,
+    id: z2.id,
+    start: z2.marker,
+    end: null,
+  };
+  const sessionDeps = (hintsDep: () => typeof hints | Promise<typeof hints>) =>
+    deps({
+      sceneId: scene.meta.id,
+      loadScene: vi.fn(async () => scene),
+      bundles: {
+        active: vi.fn().mockResolvedValue({ bundle, replay: null }),
+        load: vi.fn(),
+      },
+      hints: hintsDep,
+    });
+  const saved = (d: ReturnType<typeof deps>) =>
+    (d.saveScene.mock.calls.at(-1)?.[0] as SceneDocument | undefined) ?? null;
+
+  it("the fixture: no plan, not held, and the hints move a decision", () => {
+    expect(scene.pacing).toBeUndefined();
+    expect(isHeld(bundle)).toBe(false);
+    expect(arrivesOf(decideCamera(scene, bundle))).not.toEqual(withHints);
+  });
+
+  // Red if the session decides without its `hints` dep (`[]` in its place).
+  it("decides with the hints the dep hands it", async () => {
+    const d = sessionDeps(() => hints);
+    const session = createSession(d);
+    await session.load();
+    await session.dispatch(noOpZoomEdit);
+    expect(session.snapshot().error).toBeNull();
+    expect(arrivesOf(saved(d) ?? scene)).toEqual(withHints);
+  });
+
+  // Red if the edit reads the hints before the detection in flight ends.
+  it("waits for hints still being detected", async () => {
+    let finish!: (value: typeof hints) => void;
+    const detecting = new Promise<typeof hints>((done) => {
+      finish = done;
+    });
+    const d = sessionDeps(() => detecting);
+    const session = createSession(d);
+    await session.load();
+    const edit = session.dispatch(noOpZoomEdit);
+    await ticks();
+    expect(d.saveScene).not.toHaveBeenCalled();
+    finish(hints);
+    await edit;
+    expect(session.snapshot().error).toBeNull();
+    expect(arrivesOf(saved(d) ?? scene)).toEqual(withHints);
+  });
+
+  // A detection that never ends (neither step has a timeout) must not hold
+  // the write lane: the camera edit is refused after the bound, saying
+  // why, and the next edit lands. Red without the bound: the edit, and
+  // every one queued behind it, waits forever.
+  it("refuses a camera edit whose hints never come, and the next edit lands", async () => {
+    vi.useFakeTimers();
+    try {
+      let session: ReturnType<typeof createSession> | null = null;
+      const d = sessionDeps(() => {
+        if (session === null) throw new Error("no session yet");
+        return hintsForEdit(
+          session.snapshot(),
+          new Promise(() => {}),
+          () => hints,
+        );
+      });
+      session = createSession(d);
+      await session.load();
+      const edit = session.dispatch(noOpZoomEdit);
+      await vi.advanceTimersByTimeAsync(HINTS_WAIT_MS - 1);
+      expect(d.saveScene).not.toHaveBeenCalled();
+      expect(session.snapshot().error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await edit;
+      expect(session.snapshot().error).toBe(MOTION_NOT_READ);
+      expect(d.saveScene).not.toHaveBeenCalled();
+      expect(session.snapshot().scene).toBe(scene);
+      await session.dispatch({ kind: "rename", name: "Renamed" });
+      expect(saved(d)?.meta.name).toBe("Renamed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A gap on a take with no record decides nothing (`decidePairsAgain`),
+  // so it does not wait either.
+  it("a beat edit with no record at stake does not wait", async () => {
+    expect(scene.camera.some((c) => c.arrives !== undefined)).toBe(false);
+    const d = sessionDeps(() => new Promise<typeof hints>(() => {}));
+    const session = createSession(d);
+    await session.load();
+    await session.dispatch({
+      kind: "setGap",
+      afterActionId: "act-1",
+      durationMs: 900,
+    });
+    expect(saved(d)?.edits.gaps).toHaveLength(2);
+  });
+
+  // Red if every edit waits: a rename decides nothing with the hints, so
+  // it lands while the detection runs (one that never ends, here).
+  it("a rename does not wait for them", async () => {
+    const d = sessionDeps(() => new Promise<typeof hints>(() => {}));
+    const session = createSession(d);
+    await session.load();
+    await session.dispatch({ kind: "rename", name: "Renamed" });
+    expect(saved(d)?.meta.name).toBe("Renamed");
   });
 });

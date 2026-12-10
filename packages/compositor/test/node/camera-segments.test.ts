@@ -5,6 +5,7 @@ import {
   sampleCamera,
   solveCamera,
 } from "../../src/plan/camera";
+import { legacyArrives } from "../../src/plan/camera-legacy";
 import { planScene } from "../../src/plan/plan";
 import { resolvePlan } from "../../src/plan/resolve";
 import { buildTimeline, toOutputMs } from "../../src/plan/timeline";
@@ -77,7 +78,13 @@ describe("solveCamera", () => {
     const { keys, segments } = solveCamera(
       [
         zoom({ id: "a" }),
-        zoom({ id: "b", offsetMs: 500, point: { x: 900, y: 300 } }),
+        // Recorded: the renderer draws records, never decides them.
+        zoom({
+          id: "b",
+          offsetMs: 500,
+          point: { x: 900, y: 300 },
+          arrives: "pan",
+        }),
       ],
       rectOf,
       timeline,
@@ -247,7 +254,7 @@ describe("solveCamera, endClamped says whether the end actually moved", () => {
             offsetMs: 0,
             end: { actionId: "act-2", offsetMs: endOffsetMs },
           }),
-          zoom({ id: "b", offsetMs: 500 }),
+          zoom({ id: "b", offsetMs: 500, arrives: "pan" }),
         ],
         rectOf,
         timeline,
@@ -281,18 +288,33 @@ describe("returnsBetween", () => {
   const { zoomInMs, zoomOutMs } = CAMERA_DEFAULTS;
   const room = zoomInMs + zoomOutMs + 2 * CAMERA_DEFAULTS.neutral.minPlateauMs;
 
+  // An unrecorded pair, as `resolvePlan` upcasts it: decided by
+  // `legacyArrives`, then drawn from that record.
   it("pans exactly where returnsBetween says there is no room to return", () => {
-    const pair = (gapMs: number) =>
+    const solve = (gapMs: number, arrives?: "pan" | "return") =>
       solveCamera(
         [
           zoom({ id: "a", actionId: "act-1", offsetMs: 0 }),
-          zoom({ id: "b", actionId: "act-1", offsetMs: gapMs }),
+          zoom({
+            id: "b",
+            actionId: "act-1",
+            offsetMs: gapMs,
+            ...(arrives === undefined ? {} : { arrives }),
+          }),
         ],
         rectOf,
         timeline,
         markerSourceMs,
         viewport,
-      ).segments;
+        null,
+        undefined,
+        undefined,
+        [],
+        [],
+        legacyArrives,
+      );
+    const pair = (gapMs: number) =>
+      solve(gapMs, solve(gapMs).decided.get("b")).segments;
     const [a1, b1] = pair(room - 1);
     const [a0, b0] = pair(room);
     // Premise: the two arrivals are the gap apart.

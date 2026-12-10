@@ -116,6 +116,16 @@ at 60, where the export's repeated frames went from 11–16 to 1. (A first
 trial that edited the clock's constant by hand halved its holds and waits too,
 and read 29.6 s and 14–15 MB.)
 
+`camera-unchanged.mjs <before-root> <after-root>` renders each saved-take
+fixture (`packages/compositor/test/fixtures/camera-decisions-takes.ts`, from
+the script's own checkout) with each root's built runner, on the same frames,
+and compares every decoded frame's ffmpeg framemd5: one line per take, `same`
+or the first frame that differs with both md5s, then `summary:`. It exits 1
+when a take differs or a render fails. Before comparing it checks that each
+take, its pan-or-return flipped, renders other frames. The before root is
+usually `git worktree add --detach <dir> origin/main`, installed and built.
+Same machine only: the Mac and Linux encode differently.
+
 ## Export cost
 
 Three scripts for where an export's time goes, all headless, all against a

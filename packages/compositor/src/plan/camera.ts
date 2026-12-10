@@ -294,7 +294,8 @@ export interface ZoomLowered {
   cap: number | null;
 }
 
-interface Seed extends CameraKey {
+/** A zoom as `solveCamera` places it. Exported for `ArrivesRule`. */
+export interface Seed extends CameraKey {
   id: string;
   /** A zoom's push-in, as opposed to the opening full-frame key. A zoom a
    *  `cover` fit narrowed all the way to 1 is still a zoom: it pans the crop
@@ -320,7 +321,7 @@ interface Seed extends CameraKey {
    */
   actionMs: number;
   /** The zoom's step's marker in source time, where the author's removed
-   *  pieces are resolved (`decidedArrives`). 0 on the opening key. */
+   *  pieces are resolved (`edited`). 0 on the opening key. */
   sourceMs: number;
   /**
    * The move's length before any earlier act shortened it (`actEnds` in
@@ -379,31 +380,31 @@ export function solveCamera(
   /**
    * The steps an authored gap follows (`edits.gaps[].afterActionId`).
    * Across one, as across any of the timeline's `cuts`, the author moved the
-   * beats a recorded `arrives` was decided on, so `decided` asks again
-   * (`decidedArrives`). The keys of a take with final records never read
-   * it: they draw the record.
+   * beats a recorded `arrives` was decided on, so `decided` asks again.
+   * The keys never read it: they draw the record.
    */
   gapAfterActionIds: readonly string[] = [],
   /**
-   * The take's records are final (`SceneDocument.arrivesFinal`, written by
-   * `decideCamera`): the keys draw each zoom's `arrives` as recorded. False
-   * for a take saved before 2026-11-28 (a held one, before 2026-11-29), a
-   * real-time take with no beat plan, and one whose check threw at
-   * assembly: the keys draw `decidedArrives`, the rule its records were
-   * drawn by when it was saved, so its video does not change.
+   * The rule `decided` is asked of (`legacyArrives`, passed by
+   * `resolvePlan`). Null: `decided` is empty, which reads as "nothing to
+   * decide", so only a caller that never reads `decided` (tests) passes
+   * null. The keys never ask it: they draw each zoom's record (`arrivesOf`).
    */
-  arrivesFinal = false,
+  decide: ArrivesRule | null = null,
 ): {
   keys: CameraKey[];
   segments: CameraSegment[];
   /**
    * Pan or return for each zoom with a zoom before it, by zoom id, as this
-   * take's timing decides it (`decidedArrives`). What the keys draw only
-   * when the records are not final. `decideCamera` writes it into the take,
-   * once, where the take records the choice and where the author moves the
-   * beats.
+   * take's timing decides it (`decide`). Never what the keys draw.
+   * `decideCamera` writes it into the take, once, where the take records
+   * the choice and where the author moves the beats.
    */
   decided: Map<string, "pan" | "return">;
+  /** The zooms with a zoom before them that carry no record, by id: each
+   *  drawn as a return (`arrivesOf`). `resolvePlan` reads it to record
+   *  them before it draws; anything left after that is a bug, said. */
+  unrecorded: string[];
   /** The zooms whose arrival an authored gap or a removed piece lies
    *  across (`edited`), by id: the pairs `decided` asks the clock for. */
   edited: Set<string>;
@@ -503,25 +504,22 @@ export function solveCamera(
   // inside a run (the zoom before it holds until the camera pans straight
   // on) waits for the act alone: the author traded the settle for flow there
   // (spec 2026-10-22, pacing "C"), and the walk adds no room to pay for it.
-  // Pan or return is `insertNeutralKeys`' own decision, holds included, so
-  // it is asked here of the same seeds with the same `heldUntilOf`.
+  // Pan or return is the record `insertNeutralKeys` draws (`arrivesOf`),
+  // read here of the same seeds.
   seeds.sort((a, b) => a.outputTimeMs - b.outputTimeMs);
-  const drawnOf = (seed: Seed, before: Seed): "pan" | "return" =>
-    arrivesFinal
-      ? arrivesOf(seed, before, holds, timings)
-      : decidedArrives(seed, before, holds, edited, timings);
   const decided = new Map<string, "pan" | "return">();
   const editedIds = new Set<string>();
+  const unrecorded: string[] = [];
   for (const [i, seed] of seeds.entries()) {
     const before = seeds[i - 1];
     if (before !== undefined) {
-      decided.set(
-        seed.id,
-        decidedArrives(seed, before, holds, edited, timings),
-      );
+      if (decide !== null) {
+        decided.set(seed.id, decide(seed, before, holds, edited, timings));
+      }
       if (edited(before, seed)) editedIds.add(seed.id);
+      if (seed.arrives === null) unrecorded.push(seed.id);
     }
-    const pans = before !== undefined && drawnOf(seed, before) === "pan";
+    const pans = before !== undefined && arrivesOf(seed) === "pan";
     const notBeforeMs =
       (actEndOf.get(seed) ?? Number.NEGATIVE_INFINITY) +
       (pans ? 0 : CAMERA_DEFAULTS.actSettleMs);
@@ -557,10 +555,9 @@ export function solveCamera(
     ].sort((a, b) => a.outputTimeMs - b.outputTimeMs),
     timeline.outputDurationMs,
     timings,
-    drawnOf,
     holds,
   );
-  return { ...drawn, decided, edited: editedIds };
+  return { ...drawn, decided, edited: editedIds, unrecorded };
 }
 
 /**
@@ -587,7 +584,9 @@ export function fitScaleFor(
   return Math.floor(fit * 100) / 100;
 }
 
-/** The keys alone. Every caller that wants the segments too uses `solveCamera`. */
+/** The keys alone. Every caller that wants the segments too uses
+ *  `solveCamera`. Drops `unrecorded`, so a zoom with no record is drawn as a
+ *  return unsaid: tests only; product code draws through `resolvePlan`. */
 export function solveCameraKeys(
   intents: CameraIntent[],
   rectOf: (anchorId: string, actionId: string) => Rect | null,
@@ -702,64 +701,31 @@ export function returnsBetween(
   );
 }
 
-/** `returnsBetween` for the move from `before` to `seed`, holds included. */
-function returnFits(
-  seed: Seed,
-  before: Seed,
-  holds: readonly { startMs: number; endMs: number }[],
-  timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-): boolean {
-  return returnsBetween(
-    heldUntilOf(before, seed.actionMs, holds),
-    seed.outputTimeMs,
-    { zoomInMs: seed.plannedTransitionMs, zoomOutMs: timings.zoomOutMs },
-  );
-}
-
 /**
- * Whether the camera pans or returns on its way to `seed` from `before`, as
- * drawn on a take whose records are final (`solveCamera`'s `drawnOf`, the
- * one place both `solveCamera` and `insertNeutralKeys` ask). The record
- * (`seed.arrives`) is drawn and never decided over, so a record that leaves
- * no room for a return draws a return squeezed into the gap it has; its fit
+ * Whether the camera pans or returns on its way to `seed`, as drawn: the
+ * record (`seed.arrives`), never decided over, so a record that leaves no
+ * room for a return draws a return squeezed into the gap it has; its fit
  * is checked where it is written (`decideCamera`). A zoom with no record
- * asks `returnsBetween`.
+ * here is an invariant broken (`resolvePlan` records every missing one
+ * before it draws), drawn as a return and named in `solveCamera`'s
+ * `unrecorded`, never decided by the clock.
  */
-function arrivesOf(
-  seed: Seed,
-  before: Seed,
-  holds: readonly { startMs: number; endMs: number }[],
-  timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-): "pan" | "return" {
-  return (
-    seed.arrives ??
-    (returnFits(seed, before, holds, timings) ? "return" : "pan")
-  );
+function arrivesOf(seed: Seed): "pan" | "return" {
+  return seed.arrives ?? "return";
 }
 
 /**
- * The choice `decideCamera` records for `seed`, and what a take saved before
- * 2026-11-28 is drawn with, unchanged: the record where the author
- * has not moved the beats it was decided on (`edited`), and where it fits —
- * a recorded return the gap has no room for is a pan (`insertNeutralKeys`'
- * `latestMs >= earliestMs`, the same inequality), as the clock would have
- * it, rather than a pull-out through the click. The walk plans every return
- * it records with a margin (`PAN_MARGIN_MS` in run-core's room.ts), so this
- * is its check on the take's own timing. Otherwise `returnsBetween` asks.
+ * A rule that decides pan or return for `seed` from `before`, for
+ * `solveCamera`'s `decided` (`legacyArrives` in `camera-legacy.ts`). Passed
+ * in, so the draw path never imports one.
  */
-function decidedArrives(
+export type ArrivesRule = (
   seed: Seed,
   before: Seed,
   holds: readonly { startMs: number; endMs: number }[],
   edited: (before: Seed, seed: Seed) => boolean,
   timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-): "pan" | "return" {
-  const fits = returnFits(seed, before, holds, timings);
-  if (seed.arrives !== null && !edited(before, seed)) {
-    return seed.arrives === "return" && !fits ? "pan" : seed.arrives;
-  }
-  return fits ? "return" : "pan";
-}
+) => "pan" | "return";
 
 /**
  * Where the pull-out of a zoom with no zoom after it lands, unless the
@@ -797,8 +763,6 @@ function insertNeutralKeys(
   seeds: Seed[],
   outputDurationMs: number,
   timings: MotionTimings,
-  /** Pan or return from the zoom before, as drawn (`solveCamera`'s). */
-  drawnOf: (seed: Seed, before: Seed) => "pan" | "return",
   holds: readonly { startMs: number; endMs: number }[] = [],
 ): { keys: CameraKey[]; segments: CameraSegment[] } {
   const { neutral } = CAMERA_DEFAULTS;
@@ -899,7 +863,7 @@ function insertNeutralKeys(
     // the opening key is a zoom, stamped `zoomInMs` by `solveCamera`.
     const latestMs =
       next.outputTimeMs - next.plannedTransitionMs - neutral.minPlateauMs;
-    if (drawnOf(next, seed) === "pan") {
+    if (arrivesOf(next) === "pan") {
       // No room to return: the camera pans straight to the next beat. That
       // pan is the next key's move, and it used to keep the push-in's
       // `zoomInMs` — 1300ms at the default smoothness — so on two clicks a

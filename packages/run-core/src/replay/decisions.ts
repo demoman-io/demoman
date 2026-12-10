@@ -62,6 +62,11 @@ export interface DecisionStep {
 }
 
 export interface DecisionRecord {
+  /** The stamp as written; null on a take saved before it. Every take
+   *  assembled since is stamped, and a record is made from one that was just
+   *  run, so reading the field is enough here (`cameraRulesOf` would need a
+   *  bundle this door is not given). */
+  cameraRules: "clock" | "beats" | null;
   arrivesFinal: boolean;
   tailMs: number | null;
   zoomDefault: { scale: number; stillScale: number } | null;
@@ -134,6 +139,7 @@ export function decisionRecord(
   });
   const dialogs = report.dialogs ?? [];
   return {
+    cameraRules: scene.cameraRules ?? null,
     arrivesFinal: scene.arrivesFinal === true,
     tailMs: scene.pacing?.tailMs ?? null,
     zoomDefault: scene.zoomDefault ?? null,
@@ -225,6 +231,7 @@ export function decisionDifferences(
     if (json(a) !== json(b))
       lines.push(`${name} reference=${json(a)} this run=${json(b)}`);
   };
+  top("cameraRules", reference.cameraRules, run.cameraRules);
   top("arrivesFinal", reference.arrivesFinal, run.arrivesFinal);
   top("tailMs", reference.tailMs, run.tailMs);
   top("zoomDefault", reference.zoomDefault, run.zoomDefault);

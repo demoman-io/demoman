@@ -12,6 +12,7 @@ const facts = {
   unavailableSpans: [{ ref: "span-7", reason: "could not decode" }],
   loweredZooms: [],
   clampedRanges: [],
+  cameraUnrecorded: [],
 };
 const renderScene = vi.hoisted(() => vi.fn());
 const renderStills = vi.hoisted(() => vi.fn());
