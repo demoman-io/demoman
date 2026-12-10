@@ -123,7 +123,12 @@ describe("editor main — the hover check after a retirement that preserves both
     // unconditionally while leaving the bundle and the action-id shape both
     // unchanged — the exact gap the gate's bundle+id-shape keys do not
     // cover on their own.
+    // Once the rename has landed: a put is counted before its answer, and
+    // the button is enabled only by the render after it.
     const undoButton = document.getElementById("undo") as HTMLButtonElement;
+    await vi.waitFor(() => {
+      if (undoButton.disabled) throw new Error("nothing to undo yet");
+    });
     undoButton.click();
     await vi.waitFor(() => {
       if (putCount < 2) throw new Error("undo has not persisted yet");

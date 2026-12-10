@@ -17,9 +17,8 @@ import { editorDom } from "../helpers/editor-dom";
  * Production changes that redden it, made and watched go red:
  * - drop the `await session.settled()` from `startExport`: the export posts
  *   while the write is pending, naming "r-open";
- * - drop the `if (!sceneRevisionRead)` guard in `loadScene`: the write
- *   carries "r-other", the revision of another window's write that
- *   `persist()`'s re-read saw, and would overwrite it (Review Focus 1).
+ * - name anything but `session.revision()` in `startExport`: the export
+ *   names the revision from before the edit, not "r-after-edit".
  *
  * The second block boots the same page with no frames on a platform that
  * answers the re-film line (the studio's `nav.rerun`), and asserts no
@@ -88,14 +87,16 @@ vi.mock("#platform", async (importOriginal) => {
       },
     },
     scenes: {
-      // The open reads "r-open"; every read after it sees another window's
-      // write, "r-other" — which `persist()` re-reads before each save.
+      self: { page: "unknown" },
+      // The open reads "r-open"; every read after it would see another
+      // window's write, "r-other". The session saves without reading first.
       get: async () => {
         seen.gets += 1;
         return {
           scene: scene(),
           revision: seen.gets === 1 ? "r-open" : "r-other",
           notes: [],
+          writtenBy: null,
         };
       },
       put: (_doc, revision) => {
@@ -268,11 +269,9 @@ describe("editor main — Export waits for the edit being written", () => {
     await vi.waitFor(() => {
       if (seen.releasePut === null) throw new Error("no scene write yet");
     });
-    // Premise: the save re-read the take first, and that read saw another
-    // window's revision.
-    expect(seen.gets).toBeGreaterThanOrEqual(2);
-    // The write carried the revision the page opened on, not that one: the
-    // studio then refuses it (409) rather than letting it overwrite.
+    // The write carried the revision the page opened on, with no read
+    // before it: a later window's write is the studio's 409 to refuse.
+    expect(seen.gets).toBe(1);
     expect(seen.puts).toEqual([{ revision: "r-open" }]);
     // The selection holds the rail; clearing it brings Export back.
     press("Escape");

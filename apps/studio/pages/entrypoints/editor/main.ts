@@ -35,7 +35,7 @@ import type {
   ExportQualityChoice,
   VideoSummary,
 } from "@demoman/studio-protocol";
-import { createPlatform } from "#platform";
+import { createPlatform, StudioError } from "#platform";
 import {
   decodeLogo,
   type LogoSource,
@@ -149,8 +149,10 @@ import {
   type Viewport,
   zoomAt,
 } from "../../src/editor/viewport";
+import { writerWords } from "../../src/editor/writer-words";
 import type {
   ExportEvent,
+  FolderListing,
   OutputRow,
   RemoveReply,
   RevealTarget,
@@ -195,16 +197,18 @@ import {
   renderStageBar,
   renderTakeNotes,
   renderTransport,
+  renderUpdateNotice,
   revealNewErrors,
 } from "./view";
 
 /** Everything outside this page — the background, the stores, downloads,
  *  the other pages — reached through one module (spec 2026-10-15 §5). */
-const platform = createPlatform();
+const platform = createPlatform({ writer: "editor" });
 
 // Every `SessionSnapshot`-changing call below returns a promise that CAN
-// reject: `dispatch()` catches a failed persist internally and surfaces it
-// through `snapshot().error`, but a synchronous throw inside the reducer, or
+// reject: the session's commit loop catches a refused or failed save (and
+// the re-reads a rebase makes) and surfaces it through `snapshot().error`,
+// but a synchronous throw inside the reducer, or
 // a rejection from a dependency it does not itself wrap (a bundle re-read, a
 // background round-trip), is not caught there and would otherwise reach the
 // page as an unhandled rejection — a console error the author sees for no
@@ -266,17 +270,6 @@ const $ = (id: string): HTMLElement => {
   return node;
 };
 
-/**
- * The take's revision as this page read it at open, then as each of its own
- * writes left it: the studio's `If-Match`. `persist()` re-reads the scene
- * before every write to merge the fields the store owns, and that re-read
- * must NOT move this — a save would then carry the revision of another
- * window's write and quietly overwrite it, which is the race the studio's
- * 409 `changedElsewhere` exists to refuse (Review Focus 1).
- */
-let sceneRevision: string | null = null;
-let sceneRevisionRead = false;
-
 const session = createSession({
   sceneId,
   // The hints the preview draws with (`refreshDerived`), so an edit that
@@ -286,25 +279,33 @@ const session = createSession({
     hintsForEdit(session.snapshot(), hintsDetected, () => motionHints),
   loadScene: async (id) => {
     // A failed read rejects with its reason, and a take that is not stored
-    // reads back null. Both end in `reportLoadFailure`; the reason is what
-    // tells them apart there.
+    // reads back null. At open both end in `reportLoadFailure`.
     const got = await platform.scenes.get(id);
-    if (got === null) throw new Error(`no scene "${id}"`);
+    if (got === null) return null;
     // What reading the take took away, from the first read only: a save
     // writes the migrated document, so a later read has nothing to say.
     takeNotes ??= got.notes;
-    if (!sceneRevisionRead) {
-      sceneRevision = got.revision;
-      sceneRevisionRead = true;
-    }
-    return got.scene;
+    return {
+      scene: got.scene,
+      revision: got.revision,
+      writer: writerWords(got.writtenBy, platform.scenes.self),
+    };
   },
-  saveScene: async (scene) => {
-    // Rejects with the store's sentence on a refused write — which is what
-    // keeps `session`'s whole revert-and-surface path reachable for the
-    // likeliest failure there is, the store declining to take the scene.
-    const saved = await platform.scenes.put(scene, sceneRevision);
-    sceneRevision = saved.revision;
+  saveScene: async (scene, revision) => {
+    // The studio's 409 for a revision it no longer holds is an answer the
+    // session rebases on; every other refusal rejects with its sentence.
+    try {
+      return { saved: (await platform.scenes.put(scene, revision)).revision };
+    } catch (error) {
+      if (
+        error instanceof StudioError &&
+        error.status === 409 &&
+        error.reason === "changedElsewhere"
+      ) {
+        return { changedElsewhere: true };
+      }
+      throw error;
+    }
   },
   bundles: {
     active: (id) => bundles.active(id),
@@ -341,7 +342,7 @@ function dispatch(command: EditCommand): Promise<void> {
  *
  * The SCENE is what says whether something succeeded, not the promise and not
  * the error field alone. `session.dispatch` resolves normally for a command
- * the reducer rejects, and for one whose persist failed; an undo with
+ * the reducer rejects, and for one whose commit loop ended unsaved; an undo with
  * nothing to undo returns without touching anything at all. Every one of
  * those leaves the document exactly as it was, and none of them is a command
  * the author should read as having retired their last refusal.
@@ -674,15 +675,109 @@ let resizeSettle: ReturnType<typeof setTimeout> | null = null;
 let pointerHeld = false;
 /** A settle recomposed in place of a render mid-drag; any render pays it. */
 let renderOwed = false;
+/** Owes a render to the release. Said on the body while it waits, for a
+ *  test to see the hold happen (as `#timeline`'s `data-render-held`). */
+function oweRender(): void {
+  renderOwed = true;
+  document.body.setAttribute("data-render-owed", "");
+}
+/**
+ * A change made elsewhere arrived while a pointer was down: its reload runs
+ * on the release (spec 2026-11-28 second writer, §4). A flag, not a timer,
+ * so any number of events in one gesture is one reload. The release's own
+ * commit (a slider's `change`, the timeline's dispatch) goes on the
+ * session's lane too, so either order is right: a commit queued first is
+ * rebased on its 409, one queued after reads the new scene.
+ */
+let reloadOwed = false;
+/**
+ * A primary-button press is down, so a reload waits for its release. Not
+ * `pointerHeld`: a secondary press opens a context menu, which on macOS eats
+ * the release, and a hold armed by it would wait for a release that never
+ * comes. The menu's own `contextmenu` (a Control-click's too) lets it go.
+ */
+let reloadHeld = false;
+/**
+ * The inspector's typed fields whose commit is their `change` (a pause, a
+ * mask's note, a Background colour box). A render while one holds text it
+ * has not committed leaves the inspector as it is and owes it to the focus
+ * leaving or the `change`: rebuilt, the field would go with what the author
+ * typed and no `change` would follow (spec 2026-11-28 second writer, §4).
+ * Not the shortcuts search, which keeps its own query and focus, nor a
+ * slider, which holds no half-typed value.
+ */
+const TYPED_IN_INSPECTOR =
+  "#inspector [data-gap], #inspector [data-mask-note], #inspector [data-colour-text]";
+let inspectorOwed = false;
+/** The field whose last `change` holds its text: typing in it again (an
+ *  `input`) makes the text uncommitted once more. A colour box that refused
+ *  its text (`aria-invalid`) still holds it, with the reason beside it. */
+let committedField: EventTarget | null = null;
+const typingInInspector = (): boolean => {
+  const field = document.activeElement;
+  return (
+    field?.matches(TYPED_IN_INSPECTOR) === true &&
+    (field !== committedField || field.getAttribute("aria-invalid") === "true")
+  );
+};
+$("inspector").addEventListener(
+  "change",
+  (event) => {
+    // The render that pays the hold is the commit's own: the session emits
+    // for a write that lands, one refused and one that changes nothing.
+    committedField = event.target;
+  },
+  true,
+);
+$("inspector").addEventListener(
+  "input",
+  (event) => {
+    if (event.target === committedField) committedField = null;
+  },
+  true,
+);
+// A task later, so `activeElement` has settled on where the focus went
+// (the field's `change` has already fired). Held like any render while a
+// press is down: a press elsewhere blurs the field on its way down, and a
+// rebuild then would replace the button or handle under it.
+$("inspector").addEventListener("focusout", () => {
+  setTimeout(() => {
+    if (inspectorOwed && !typingInInspector()) renderUnlessHeld();
+  }, 0);
+});
+/** The folder watch's event: read the take again now, or on the release. */
+function reloadSoon(): void {
+  if (reloadHeld) reloadOwed = true;
+  else void session.reload();
+}
+/** The press is over: run the reload it held, if one arrived. */
+function releaseReload(): void {
+  reloadHeld = false;
+  if (!reloadOwed) return;
+  reloadOwed = false;
+  void session.reload();
+}
 document.addEventListener(
   "pointerdown",
-  () => {
+  (event) => {
     pointerHeld = true;
+    if (event.button === 0) reloadHeld = true;
+  },
+  true,
+);
+window.addEventListener(
+  "contextmenu",
+  () => {
+    releaseReload();
+    // A Control-click's menu takes its release too: pay what the press
+    // held (`renderUnlessHeld`).
+    if (renderOwed) render(session.snapshot());
   },
   true,
 );
 const pointerReleased = (): void => {
   pointerHeld = false;
+  releaseReload();
   // A Blur drag released with no `change` (dragged back to where it began)
   // commits nothing, so nothing redraws it: recompose, and the preview
   // leaves the drag's small raster for the full one (`previewWallpaper`).
@@ -724,6 +819,12 @@ window.addEventListener("pointercancel", pointerReleased, true);
  * frame at 100% — leaves it on the floor, where it stays reachable while
  * the picture pans beneath it.
  *
+ * `--bar-drop` is the same gap at the TOP edge, for the update notice's
+ * pill (`#stage [data-update-notice]`), which hangs 12px below the
+ * picture's top the way the row sits 12px above its bottom: into a
+ * letterboxed picture, or 12px under the stage's top over an overflowing
+ * one.
+ *
  * BOTH boxes are observed, and that is not belt and braces: at 100% the
  * frame's size is pinned to `--frame-px`, so resizing the window changes
  * the stage without changing the frame, and an observer on the frame alone
@@ -741,6 +842,10 @@ const stageFrameBox = new ResizeObserver(() => {
   stage.style.setProperty(
     "--bar-lift",
     `${Math.max(0, box.bottom - frame.bottom)}px`,
+  );
+  stage.style.setProperty(
+    "--bar-drop",
+    `${Math.max(0, frame.top - box.top)}px`,
   );
   // A parked preview is composed at the painted box's DEVICE pixels, so a
   // window resize, a panel toggle or a zoom switch changes how tall that
@@ -773,7 +878,7 @@ const stageFrameBox = new ResizeObserver(() => {
       // (`pointerHeld`), and the render it skips is owed to the release.
       if (pointerHeld && (brandingPreview !== null || cursorPreview !== null)) {
         recomposeForPreview();
-        renderOwed = true;
+        oweRender();
       } else {
         render(session.snapshot());
       }
@@ -2321,6 +2426,7 @@ function removedPiecesLine(plan: ResolvedPlan | null): string {
 
 function render(snapshot: SessionSnapshot): void {
   renderOwed = false;
+  document.body.removeAttribute("data-render-owed");
   // A render rebuilds the Cursor panel, and with it the `<input type="range">`
   // a drag is riding — Blink's implicit pointer capture goes with the old
   // element, so the gesture is over whether or not it meant to be and no
@@ -2353,7 +2459,11 @@ function render(snapshot: SessionSnapshot): void {
   // field's placeholder, so the header is never blank and the field never
   // pretends that label is a name somebody gave it.
   const nameField = $("name") as HTMLInputElement;
-  nameField.value = snapshot.scene.meta.name;
+  // Not while the author is typing in it: a reload of another writer's
+  // change would erase a half-typed name. The rename commits on `change`.
+  if (document.activeElement !== nameField) {
+    nameField.value = snapshot.scene.meta.name;
+  }
   nameField.placeholder = sceneLabel(snapshot.scene.meta);
   ($("undo") as HTMLButtonElement).disabled = !snapshot.canUndo;
   ($("redo") as HTMLButtonElement).disabled = !snapshot.canRedo;
@@ -2378,7 +2488,39 @@ function render(snapshot: SessionSnapshot): void {
     openError: loadError,
     deleteError,
     navigationError,
+    unwatched:
+      unwatched === null
+        ? null
+        : `Changes made elsewhere won't show here until your next edit: ${unperiod(unwatched)}.`,
+    newerCheck:
+      newerCheckFailed === null
+        ? null
+        : `Couldn't check for a newer video of this flow: ${unperiod(newerCheckFailed)}.`,
     runsRoute: runsRouteOf(snapshot),
+  });
+  const shownNewer =
+    newer === null || dismissedNewer.has(newer.takeId) ? null : newer;
+  renderUpdateNotice($("stage"), $("update-notice-said"), {
+    lines: snapshot.notice === null ? [] : [snapshot.notice],
+    newer:
+      shownNewer === null
+        ? null
+        : {
+            takeId: shownNewer.takeId,
+            onOpen: () =>
+              leaveAfterOwedWrites(() =>
+                leaveFor("newer video", () =>
+                  platform.nav.editor(shownNewer.takeId),
+                ),
+              ),
+          },
+    // One button closes the pill, so it hides both lines: the session
+    // retires the update line, and this newer take stays hidden.
+    onDismiss: () => {
+      if (shownNewer !== null) dismissedNewer.add(shownNewer.takeId);
+      session.clearNotice();
+      render(session.snapshot());
+    },
   });
   const model = buildLaneModel({
     scene: snapshot.scene,
@@ -2561,97 +2703,109 @@ function render(snapshot: SessionSnapshot): void {
   const typingInShortcuts =
     document.activeElement?.matches("[data-shortcuts-search]") === true;
 
-  renderInspector(
-    $("inspector"),
-    {
-      selection,
-      view,
-      model,
-      scene: snapshot.scene,
-      hoverReport: snapshot.hoverReport,
-      viewport: snapshot.scene.meta.capture.viewport,
-      rail,
-      sections,
-      // From the plan the preview was composed from, so the panel names the
-      // edits the picture on screen is actually missing.
-      attachedToCuts: resolved?.plan.attachedToCuts ?? [],
-    },
-    {
-      onClose: closePanel,
-      // Through the same resolver the pace drag uses, so a pause typed as a
-      // negative — which `input[type=number] min="0"` does not stop — is
-      // refused by name in the line under the timeline, rather than reaching
-      // `SceneDocumentSchema.parse` and coming back to the author as a Zod
-      // path for their own typo.
-      onGap: (actionId, durationMs) =>
-        applyGesture(resolveGap(view, actionId, durationMs)),
-      // Not `setGap(…, 0)`. Absence restores the RECORDED pace; zero authors
-      // a zero-length pause. Collapsing the two would take "play it back the
-      // way I recorded it" out of the author's reach entirely.
-      onGapClear: (actionId) =>
-        dispatch({ kind: "clearGap", afterActionId: actionId }),
-      onKeepHover: keepHover,
-      // `addZoom`, element target, offset 0 — the step's own instant, no
-      // camera intent about where it should aim beyond "here".
-      onZoomOnStep: (actionId) => {
-        const beat = view.beats.find((b) => b.actionId === actionId);
-        if (!beat?.anchorId) return;
-        // The scene BEFORE the dispatch, not just "no id yet": a refused
-        // dispatch (a reducer or store refusal) leaves the
-        // scene — and its camera array — exactly as it was, and `.at(-1)`
-        // on that unchanged array is whatever zoom was already last, not
-        // the one this click asked for. Selecting it would silently steal
-        // the selection onto an unrelated zoom while the failure band says
-        // why nothing was added; comparing against the id set from before
-        // the call is what tells "nothing new" from "the new one".
-        const before = new Set(
-          session.snapshot().scene.camera.map((c) => c.id),
-        );
-        void dispatch({
-          kind: "addZoom",
-          marker: { actionId, offsetMs: 0 },
-          target: { kind: "element", anchorId: beat.anchorId },
-          scale: addedZoomScale(session.snapshot().scene),
-        }).then(() => {
-          const added = session
-            .snapshot()
-            .scene.camera.find((c) => !before.has(c.id));
-          if (added) {
-            setSelection({ kind: "zoom", id: added.id });
-            render(session.snapshot());
-          }
-          // Nothing new: leave the selection as it was. The failure band
-          // already says why (or a rejected reducer left the scene
-          // untouched with no error at all — either way there is no new
-          // zoom to point the selection at).
-        });
-      },
-      onZoomScale: (id, scale) => dispatch({ kind: "setZoomScale", id, scale }),
-      onRemoveZoom: (id) => removeSelected({ kind: "removeZoom", id }),
-      onMaskNote: (id, note) => dispatch({ kind: "setMaskNote", id, note }),
-      onRemoveMask: (id) => removeSelected({ kind: "removeMask", id }),
-    },
-  );
-  const shortcutsBox = document.querySelector<HTMLElement>(
-    "#inspector [data-panel-shortcuts]",
-  );
-  if (shortcutsBox !== null) {
-    renderShortcuts(
-      shortcutsBox,
+  // Not while the author is typing in one of its fields that commits on
+  // `change` (`TYPED_IN_INSPECTOR`): the rebuild would drop the field with
+  // its half-typed text, and its `change` would never fire. Owed to the
+  // focus leaving it or to its `change` (`inspectorOwed`).
+  inspectorOwed = typingInInspector();
+  if (!inspectorOwed) {
+    renderInspector(
+      $("inspector"),
       {
-        mac: isMacPlatform(navigator.userAgent),
-        query: shortcutsQuery,
-        focus: panelOpen && (focusShortcutsSearch || typingInShortcuts),
+        selection,
+        view,
+        model,
+        scene: snapshot.scene,
+        hoverReport: snapshot.hoverReport,
+        viewport: snapshot.scene.meta.capture.viewport,
+        rail,
+        sections,
+        // From the plan the preview was composed from, so the panel names the
+        // edits the picture on screen is actually missing.
+        attachedToCuts: resolved?.plan.attachedToCuts ?? [],
       },
       {
         onClose: closePanel,
-        onQuery: (query) => {
-          shortcutsQuery = query;
+        // Through the same resolver the pace drag uses, so a pause typed as a
+        // negative — which `input[type=number] min="0"` does not stop — is
+        // refused by name in the line under the timeline, rather than reaching
+        // `SceneDocumentSchema.parse` and coming back to the author as a Zod
+        // path for their own typo.
+        // The view of the latest render, not this one's: a render held for
+        // a typed field (`inspectorOwed`) leaves these handlers in place.
+        onGap: (actionId, durationMs) =>
+          applyGesture(resolveGap(lastView ?? view, actionId, durationMs)),
+        // Not `setGap(…, 0)`. Absence restores the RECORDED pace; zero authors
+        // a zero-length pause. Collapsing the two would take "play it back the
+        // way I recorded it" out of the author's reach entirely.
+        onGapClear: (actionId) =>
+          dispatch({ kind: "clearGap", afterActionId: actionId }),
+        onKeepHover: keepHover,
+        // `addZoom`, element target, offset 0 — the step's own instant, no
+        // camera intent about where it should aim beyond "here".
+        onZoomOnStep: (actionId) => {
+          const beat = (lastView ?? view).beats.find(
+            (b) => b.actionId === actionId,
+          );
+          if (!beat?.anchorId) return;
+          // The scene BEFORE the dispatch, not just "no id yet": a refused
+          // dispatch (a reducer or store refusal) leaves the
+          // scene — and its camera array — exactly as it was, and `.at(-1)`
+          // on that unchanged array is whatever zoom was already last, not
+          // the one this click asked for. Selecting it would silently steal
+          // the selection onto an unrelated zoom while the failure band says
+          // why nothing was added; comparing against the id set from before
+          // the call is what tells "nothing new" from "the new one".
+          const before = new Set(
+            session.snapshot().scene.camera.map((c) => c.id),
+          );
+          void dispatch({
+            kind: "addZoom",
+            marker: { actionId, offsetMs: 0 },
+            target: { kind: "element", anchorId: beat.anchorId },
+            scale: addedZoomScale(session.snapshot().scene),
+          }).then(() => {
+            const added = session
+              .snapshot()
+              .scene.camera.find((c) => !before.has(c.id));
+            if (added) {
+              setSelection({ kind: "zoom", id: added.id });
+              render(session.snapshot());
+            }
+            // Nothing new: leave the selection as it was. The failure band
+            // already says why (or a rejected reducer left the scene
+            // untouched with no error at all — either way there is no new
+            // zoom to point the selection at).
+          });
         },
+        onZoomScale: (id, scale) =>
+          dispatch({ kind: "setZoomScale", id, scale }),
+        onRemoveZoom: (id) => removeSelected({ kind: "removeZoom", id }),
+        onMaskNote: (id, note) => dispatch({ kind: "setMaskNote", id, note }),
+        onRemoveMask: (id) => removeSelected({ kind: "removeMask", id }),
       },
     );
+    const shortcutsBox = document.querySelector<HTMLElement>(
+      "#inspector [data-panel-shortcuts]",
+    );
+    if (shortcutsBox !== null) {
+      renderShortcuts(
+        shortcutsBox,
+        {
+          mac: isMacPlatform(navigator.userAgent),
+          query: shortcutsQuery,
+          focus: panelOpen && (focusShortcutsSearch || typingInShortcuts),
+        },
+        {
+          onClose: closePanel,
+          onQuery: (query) => {
+            shortcutsQuery = query;
+          },
+        },
+      );
+    }
+    focusShortcutsSearch = false;
   }
-  focusShortcutsSearch = false;
 
   renderStageOverlay(
     $("stage-overlay"),
@@ -2710,7 +2864,9 @@ function render(snapshot: SessionSnapshot): void {
   };
 
   const brandingPanel = demoPanel("branding");
-  if (brandingPanel) {
+  // Held with the inspector (`inspectorOwed`): its colour boxes are typed
+  // fields too, and this rebuild would replace the one under the typing.
+  if (brandingPanel && !inspectorOwed) {
     renderBranding(
       brandingPanel,
       {
@@ -3201,7 +3357,6 @@ async function startExport(
   only: readonly FileType[] = fileTypes,
 ): Promise<void> {
   revealError = null;
-  const scene = session.snapshot().scene;
   exportFlow = pressedExport(only);
   render(session.snapshot());
   let started = 0;
@@ -3214,11 +3369,16 @@ async function startExport(
     // with the studio's own sentence below.
     await session.settled();
     const quality = qualityNow();
+    // Read once, together and after the wait: a reload between two files'
+    // starts would export them from two revisions, and one in the wait would
+    // pair the aspect of one scene with the revision of another.
+    const revision = session.revision();
+    const { scene } = session.snapshot();
     for (const fileType of only) {
       await platform.exports.start(sceneId, {
         fileType,
         aspect: scene.canvas.aspect,
-        revision: sceneRevision,
+        revision,
         // What the panel shows, so the file is the size it named even if the
         // setting changes before the job runs. Unread, nothing: the studio
         // reads Settings and says why it could not. Only an MP4 has one.
@@ -3348,14 +3508,58 @@ function repoState(): RepoState | null {
 /** Listing reads asked so far: a read that a newer one overtook is
  *  dropped, so an older answer cannot paint over a newer one. */
 let repoReads = 0;
+/** Why the folder watch cannot say this take changed elsewhere, from the
+ *  last listing read; null while it can (spec §4, "When nothing can be
+ *  heard"). */
+let unwatched: string | null = null;
+/** The flow's newest complete video, when it is another take newer
+ *  than this one (spec §9), from the last listing read. The server decides
+ *  which is newest (`VideoSummary.current`); this page only compares. */
+let newer: { takeId: string } | null = null;
+/** Why the last listing read failed, or null once one succeeds. */
+let newerCheckFailed: string | null = null;
+/** Newer takes the author dismissed, by id: a still newer one shows again. */
+const dismissedNewer = new Set<string>();
+
+/** A render mid-press rebuilds the panel under the pointer (a Cursor
+ *  slider's input among them) and ends its drag: the release pays it
+ *  (`pointerReleased`). Held on a primary press only (`reloadHeld`, and
+ *  for its reason): a secondary one's release may never come. */
+function renderUnlessHeld(): void {
+  if (reloadHeld) oweRender();
+  else render(session.snapshot());
+}
 
 async function refreshRepo(): Promise<void> {
   if (platform.folder === undefined) return;
   const n = ++repoReads;
-  const listing = await platform.folder.read();
+  let listing: FolderListing;
+  try {
+    listing = await platform.folder.read();
+  } catch (error) {
+    // Said on the page as well as logged (by the caller's catch); the last
+    // answer stands, Add to repo included.
+    if (n === repoReads) {
+      newerCheckFailed = messageOf(error);
+      if (loaded) renderUnlessHeld();
+    }
+    throw error;
+  }
   if (n !== repoReads) return;
-  const id = listing.videoOf[sceneId]?.videoId;
+  newerCheckFailed = null;
+  unwatched = listing.unwatched;
+  const own = listing.videoOf[sceneId];
+  const id = own?.videoId;
   const video = listing.videos.find((v) => v.id === id);
+  const current = video?.current ?? null;
+  newer =
+    own !== undefined &&
+    current !== null &&
+    current.takeId !== sceneId &&
+    current.version > own.version &&
+    !current.expired
+      ? { takeId: current.takeId }
+      : null;
   // No answer from the listing offers Add: the sheet checks, as the
   // library's does.
   const next =
@@ -3368,9 +3572,12 @@ async function refreshRepo(): Promise<void> {
     repoNote = null;
   }
   repoFlow = next;
-  if (loaded) render(session.snapshot());
+  if (loaded) renderUnlessHeld();
 }
-platform.folder?.onChange(() => void refreshRepo().catch(reportError));
+platform.folder?.onChange(() => {
+  reloadSoon();
+  void refreshRepo().catch(reportError);
+});
 void refreshRepo().catch(reportError);
 
 const unperiod = (text: string): string => text.replace(/\.$/, "");
@@ -3463,6 +3670,18 @@ platform.nav.onOpen?.((path) =>
   dispatch({
     kind: "rename",
     name: (event.target as HTMLInputElement).value.trim(),
+  });
+});
+// `render` leaves the field alone while it has focus, so once focus leaves
+// nothing else writes it: a name another writer set meanwhile, or a rename
+// that was refused, would stay stale. After any rename this field fired has
+// settled (`change` runs before `blur`), the scene's name goes back in.
+($("name") as HTMLInputElement).addEventListener("blur", (event) => {
+  const field = event.target as HTMLInputElement;
+  void session.settled().then(() => {
+    if (loaded && document.activeElement !== field) {
+      field.value = session.snapshot().scene.meta.name;
+    }
   });
 });
 /** Undo and redo do not go through `dispatch`, so they retire a standing
@@ -3581,27 +3800,16 @@ function openLibrary(
  * keeps the author here, where `#failure` says why — leaving would put them
  * on a page that shows the old value with nothing to explain it.
  *
- * "Failed in the wait" is read off what the session EMITS while it drains,
- * not off a before/after comparison of `error`: two failures can carry the
- * same sentence, and an older error still on the page is one the author has
- * already been shown. Every write emits, and a landed command clears
- * `error`, so the last snapshot emitted in the wait is the verdict on the
- * writes this click waited for — and none at all means none were owed.
+ * "Failed in the wait" is the session's count of refused writes
+ * (`settled()`'s `writeFailed`), not the `error` on screen: a reload in the
+ * wait re-emits an older error the author has already been shown (a
+ * refused undo's, say), which kept every way out doing nothing, and a new
+ * failure can carry the same sentence as an old one.
  */
 function leaveAfterOwedWrites(go: () => void): void {
-  void (async () => {
-    let last: SessionSnapshot | null = null;
-    const stop = session.subscribe((snapshot) => {
-      last = snapshot;
-    });
-    try {
-      await session.settled();
-    } finally {
-      stop();
-    }
-    if ((last as SessionSnapshot | null)?.error != null) return;
-    go();
-  })();
+  void session.settled().then(({ writeFailed }) => {
+    if (!writeFailed) go();
+  });
 }
 
 /**
