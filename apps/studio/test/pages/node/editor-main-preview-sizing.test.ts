@@ -388,6 +388,36 @@ describe("editor main — preview sizing", () => {
   });
 
   /**
+   * A press the author switched away from (Cmd+Tab) releases in another
+   * window, so this page never sees its `pointerup`: the window's blur ends
+   * it. Red if the press stays held after it, and every settle from then on
+   * recomposes only, as if the drag were still going.
+   */
+  it("rebuilds the panels on a settle after the window lost the focus mid-drag", async () => {
+    const slider = await autoPaddingSlider();
+    slider.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    slider.value = "0.15";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    await pump();
+    window.dispatchEvent(new Event("blur"));
+    await pump();
+    // Premise: nothing has rebuilt the panel since the press.
+    expect(document.querySelector("[data-padding]")).toBe(slider);
+    const composed = composeCalls.length;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    paintFrame(1100);
+    fireResize();
+    vi.advanceTimersByTime(1000);
+    await pump();
+    expect(composeCalls.length).toBeGreaterThan(composed);
+    expect(
+      document.querySelector("[data-padding]"),
+      "the settle recomposed only, as if the press were still down",
+    ).not.toBe(slider);
+  });
+
+  /**
    * The other half: a settle that recomposed mid-drag skipped the panels,
    * so the release owes them a render even when it commits nothing. Red if
    * the release leaves the panels as the settle found them.

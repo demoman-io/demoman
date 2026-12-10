@@ -769,10 +769,14 @@ document.addEventListener(
   },
   true,
 );
-/** A press whose release this page may never see: run the reload it held,
- *  and pay the render it owed (`renderUnlessHeld`). */
+/** A press whose release this page may never see: over as a release ends
+ *  it (`pointerReleased`), at once. Runs the reload it held, leaves a
+ *  Blur drag's small raster for the full one (`previewWallpaper`), and pays
+ *  the render it owed (`renderUnlessHeld`). */
 function letGoOfPress(): void {
+  pointerHeld = false;
   releaseReload();
+  if (brandingPreview?.patch.background !== undefined) recomposeForPreview();
   if (renderOwed) render(session.snapshot());
 }
 // A Control-click's menu takes its release too.
