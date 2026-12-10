@@ -12,7 +12,7 @@ import {
   labelOf,
   mayDecideCamera,
 } from "./commands";
-import { entryMayDecideCamera } from "./history";
+import { entryMayDecideCamera, sameValue } from "./history";
 import type { HoverReport } from "./hover-report";
 import type { BundleSource, IdSource } from "./ports";
 import {
@@ -199,6 +199,18 @@ export function createSession(deps: SessionDeps) {
    *  failed while it waited: a sentence equal to one already on screen is
    *  still a new failure. */
   let failedWrites = 0;
+  /**
+   * The last write whose save threw, so its answer is unknown and it may
+   * have landed: the state it ran on, the state it would have made, and
+   * the error it left. A read that brings this window's write of that very
+   * scene back says it did (`adopt`). Not kept for a refusal the store
+   * answered (a 409 run out, a take gone): those did not land.
+   */
+  let unanswered: {
+    from: EditorState;
+    next: EditorState;
+    error: string | null;
+  } | null = null;
   const listeners = new Set<(snapshot: SessionSnapshot) => void>();
 
   /**
@@ -274,8 +286,22 @@ export function createSession(deps: SessionDeps) {
     // the camera from them (`applyCommand`'s bundle). Frames that did not
     // move keep the bundle held (`readFrames`).
     await readFrames();
+    const lost = unanswered;
+    unanswered = null;
     state = { ...state, scene: read.scene, dirty: false, hoverReport: null };
     revision = read.revision;
+    if (
+      lost !== null &&
+      "self" in read.writer &&
+      sameValue(read.scene, lost.next.scene)
+    ) {
+      // The write whose answer was lost had landed: its error is not true,
+      // and its undo entry is the author's. The entry only onto the stacks
+      // it was computed from; nothing has moved them since a refused write.
+      if (state.error === lost.error) state = { ...state, error: null };
+      if (state.past === lost.from.past && state.future === lost.from.future)
+        state = { ...state, past: lost.next.past, future: lost.next.future };
+    }
   };
 
   const framesUnread = (error: unknown): string =>
@@ -351,10 +377,13 @@ export function createSession(deps: SessionDeps) {
           answer = await deps.saveScene(next.scene, revision);
         } catch (error) {
           // Not retried: the store said why, and the state stays as it was.
+          // Its answer may have been lost on the way: kept for `adopt`.
           refuse(messageOf(error));
+          unanswered = { from, next, error: state.error };
           return;
         }
         if ("saved" in answer) {
+          unanswered = null;
           // `setHoverReport` is off the lane: a report changed while the
           // save was out (a hover kept) stands, when this write kept the one
           // before it. Not from null: whether the write would have retired

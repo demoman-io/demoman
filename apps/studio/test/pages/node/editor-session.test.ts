@@ -1284,28 +1284,68 @@ describe("editor session — a second writer", () => {
     expect(session.snapshot().canUndo).toBe(false);
   });
 
-  it("says a save whose answer was lost had landed, on the next reload", async () => {
+  // Red if the write's "not saved" stays beside the notice that it landed,
+  // or if the change that landed has no undo.
+  it("says a save whose answer was lost had landed, on the next reload, and keeps its undo", async () => {
     const s = store();
+    let lose = true;
     const d = s.deps({
       saveScene: vi.fn(async (scene: SceneDocument, rev: string | null) => {
-        await s.save(scene, rev);
-        throw new Error("connection lost");
+        const answer = await s.save(scene, rev);
+        if (lose) throw new Error("connection lost");
+        return answer;
       }),
     });
     const session = createSession(d);
     await session.load();
+    const name = s.stored.meta.name;
 
     await session.dispatch({ kind: "rename", name: "Mine" });
     // Premise: the store took it, and the editor was told it did not.
     expect(s.stored.meta.name).toBe("Mine");
     expect(session.snapshot().error).toBe("connection lost");
     expect(session.snapshot().scene.meta.name).not.toBe("Mine");
+    expect(session.snapshot().canUndo).toBe(false);
 
+    lose = false;
     await session.reload();
     expect(session.snapshot().scene.meta.name).toBe("Mine");
     expect(session.snapshot().notice).toBe(
       "A change this window reported as not saved had in fact landed.",
     );
+    expect(session.snapshot().error).toBeNull();
+    expect(session.snapshot().canUndo).toBe(true);
+
+    await session.undo();
+    expect(session.snapshot().error).toBeNull();
+    expect(s.stored.meta.name).toBe(name);
+  });
+
+  // The control: a write that threw and did NOT land is not taken for one
+  // that did when a read brings back another scene of this window's.
+  it("keeps a lost write's error when the scene read back is not that write's", async () => {
+    const s = store();
+    const d = s.deps({
+      saveScene: vi.fn(async () => {
+        throw new Error("connection lost");
+      }),
+    });
+    const session = createSession(d);
+    await session.load();
+    await session.dispatch({ kind: "rename", name: "Mine" });
+    expect(session.snapshot().error).toBe("connection lost");
+    // This window's write of another scene, as another tab of it would.
+    s.writeAsOther(pointerAt(1.5));
+    d.loadScene.mockImplementationOnce(async () => ({
+      scene: structuredClone(s.stored),
+      revision: s.revision,
+      writer: { self: true },
+    }));
+
+    await session.reload();
+    expect(session.snapshot().scene.cursor.scale).toBe(1.5);
+    expect(session.snapshot().error).toBe("connection lost");
+    expect(session.snapshot().canUndo).toBe(false);
   });
 
   it("reads the adopted take's frames before it re-runs an edit on them", async () => {
