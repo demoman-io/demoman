@@ -6,15 +6,21 @@ import {
   replayRecoverable,
   replaySentence,
 } from "../core/replay/status";
-import { type EditCommand, mayDecideCamera } from "./commands";
+import {
+  type EditCommand,
+  GoneError,
+  labelOf,
+  mayDecideCamera,
+} from "./commands";
+import { entryMayDecideCamera } from "./history";
 import type { HoverReport } from "./hover-report";
 import type { BundleSource, IdSource } from "./ports";
 import {
+  commandOn,
   type EditorState,
   initEditor,
   markSaved,
   redo,
-  runCommand,
   undo,
 } from "./state";
 
@@ -27,7 +33,7 @@ export interface SessionSnapshot {
    *
    * A fact about the FRAMES, so an edit does not touch it — which is what
    * lets the editor say a typed step's text differs from what was filmed.
-   * It moves only when `refresh()` reads a different bundle.
+   * It moves only when a read adopts a different bundle.
    */
   madeFrom: readonly MadeFromStep[] | null;
   /** Why the last re-shoot stopped, in the editor's voice. Null when none
@@ -38,16 +44,35 @@ export interface SessionSnapshot {
    *  contradict the sentence. */
   replayRecoverable: boolean;
   error: string | null;
+  /** What another writer did to the take ("Updated by …"), or null. Stays
+   *  until this page's next edit lands, or `clearNotice()`. */
+  notice: string | null;
   canUndo: boolean;
   canRedo: boolean;
   /** The develop-time pixel check's finding, or null before it has run. */
   hoverReport: HoverReport | null;
 }
 
+/** Who wrote the revision a read answered: this page, or another writer in
+ *  the author's words ("another editor window"). */
+export type WriterSaid = { self: true } | { by: string };
+
+export interface SceneRead {
+  scene: SceneDocument;
+  revision: string | null;
+  writer: WriterSaid;
+}
+
 export interface SessionDeps {
   sceneId: string;
-  loadScene(sceneId: string): Promise<SceneDocument>;
-  saveScene(scene: SceneDocument): Promise<void>;
+  /** Null when the take is not stored. Rejects when the read failed. */
+  loadScene(sceneId: string): Promise<SceneRead | null>;
+  /** `changedElsewhere` when the store no longer holds `revision`. Every
+   *  other refusal rejects with the studio's sentence. */
+  saveScene(
+    scene: SceneDocument,
+    revision: string | null,
+  ): Promise<{ saved: string | null } | { changedElsewhere: true }>;
   bundles: Pick<BundleSource, "active">;
   newId: IdSource;
   /** The keyframe-diff motion the preview draws the frames with, read at
@@ -56,6 +81,60 @@ export interface SessionDeps {
    *  an edit that can decide it (`mayDecideCamera`), so a detection still
    *  running is waited for (`hintsForEdit`). None: `[]`. */
   hints?: () => TimeSpan[] | Promise<TimeSpan[]>;
+}
+
+/** Attempts per write, the first included: a count of tries, not a
+ *  duration. Modelled on `KITS_TRIES` (`pages/src/platform/http.ts`). */
+export const SCENE_TRIES = 3;
+
+// The editor's sentences (spec 2026-11-28 second writer, Copy).
+export const SCENE_BUSY =
+  "This video kept changing elsewhere, so this change was not saved.";
+const NOT_STORED =
+  "This video is no longer stored, so edits here can't be saved.";
+const LOST_ANSWER =
+  "A change this window reported as not saved had in fact landed.";
+
+const GONE: Record<GoneError["what"], string> = {
+  step: "that step is gone",
+  zoom: "that zoom is gone",
+  mask: "that mask is gone",
+  piece: "that piece is gone",
+  anchor: "the element it aimed at is gone",
+};
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+/** A reason set inside one of our sentences, its own full stop dropped. */
+const why = (error: unknown): string => messageOf(error).replace(/\.$/, "");
+const who = (writer: WriterSaid): string =>
+  "self" in writer ? "this window" : writer.by;
+// A read naming this window as the writer of a revision it never adopted is
+// a save whose answer was lost.
+const updatedBy = (writer: WriterSaid): string =>
+  "self" in writer ? LOST_ANSWER : `Updated by ${writer.by}.`;
+const appliedOnTop = (writer: WriterSaid): string =>
+  "self" in writer
+    ? LOST_ANSWER
+    : `Updated by ${writer.by}. Your change was applied on top.`;
+function noLongerApplies(
+  label: string,
+  writer: WriterSaid,
+  refusal: unknown,
+): string {
+  // The reducer's own messages carry ids and are not the author's words:
+  // only a `GoneError` has words; any other refusal is said in the log.
+  if (!(refusal instanceof GoneError)) {
+    console.info(
+      `demoman editor: ${label} not re-applied: ${messageOf(refusal)}`,
+    );
+  }
+  const reason =
+    refusal instanceof GoneError
+      ? GONE[refusal.what]
+      : "it no longer fits this video";
+  const Label = label.charAt(0).toUpperCase() + label.slice(1);
+  return `${Label} wasn't applied: ${who(writer)} changed this video, and ${reason}.`;
 }
 
 /**
@@ -82,140 +161,47 @@ export interface SessionDeps {
 const VOICED: CapabilityPolicy = { mayReplay: true };
 
 /**
- * A document with the two fields no edit owns set aside — see `refresh()`.
- * Key order is normalised, because a document that went through the store
- * and one built by an edit can hold the same fields in a different order.
- */
-function comparable(scene: SceneDocument): string {
-  const { renderMode: _mode, ...meta } = scene.meta;
-  const normalised = {
-    ...scene,
-    meta,
-    flags: { ...scene.flags, hoverSensitive: false },
-  };
-  return JSON.stringify(normalised, (_key, value: unknown) =>
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : value,
-  );
-}
-
-/** Whether a re-read is the document the history was built on. False for the
- *  placeholder a session starts from, which has no `meta` at all. */
-function sameDocument(held: SceneDocument, read: SceneDocument): boolean {
-  if (held.meta === undefined || held.flags === undefined) return false;
-  return comparable(held) === comparable(read);
-}
-
-/**
- * Where two documents first part, as `path: before -> after`, in the same
- * normalised terms `sameDocument` compares — or null when they do not.
- *
- * For the one line `refresh()` owes when it drops the undo history: an
- * author whose Ctrl+Z stopped working after a rebuild is owed the field that
- * moved under them, not a history that quietly emptied.
- */
-function firstDifference(
-  held: SceneDocument,
-  read: SceneDocument,
-): string | null {
-  const walk = (a: unknown, b: unknown, path: string): string | null => {
-    if (JSON.stringify(a) === JSON.stringify(b)) return null;
-    if (
-      a !== null &&
-      b !== null &&
-      typeof a === "object" &&
-      typeof b === "object"
-    ) {
-      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-      for (const key of [...keys].sort()) {
-        const found = walk(
-          (a as Record<string, unknown>)[key],
-          (b as Record<string, unknown>)[key],
-          `${path}.${key}`,
-        );
-        if (found !== null) return found;
-      }
-    }
-    const short = (v: unknown): string =>
-      JSON.stringify(v)?.slice(0, 80) ?? "undefined";
-    return `${path}: ${short(a)} -> ${short(b)}`;
-  };
-  return walk(
-    JSON.parse(comparable(held)),
-    JSON.parse(comparable(read)),
-    "scene",
-  );
-}
-
-/** `scene` with the store's `renderMode` — or none, when the store has
- *  none. The editor owns no writer of that field; see `persist()`. */
-function withStoredRenderMode(
-  scene: SceneDocument,
-  stored: SceneDocument,
-): SceneDocument {
-  const { renderMode: _mode, ...meta } = scene.meta;
-  return {
-    ...scene,
-    meta:
-      stored.meta.renderMode === undefined
-        ? meta
-        : { ...meta, renderMode: stored.meta.renderMode },
-  };
-}
-
-/** A history entry carrying the re-read's `renderMode` and `hoverSensitive`,
- *  so stepping back through it moves only what the author edited. */
-function rebased(entry: SceneDocument, read: SceneDocument): SceneDocument {
-  const carried = withStoredRenderMode(entry, read);
-  return {
-    ...carried,
-    flags: { ...entry.flags, hoverSensitive: read.flags.hoverSensitive },
-  };
-}
-
-/**
- * The one place scene and bundle are held together.
+ * The one place scene, bundle and the take's revision are held together.
  *
  * The page owns exactly one of these and renders from `snapshot()`. Keeping
- * the coordination here rather than in `main.ts` is what makes the re-read
- * rules — including the `hoverSensitive` merge — testable with no DOM and no
- * server.
+ * the coordination here rather than in `main.ts` is what makes the rules for
+ * another writer — the reload, the rebase on a 409 — testable with no DOM
+ * and no server.
  */
 export function createSession(deps: SessionDeps) {
   let state: EditorState = initEditor({} as SceneDocument);
   let bundle: FrameBundle | null = null;
-  /** The name as last loaded from, or written to, the store. `persist()`
-   *  treats a session whose name still equals this as one that has not
-   *  renamed, and lets a name renamed elsewhere (a Recordings card, since
-   *  2026-09-14) through rather than writing the loaded one back over it. */
-  let knownName: string | null = null;
   let replay: ReplayStatus | null = null;
+  /** The revision `state.scene` was read or saved at: every save's
+   *  `If-Match`. Moves on every read the session adopts and every save. */
+  let revision: string | null = null;
+  let opened = false;
+  let notice: string | null = null;
+  /** The reload waiting on the lane, which any further `reload()` joins. */
+  let reloadQueued: Promise<void> | null = null;
+  /** Whether the `error` on screen is the one the last failed reload set:
+   *  the next reload that reads retires it, and only it. A flag, not the
+   *  sentence: a write's refusal can say the same words (`NOT_STORED`), and
+   *  every write that sets an error clears it. */
+  let reloadSaid = false;
+  /** Writes refused so far, counted so `settled()` can say whether one
+   *  failed while it waited: a sentence equal to one already on screen is
+   *  still a new failure. */
+  let failedWrites = 0;
   const listeners = new Set<(snapshot: SessionSnapshot) => void>();
 
   /**
-   * Everything this session itself writes or re-reads runs here, one at a
-   * time.
+   * Everything this session writes or reads runs here, one at a time.
    *
-   * Serialising every write (and the re-read) against this lane means each
-   * of this session's OWN jobs computes its effect against
-   * whatever `state` actually is when its own turn comes, not a copy
-   * captured before it queued, so there is nothing for a later job in this
-   * lane to have superseded.
+   * Each job computes its effect against whatever `state` and `revision`
+   * are when its own turn comes, not a copy captured before it queued, so
+   * no job on this lane can be superseded by another on it.
    *
-   * It does not, and cannot, close the window against a write from some
-   * OTHER surface entirely — another tab or client, or a re-shoot run on
-   * the run page. Those never touch this lane; they go through
-   * `persist()`'s own merge instead, which is narrower than this lane's
-   * guarantee. See `persist()`'s docblock.
-   *
-   * (Until 2026-09-28 the editor's own rebuild ran beside this lane, and
-   * edits that changed what it was making were refused while it ran. That
-   * rebuild moved to the run page, and the refusal went with it.)
+   * A writer outside this page — another editor window, the Flows page, a
+   * hand edit — never touches this lane. Its write moves the take's
+   * revision, so this page's next save is refused (409) and `commit`
+   * re-runs the edit on the scene it then reads; the folder watch's event
+   * brings it in sooner through `reload()`.
    */
   let lane: Promise<unknown> = Promise.resolve();
   const serialize = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -227,13 +213,6 @@ export function createSession(deps: SessionDeps) {
   const snapshot = (): SessionSnapshot => ({
     scene: state.scene,
     bundle,
-    /**
-     * The action log the frames on screen recorded themselves as made from,
-     * or null when they carry none.
-     *
-     * A fact about the FRAMES, so an edit does not touch it. It moves only
-     * when `refresh()` reads a different bundle.
-     */
     madeFrom: bundle?.madeFrom ?? null,
     // The sentence a stopped run owes the author, or null. The page shows it
     // beside the failure box; without it a failed replay is indistinguishable
@@ -244,6 +223,7 @@ export function createSession(deps: SessionDeps) {
     replaySentence: replaySentence(replay, VOICED, state.scene),
     replayRecoverable: replayRecoverable(replay),
     error: state.error,
+    notice,
     canUndo: state.past.length > 0,
     canRedo: state.future.length > 0,
     hoverReport: state.hoverReport,
@@ -254,126 +234,249 @@ export function createSession(deps: SessionDeps) {
     for (const listener of listeners) listener(current);
   };
 
-  /**
-   * Merge what the editor never owns, then write.
-   *
-   * `hoverSensitive` is set only by a replay run and only ever to true, so
-   * OR-ing it keeps an editor write from erasing a discovery the editor
-   * never saw. This NARROWS that window; it does not close it. The read and
-   * the write are separate awaits, so a background write landing between
-   * them is still overwritten — reduced from the whole of a run to
-   * one store round-trip, with no change in how quietly it happens.
-   *
-   * Closing it properly means the store owning the merge — a compare-and-
-   * set, or a `mutate(id, fn)` that reads and writes inside one transaction
-   * — rather than this function reading and writing across an await it does
-   * not hold. Recorded as a known limitation rather than pretended away.
-   *
-   * Merges only `hoverSensitive`: it is the one field documented as
-   * background-owned and monotonic. Do not generalise this to other flags.
-   *
-   * And `meta.renderMode`, on a third rule: the editor writes it nowhere.
-   * Its writers are outside it (`assembleAuthored` on a new take, and the
-   * library card's "Back to your recording"), so every write carries the
-   * store's value, whatever this session loaded. Without that, one trim in
-   * a tab left open while the library card changed it would write the old
-   * value back (final review I1, found when a re-shoot was that writer).
-   *
-   * And `meta.name`, on a different rule: a name this session has not
-   * changed since it last loaded or wrote one is not this session's to
-   * write, so a rename made on a library card meanwhile survives the
-   * next edit here. A rename made here is newer intent and wins.
-   *
-   * Returns the document actually written, which can differ from `scene` by
-   * that one field — callers must assign it back onto `state.scene` rather
-   * than assuming what they proposed is what landed.
-   */
-  const persist = async (scene: SceneDocument): Promise<SceneDocument> => {
-    const current = await deps.loadScene(deps.sceneId);
-    let merged =
-      current.flags.hoverSensitive && !scene.flags.hoverSensitive
-        ? { ...scene, flags: { ...scene.flags, hoverSensitive: true } }
-        : scene;
-    if (
-      knownName !== null &&
-      scene.meta.name === knownName &&
-      current.meta.name !== knownName
-    ) {
-      merged = { ...merged, meta: { ...merged.meta, name: current.meta.name } };
-    }
-    merged = withStoredRenderMode(merged, current);
-    await deps.saveScene(merged);
-    knownName = merged.meta.name;
-    return merged;
+  const readFrames = async (): Promise<void> => {
+    // `active()` returns `{ bundle, replay }`, never a bare bundle. Assigning
+    // the wrapper here would put an object with no `keyframes`, `markers` or
+    // `madeFrom` in place of a real bundle — every reader downstream would
+    // silently operate on the wrong shape instead of throwing here.
+    const active = await deps.bundles.active(deps.sceneId);
+    bundle = active.bundle;
+    replay = active.replay;
   };
 
   /**
-   * Read scene and bundle from their owners.
+   * Another writer's scene becomes this page's, with its frames: scene,
+   * revision and bundle are adopted together or not at all. A frame read
+   * that fails rejects before anything moves, so the held three still
+   * belong together, and the next save's 409 or the next reload (the
+   * revision still differs) tries again.
    *
-   * `load()` is this. The editor calls it at open; it re-read after every
-   * rebuild too, until the rebuild left the editor on 2026-09-28. The rules
-   * below still hold for any re-read, because replay may set
-   * `flags.hoverSensitive` to true and never to false, and only a replay can
-   * discover it, so the background is the source of truth across that
-   * boundary. Writing an in-memory copy back over the result would clear a
-   * flag that had just been earned.
-   *
-   * Runs on the write lane, alongside every other write, for the same
-   * reason: a write queued behind this can then be computed fresh against
-   * the scene this just loaded, rather than something older.
-   *
-   * Undo history survives a re-read of the SAME document, and only that
-   * (plan 3's final review, I6). When export rebuilt on the way out, the
-   * rebuild re-read twice — after the run, and after the `demo` promotion —
-   * so resetting on every re-read wiped the author's history on every
-   * Rebuild and export: retext, export, Ctrl+Z, nothing. "The same" is the
-   * document the history was built on, less the two fields no edit owns and
-   * a re-read legitimately moves: `meta.renderMode` (which frames play, set
-   * by the promotion and by "Back to your recording") and
-   * `flags.hoverSensitive` (set only by a replay run). Every history entry is
-   * rebased onto the re-read's values for those two, or an undo would write
-   * the pre-promotion `screen` back and quietly swap the rebuilt frames for
-   * the recording.
-   *
-   * A re-read that changed anything else — a retro re-shoot truncating the
-   * take to the steps it reached, a rename from a Recordings card — clears
-   * the history, deliberately: an entry built on the old document would let
-   * `undo()` resurrect exactly what the background just replaced.
+   * Both undo stacks stay: entries hold changes, not scenes, so they cannot
+   * restore that writer's values (`history.ts`). The hover report goes, as
+   * on an undo: it is a finding about the document it was made against.
    */
-  const refresh = (): Promise<void> =>
+  const adopt = async (read: SceneRead): Promise<void> => {
+    // A renderMode change moves the frames, and a re-run command decides
+    // the camera from them (`applyCommand`'s bundle).
+    await readFrames();
+    state = { ...state, scene: read.scene, dirty: false, hoverReport: null };
+    revision = read.revision;
+  };
+
+  const framesUnread = (error: unknown): string =>
+    `The frames could not be read again: ${why(error)}.`;
+  /** A write that ends refused: state as it was, saying why. */
+  const refuse = (error: string): void => {
+    state = { ...state, error };
+    reloadSaid = false;
+    failedWrites += 1;
+    emit();
+  };
+
+  /**
+   * Every write — a command, an undo, a redo — through one loop (spec §5).
+   *
+   * `operation` maps the state to the next one. The same scene back is
+   * nothing to write; with an `error` (or a throw) it is a refusal. A save
+   * refused because the take moved reads the newer scene, adopts it and its
+   * revision, and runs `operation` again on it, up to `SCENE_TRIES` times.
+   * Adopting the read is what keeps a lost race from refusing the next edit
+   * too. `label` names a command for "<Label> wasn't applied"; an undo or
+   * redo brings its own refusal.
+   */
+  const commit = (
+    operation: (state: EditorState, hints: TimeSpan[]) => EditorState,
+    label: string | null,
+    mayDecide: (state: EditorState) => boolean,
+  ): Promise<void> =>
     serialize(async () => {
-      const scene = await deps.loadScene(deps.sceneId);
-      // `active()` returns `{ bundle, replay }`, never a bare
-      // bundle. Assigning the wrapper here would put an object with no
-      // `keyframes`, `markers` or `madeFrom` in place of a real bundle —
-      // every reader downstream, from the compositor's own plan to
-      // `snapshot().madeFrom` above, would silently operate on the wrong
-      // shape instead of throwing where the mistake was made.
-      const active = await deps.bundles.active(deps.sceneId);
-      bundle = active.bundle;
-      replay = active.replay;
-      const kept = sameDocument(state.scene, scene);
-      if (!kept && (state.past.length > 0 || state.future.length > 0)) {
-        // Deliberate (see above), but never silent: an emptied history reads
-        // exactly like "nothing to undo". `info`, because a document the
-        // background changed is an expected outcome, not a fault.
-        console.info(
-          `[demoman] editor: undo history cleared on re-read — the document changed at ${firstDifference(state.scene, scene)}`,
-        );
-      }
-      state = kept
-        ? {
-            ...initEditor(scene),
-            past: state.past.map((entry) => rebased(entry, scene)),
-            future: state.future.map((entry) => rebased(entry, scene)),
+      let rebasedOn: WriterSaid | null = null;
+      for (let attempt = 1; attempt <= SCENE_TRIES; attempt += 1) {
+        const from = state;
+        // Awaited only for a write that can decide the camera, and again on
+        // each try: a rebase adopts frames of the newer scene. Hints that
+        // cannot be had refuse the write, saying why: never decided on none.
+        let hints: TimeSpan[] = [];
+        if (mayDecide(state)) {
+          try {
+            hints = (await deps.hints?.()) ?? [];
+          } catch (error) {
+            refuse(messageOf(error));
+            return;
           }
-        : initEditor(scene);
-      knownName = scene.meta.name;
-      emit();
+        }
+        let next: EditorState;
+        let refusal: unknown = null;
+        try {
+          next = operation(state, hints);
+        } catch (error) {
+          refusal = error;
+          next = { ...state, error: messageOf(error) };
+        }
+        if (next.scene === state.scene) {
+          const changed = next !== state;
+          state =
+            next.error !== null && rebasedOn !== null && label !== null
+              ? {
+                  ...next,
+                  error: noLongerApplies(
+                    label,
+                    rebasedOn,
+                    refusal ?? next.error,
+                  ),
+                }
+              : next;
+          if (state.error !== from.error) reloadSaid = false;
+          if (changed && state.error !== null) failedWrites += 1;
+          if (changed || rebasedOn !== null) emit();
+          return;
+        }
+        let answer: Awaited<ReturnType<SessionDeps["saveScene"]>>;
+        try {
+          answer = await deps.saveScene(next.scene, revision);
+        } catch (error) {
+          // Not retried: the store said why, and the state stays as it was.
+          refuse(messageOf(error));
+          return;
+        }
+        if ("saved" in answer) {
+          // `setHoverReport` is off the lane: a report changed while the
+          // save was out (a hover kept) stands, when this write kept the one
+          // before it. Not from null: whether the write would have retired
+          // a report cannot be told from one it never had, and dropping it
+          // only runs the check again (`hint-gate.ts`).
+          const hoverReport =
+            from.hoverReport !== null && next.hoverReport === from.hoverReport
+              ? state.hoverReport
+              : next.hoverReport;
+          state = { ...markSaved(next), hoverReport };
+          if (state.error !== from.error) reloadSaid = false;
+          revision = answer.saved;
+          notice = rebasedOn === null ? null : appliedOnTop(rebasedOn);
+          emit();
+          return;
+        }
+        let read: SceneRead | null;
+        try {
+          read = await deps.loadScene(deps.sceneId);
+        } catch (error) {
+          refuse(
+            `This change was not saved: the video could not be read again (${why(error)}).`,
+          );
+          return;
+        }
+        if (read === null) {
+          refuse(NOT_STORED);
+          return;
+        }
+        try {
+          await adopt(read);
+        } catch (error) {
+          // Not re-run: there are no frames that belong to the newer scene.
+          refuse(
+            `This change was not saved: the frames could not be read again (${why(error)}).`,
+          );
+          return;
+        }
+        notice = updatedBy(read.writer);
+        rebasedOn = read.writer;
+      }
+      refuse(SCENE_BUSY);
     });
 
   return {
-    load: refresh,
+    /** Read the take and its frames, at open. Rejects when either read
+     *  fails or the take is not stored. */
+    load: (): Promise<void> =>
+      serialize(async () => {
+        const read = await deps.loadScene(deps.sceneId);
+        if (read === null) throw new Error(`no scene "${deps.sceneId}"`);
+        await readFrames();
+        state = initEditor(read.scene);
+        revision = read.revision;
+        opened = true;
+        emit();
+      }),
+
+    /**
+     * Read the take again, as the folder watch's event asks (spec §4). The
+     * event names no take, so the revision decides: the one this page holds
+     * is its own write or another take's change, and nothing happens.
+     * Another adopts the scene with its frames and says who wrote it.
+     * Never rejects: a failure is `error`, and the scene stays.
+     *
+     * Runs on the lane, after every write already queued. A reload already
+     * waiting there is this one too, so a burst of events costs one read.
+     * Clears no `error` but its own: a reload that reads retires the
+     * sentence the last failed reload left, and a write's failure stands.
+     * Nor does a failed one replace a write's failure on screen: the
+     * author keeps "not saved", and the reload's sentence goes to the log.
+     */
+    reload(): Promise<void> {
+      reloadQueued ??= serialize(async () => {
+        reloadQueued = null;
+        // Before a successful open there is no scene to compare with; the
+        // open's own failure stands.
+        if (!opened) return;
+        const fail = (error: string): void => {
+          if (state.error !== null && !reloadSaid) {
+            // A write's refusal stands: it is the author's "not saved",
+            // and this check failing changes nothing about it. Said here.
+            console.info(
+              `demoman editor: reload failed behind a write's error: ${error}`,
+            );
+          } else {
+            state = { ...state, error };
+            reloadSaid = true;
+          }
+          emit();
+        };
+        let read: SceneRead | null;
+        try {
+          read = await deps.loadScene(deps.sceneId);
+        } catch (error) {
+          fail(
+            `Couldn't check this video for changes made elsewhere: ${why(error)}.`,
+          );
+          return;
+        }
+        if (read === null) {
+          fail(NOT_STORED);
+          return;
+        }
+        if (read.revision !== revision) {
+          try {
+            await adopt(read);
+          } catch (error) {
+            // Nothing adopted (`adopt`), so the notice says that change is
+            // not on screen, and the next event or edit tries again.
+            notice = `${updatedBy(read.writer)} That change could not be loaded here.`;
+            fail(framesUnread(error));
+            return;
+          }
+          notice = updatedBy(read.writer);
+        } else if (!reloadSaid) {
+          // Nothing moved, and no sentence of a reload's to retire.
+          return;
+        }
+        // This one read: the last failed reload's sentence is stale.
+        if (reloadSaid) state = { ...state, error: null };
+        reloadSaid = false;
+        emit();
+      });
+      return reloadQueued;
+    },
+
+    /** The revision the scene on screen was read or saved at, for anything
+     *  that names it to the studio (an export). */
+    revision: (): string | null => revision,
+
+    clearNotice(): void {
+      if (notice === null) return;
+      notice = null;
+      emit();
+    },
+
     snapshot,
 
     subscribe(listener: (snapshot: SessionSnapshot) => void): () => void {
@@ -381,109 +484,31 @@ export function createSession(deps: SessionDeps) {
       return () => listeners.delete(listener);
     },
 
-    async dispatch(command: EditCommand): Promise<void> {
-      await serialize(async () => {
-        // Computed HERE, against whatever `state` is at execution time, not
-        // before the lane. Computing it early and applying it after is how
-        // two concurrent edits used to lose one of themselves (the second
-        // one's `next`, built from a `before` that never saw the first
-        // one's effect, simply overwrote it), and how a dispatch could
-        // resurrect a scene a concurrent undo had just discarded — the same
-        // before-vs-live mistake this method's own discard branch used to
-        // make against the editor's old rebuild. There is no staleness to detect in
-        // `state` any more, because there is no snapshot of IT old enough to
-        // go stale — `state` is always read fresh, this instant. `persist()`
-        // below reads its own, separate copy of the STORE's document,
-        // moments before it writes; that one can still go stale between its
-        // own read and write. See `persist()`'s docblock.
-        // Awaited only for an edit that can decide the camera: a rename
-        // must not wait on a detection it reads nothing from. Hints that
-        // cannot be had refuse the edit, saying why, as `runCommand`
-        // refuses: never decided on none.
-        let hints: TimeSpan[] = [];
-        if (mayDecideCamera(command, state.scene)) {
-          try {
-            hints = (await deps.hints?.()) ?? [];
-          } catch (error) {
-            state = {
-              ...state,
-              error: error instanceof Error ? error.message : String(error),
-            };
-            emit();
-            return;
-          }
-        }
-        const before = state;
-        const next = runCommand(state, command, deps.newId, bundle, hints);
-        if (next.scene === before.scene) {
-          state = next;
-          emit();
-          return;
-        }
-        state = next;
-        try {
-          state = { ...state, scene: await persist(state.scene) };
-        } catch (error) {
-          // Revert: the store never took this edit, and leaving it in
-          // memory would show the author a change that vanishes on the
-          // next reload. `persist` reads before it writes, so a failing
-          // READ now fails a write that would previously have succeeded —
-          // all the more reason it must not fail silently.
-          state = {
-            ...before,
-            error: error instanceof Error ? error.message : String(error),
-          };
-          emit();
-          return;
-        }
-        state = markSaved(state);
-        emit();
-      });
-    },
-
-    async undo(): Promise<void> {
-      await serialize(async () => {
-        // Same reasoning as dispatch: recompute against live state, inside
-        // the lane, rather than a copy captured before it.
-        const previous = undo(state);
-        if (previous.scene === state.scene) return;
-        const before = state;
-        state = previous;
-        try {
-          state = { ...state, scene: await persist(state.scene) };
-        } catch (error) {
-          state = {
-            ...before,
-            error: error instanceof Error ? error.message : String(error),
-          };
-          emit();
-          return;
-        }
-        state = markSaved(state);
-        emit();
-      });
-    },
-
-    async redo(): Promise<void> {
-      await serialize(async () => {
-        const next = redo(state);
-        if (next.scene === state.scene) return;
-        const before = state;
-        state = next;
-        try {
-          state = { ...state, scene: await persist(state.scene) };
-        } catch (error) {
-          state = {
-            ...before,
-            error: error instanceof Error ? error.message : String(error),
-          };
-          emit();
-          return;
-        }
-        state = markSaved(state);
-        emit();
-      });
-    },
+    dispatch: (command: EditCommand): Promise<void> =>
+      commit(
+        (current, hints) =>
+          commandOn(current, command, deps.newId, bundle, hints),
+        labelOf(command),
+        (current) => mayDecideCamera(command, current.scene),
+      ),
+    undo: (): Promise<void> =>
+      commit(
+        (current, hints) => undo(current, bundle, hints),
+        null,
+        (current) => {
+          const entry = current.past[current.past.length - 1];
+          return entry !== undefined && entryMayDecideCamera(entry);
+        },
+      ),
+    redo: (): Promise<void> =>
+      commit(
+        (current, hints) => redo(current, bundle, hints),
+        null,
+        (current) => {
+          const entry = current.future[0];
+          return entry !== undefined && entryMayDecideCamera(entry);
+        },
+      ),
 
     /**
      * Resolves once every write on the lane has run — including any queued
@@ -491,14 +516,19 @@ export function createSession(deps: SessionDeps) {
      * by the very blur that pressed Back is queued but not yet sent, and
      * navigating in the same task drops it with nothing to say so. The lane
      * never rejects (`serialize` catches it), so this never does either; a
-     * write that failed says so in `snapshot().error` as it always has.
+     * write that failed says so in `snapshot().error` as it always has, and
+     * `writeFailed` says whether one did while this waited. Not read off
+     * `error`: a reload in the wait re-emits whatever error was already on
+     * screen, and a new failure can carry the sentence of an old one.
      */
-    async settled(): Promise<void> {
+    async settled(): Promise<{ writeFailed: boolean }> {
+      const before = failedWrites;
       let tail: Promise<unknown>;
       do {
         tail = lane;
         await tail;
       } while (tail !== lane);
+      return { writeFailed: failedWrites !== before };
     },
 
     /**
