@@ -26,8 +26,12 @@ import {
 } from "@demoman/scene-schema";
 import {
   type Addable,
+  parseWriterHeader,
   pathFor,
+  type SceneWriter,
   type TakesAnswer,
+  WRITER_HEADER,
+  writerHeaderOf,
 } from "@demoman/studio-protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEventHub } from "../../src/events.js";
@@ -78,6 +82,99 @@ afterEach(async () => {
 
 const scenePath = () => join(home, "takes", takeId, "scene.json");
 const kitsPath = () => join(home, "kits.json");
+
+describe("who wrote a revision", () => {
+  const read = () =>
+    h.call(pathFor("sceneGet", { id: takeId })).then(
+      (r) =>
+        r.json() as {
+          scene: SceneDocument;
+          revision: string;
+          writtenBy: SceneWriter | null;
+        },
+    );
+  const put = async (writer?: string) => {
+    const before = await read();
+    const r = await h.call(pathFor("scenePut", { id: takeId }), {
+      method: "PUT",
+      headers: {
+        "If-Match": before.revision,
+        "Content-Type": "application/json",
+        ...(writer === undefined ? {} : { [WRITER_HEADER]: writer }),
+      },
+      body: JSON.stringify({
+        ...before.scene,
+        meta: { ...before.scene.meta, name: `by ${writer ?? "nobody"}` },
+      }),
+    });
+    expect(r.status, r.text).toBe(200);
+  };
+
+  it("an editor's put is the writer its read names", async () => {
+    await put("editor w1");
+    expect((await read()).writtenBy).toEqual({ page: "editor", window: "w1" });
+  });
+
+  it("a library put names the library", async () => {
+    await put("library");
+    expect((await read()).writtenBy).toEqual({ page: "library" });
+  });
+
+  it("a file written outside the Studio names no writer", async () => {
+    // Red: answer the recorded writer without comparing its revision.
+    await put("editor w1");
+    const named = await read();
+    expect(named.writtenBy).toEqual({ page: "editor", window: "w1" });
+    const bytes = JSON.stringify({
+      ...named.scene,
+      meta: { ...named.scene.meta, name: "edited by hand" },
+    });
+    expect(sha256(bytes)).not.toBe(named.revision);
+    await writeFile(scenePath(), bytes);
+    const after = await read();
+    expect(after.revision).toBe(sha256(bytes));
+    expect(after.writtenBy).toBeNull();
+  });
+
+  it("a put with no writer header, or a garbled one, is saved and unknown", async () => {
+    await put();
+    expect((await read()).writtenBy).toEqual({ page: "unknown" });
+    await put("nonsense");
+    expect((await read()).writtenBy).toEqual({ page: "unknown" });
+  });
+
+  it("a delete forgets the writer", async () => {
+    // Red: leave the entry in takeDelete.
+    await put("editor w1");
+    const named = await read();
+    expect(named.writtenBy).toEqual({ page: "editor", window: "w1" });
+    const bytes = await readFile(scenePath());
+    const del = await h.call(pathFor("takeDelete", { id: takeId }), {
+      method: "DELETE",
+    });
+    expect(del.status, del.text).toBe(200);
+    await mkdir(join(home, "takes", takeId), { recursive: true });
+    await writeFile(scenePath(), bytes);
+    const after = await read();
+    expect(after.revision).toBe(named.revision);
+    expect(after.writtenBy).toBeNull();
+  });
+
+  it("parseWriterHeader reads back what writerHeaderOf wrote, and says unknown otherwise", () => {
+    for (const w of [
+      { page: "editor", window: "w1" },
+      { page: "library" },
+    ] as const) {
+      expect(parseWriterHeader(writerHeaderOf(w))).toEqual(w);
+    }
+    expect(writerHeaderOf({ page: "unknown" })).toBeNull();
+    for (const v of ["", "editor", "editor ", "admin x", "editor a b"]) {
+      expect(parseWriterHeader(v), v).toEqual({ page: "unknown" });
+    }
+    expect(parseWriterHeader(undefined)).toEqual({ page: "unknown" });
+    expect(parseWriterHeader(null)).toEqual({ page: "unknown" });
+  });
+});
 
 describe("takes and scenes", () => {
   it("takes lists scenes, each folder's size, and each unreadable folder with its reason", async () => {
@@ -216,7 +313,7 @@ describe("takes and scenes", () => {
       detail: CHANGED_ELSEWHERE,
     });
     expect(CHANGED_ELSEWHERE).toBe(
-      "This video changed in another window. Reopen it to keep editing.",
+      "This video changed in another window, so this change was not saved.",
     );
     const onDisk = JSON.parse(await readFile(scenePath(), "utf8")) as {
       meta: { name: string };

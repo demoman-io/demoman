@@ -20,6 +20,32 @@ import type { SceneDocument } from "@demoman/scene-schema";
 export const STUDIO_HEADER = "X-Demoman-Studio";
 export const STUDIO_COOKIE = "studio";
 
+/** Sent with a scene save: which page wrote it, so the server can say who
+ *  wrote the revision a window reads. */
+export const WRITER_HEADER = "X-Demoman-Writer";
+/** `editor` carries the window's id; `unknown` is a save that named no one
+ *  (or garbled), saved all the same. */
+export type SceneWriter =
+  | { page: "editor"; window: string }
+  | { page: "library" }
+  | { page: "unknown" };
+/** The header value for a writer, or null for `unknown`: no header is sent. */
+export const writerHeaderOf = (writer: SceneWriter): string | null =>
+  writer.page === "editor"
+    ? `editor ${writer.window}`
+    : writer.page === "library"
+      ? "library"
+      : null;
+/** The writer a header value names: exactly `library` or `editor <id>` with
+ *  a non-empty id without spaces; anything else is `unknown`. */
+export function parseWriterHeader(
+  value: string | null | undefined,
+): SceneWriter {
+  if (value === "library") return { page: "library" };
+  const m = /^editor ([^ ]+)$/.exec(value ?? "");
+  return m ? { page: "editor", window: m[1] as string } : { page: "unknown" };
+}
+
 export const ROUTES = {
   ping: { method: "GET", path: "/api/ping" },
   takes: { method: "GET", path: "/api/takes" },
@@ -242,6 +268,9 @@ export interface SceneAnswer {
   /** What reading the take took away from it (`migrateToCurrent`'s notes):
    *  schema 12 removed text overlays. Empty when nothing was. */
   notes: string[];
+  /** Who wrote this revision, or null when it was written outside the
+   *  Studio (or before this server started). */
+  writtenBy: SceneWriter | null;
 }
 export interface ScenePutAnswer {
   revision: string;
