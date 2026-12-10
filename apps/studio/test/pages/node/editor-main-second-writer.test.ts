@@ -617,6 +617,34 @@ describe("editor main — a change made elsewhere", () => {
     });
   }, 20_000);
 
+  // Opening Keyboard shortcuts hands its search the focus on that draw
+  // only. A draw that held the inspector for a typed field spends it too:
+  // red if a later draw (the commit's) takes the focus to the search.
+  it("a draw held for a typed field spends the shortcuts search's focus", async () => {
+    const field = await typingAPause("900");
+    // The header's ? button; a click in jsdom leaves the focus where it is.
+    document.querySelector<HTMLButtonElement>("#shortcuts-open")?.click();
+    // Premise: that draw held the inspector, the field still in it.
+    expect(
+      document.querySelector("#inspector [data-panel-shortcuts]"),
+    ).toBeNull();
+    expect(document.activeElement).toBe(field);
+
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      if (memory.putCalls().at(-1)?.scene.edits.gaps[0]?.durationMs !== 900)
+        throw new Error("not saved yet");
+    });
+    await vi.waitFor(() => {
+      if (!document.querySelector("#inspector [data-panel-shortcuts]"))
+        throw new Error("the shortcuts panel is not drawn yet");
+    });
+    expect(
+      document.activeElement?.matches("[data-shortcuts-search]"),
+      "the search took the focus on a later draw",
+    ).toBe(false);
+  }, 20_000);
+
   it("refuses a pause in its own words on the step as it now stands", async () => {
     const field = await typingAPause("900");
     // Another writer leaves act-1 the last step: a pause after it is

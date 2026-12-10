@@ -2840,8 +2840,10 @@ function render(snapshot: SessionSnapshot): void {
         },
       );
     }
-    focusShortcutsSearch = false;
   }
+  // Spent on this draw even when it held the inspector: a later draw handing
+  // the search the focus would take it from wherever the author is then.
+  focusShortcutsSearch = false;
 
   renderStageOverlay(
     $("stage-overlay"),
