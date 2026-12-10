@@ -17,7 +17,11 @@ import { describe, expect, it } from "vitest";
 import { proceduralBundle } from "../../../../../packages/compositor/test/fixtures/bundle";
 import { cameraDecisionTakes } from "../../../../../packages/compositor/test/fixtures/camera-decisions-takes";
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
-import { applyCommand } from "../../../pages/src/editor/commands";
+import {
+  applyCommand,
+  type EditCommand,
+  GoneError,
+} from "../../../pages/src/editor/commands";
 import { initEditor, runCommand, undo } from "../../../pages/src/editor/state";
 
 // A counter, not a uuid: a command's output has to be byte-comparable
@@ -51,6 +55,80 @@ describe("applyCommand", () => {
   // the take has no step panel: it was still painted by `planCosmetics` and
   // by replay, with nothing anywhere an author could use to find or remove
   // it.
+});
+
+describe("a command that names something gone", () => {
+  // A second writer can remove what a command names. `what` is how the
+  // editor says which in the author's words; the message keeps its id.
+  const cases: [EditCommand, GoneError["what"], RegExp][] = [
+    [
+      { kind: "setTrim", head: { actionId: "gone", offsetMs: 0 } },
+      "step",
+      /unknown action "gone"/,
+    ],
+    [
+      { kind: "setZoomScale", id: "gone", scale: 2 },
+      "zoom",
+      /unknown zoom "gone"/,
+    ],
+    [
+      {
+        kind: "moveMask",
+        id: "gone",
+        rect: { x: 0, y: 0, width: 9, height: 9 },
+      },
+      "mask",
+      /unknown mask "gone"/,
+    ],
+    [
+      {
+        kind: "setMaskRange",
+        id: "gone",
+        start: { actionId: "act-1", sourceOffsetMs: 0 },
+        end: { actionId: "act-2", sourceOffsetMs: 0 },
+      },
+      "mask",
+      /unknown mask "gone"/,
+    ],
+    [
+      { kind: "setMaskNote", id: "gone", note: "x" },
+      "mask",
+      /unknown mask "gone"/,
+    ],
+    [
+      { kind: "restorePiece", id: "gone" },
+      "piece",
+      /no removed piece "gone" to restore/,
+    ],
+    [
+      { kind: "setRemovedEdge", id: "gone", start: null },
+      "piece",
+      /no removed piece "gone" to move/,
+    ],
+    [
+      {
+        kind: "addZoom",
+        marker: { actionId: "act-1", offsetMs: 0 },
+        target: { kind: "element", anchorId: "gone" },
+        scale: 2,
+      },
+      "anchor",
+      /unknown anchor "gone"/,
+    ],
+  ];
+  for (const [command, what, message] of cases) {
+    it(`${command.kind} says a ${what} is gone`, () => {
+      let thrown: unknown;
+      try {
+        applyCommand(readonlyScene(), command, ids());
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(GoneError);
+      expect((thrown as GoneError).what).toBe(what);
+      expect((thrown as GoneError).message).toMatch(message);
+    });
+  }
 });
 
 describe("a planned take's record survives the editor", () => {

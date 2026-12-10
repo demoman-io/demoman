@@ -18,15 +18,17 @@ function ids(): () => string {
 }
 
 describe("editor state", () => {
-  it("applies a command and records the previous document", () => {
-    const state = runCommand(
-      initEditor(readonlyScene()),
-      { kind: "rename", name: "b" },
-      ids(),
-    );
+  it("applies a command and records what it changed", () => {
+    const start = initEditor(readonlyScene());
+    const state = runCommand(start, { kind: "rename", name: "b" }, ids());
     expect(state.scene.meta.name).toBe("b");
     expect(state.past).toHaveLength(1);
-    expect(state.past[0]?.meta.name).toBe("Orders walkthrough");
+    expect(state.past[0]?.label).toBe("the rename");
+    expect(state.past[0]?.before).toBe(start.scene);
+    expect(state.past[0]?.after).toBe(state.scene);
+    expect(state.past[0]?.changes).toEqual([
+      { path: ["meta", "name"], before: "Orders walkthrough", after: "b" },
+    ]);
   });
 
   it("undoes and redoes", () => {
