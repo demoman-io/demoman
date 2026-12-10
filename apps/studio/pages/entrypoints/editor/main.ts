@@ -275,8 +275,17 @@ const session = createSession({
   // The hints the preview draws with (`refreshDerived`), so an edit that
   // decides the camera decides on the timeline the author was shown: once
   // the detection in flight has ended, where they fold into the timeline.
-  hints: () =>
-    hintsForEdit(session.snapshot(), hintsDetected, () => motionHints),
+  // The frames held now, not the ones last drawn: a rebase adopts the newer
+  // take's frames with no render between, so their detection starts here.
+  hints: () => {
+    const current = session.snapshot();
+    if (current.bundle !== null) {
+      // Its failure is said where `refreshHints` awaits the same detection,
+      // on the render this write's end brings.
+      detectMotion(current.bundle, current.scene).catch(() => undefined);
+    }
+    return hintsForEdit(current, hintsDetected, () => motionHints);
+  },
   loadScene: async (id) => {
     // A failed read rejects with its reason, and a take that is not stored
     // reads back null. At open both end in `reportLoadFailure`.
@@ -906,6 +915,34 @@ let motionHints: TimeSpan[] = [];
 /** The detection writing `motionHints`, settled once it has written them or
  *  failed (the failure said in `refreshHints`): what an edit waits on. */
 let hintsDetected: Promise<unknown> = Promise.resolve();
+/** The frames `motionHints` are detected from, and the frame source that
+ *  detection built. The hints are a fact about the frames alone, so a
+ *  scene that changes on the same frames keeps them. */
+let detecting: { bundle: FrameBundle; frames: Promise<FrameSource> } | null =
+  null;
+
+/** The motion detection for `bundle`, started unless it is the one held. */
+function detectMotion(
+  bundle: FrameBundle,
+  scene: SceneDocument,
+): Promise<FrameSource> {
+  if (detecting?.bundle === bundle) return detecting.frames;
+  motionHints = [];
+  const threshold = planScene(scene).retiming.motionDiffThreshold;
+  // Async, so a synchronous throw from `framesFor` is a rejection the
+  // awaiting `refreshHints` says.
+  const frames = (async () => {
+    const built = await framesFor(bundle);
+    const found = await detectKeyframeMotion(bundle, built, threshold);
+    // A detection of frames since replaced writes nothing.
+    if (detecting?.bundle === bundle) motionHints = found;
+    return built;
+  })();
+  detecting = { bundle, frames };
+  // Only "settled" for the edit that waits: `refreshHints` says a failure.
+  hintsDetected = frames.catch(() => undefined);
+  return frames;
+}
 /** What `motionHints` and the hover report were computed against — see
  *  `hint-gate.ts` for why the bundle alone was not enough. */
 let hinted: HintMark | null = null;
@@ -978,7 +1015,6 @@ async function refreshHints(snapshot: SessionSnapshot): Promise<void> {
   if (bundle === null) return;
   if (hintsCurrent(hinted, snapshot)) return;
   hinted = markHints({ scene, bundle });
-  motionHints = [];
   const threshold = planScene(scene).retiming.motionDiffThreshold;
 
   // Everything below is async — video decode, then the check itself — and
@@ -1009,19 +1045,15 @@ async function refreshHints(snapshot: SessionSnapshot): Promise<void> {
   // its own source beside it, so every bundle was decoded twice. The cache
   // drops a build that failed, so a throw here leaves nothing poisoned for
   // the preview.
+  //
+  // The motion detection is the frames' own (`detectMotion`): one already
+  // run or running for these frames is awaited, not run again.
   let frames: FrameSource;
-  // Async, so a synchronous throw from `framesFor` is a rejection the catch
-  // below says, as it was when this was awaited inside the try.
-  const detection = (async () => {
-    const built = await framesFor(bundle);
-    motionHints = await detectKeyframeMotion(bundle, built, threshold);
-    return built;
-  })();
-  // Only "settled" for the edit that waits: the catch below says a failure.
-  hintsDetected = detection.catch(() => undefined);
   try {
-    frames = await detection;
+    frames = await detectMotion(bundle, scene);
   } catch (error) {
+    // Forgotten, so the next check of these frames tries again.
+    if (detecting?.bundle === bundle) detecting = null;
     reportError(error);
     if (stillCurrent()) session.setHoverReport(HOVER_CHECK_FAILED);
     render(session.snapshot());

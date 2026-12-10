@@ -152,10 +152,11 @@ describe("editor main — the hover check after a retirement that preserves both
     detectKeyframeMotionMock.mockReset();
 
     // The first call hangs until the test rejects it by hand — simulating a
-    // check that is still decoding when the rename lands. Every later call
-    // (the rearm this edit must trigger) rejects immediately: the review's
+    // check that is still decoding when the rename lands. The re-armed check
+    // awaits that same detection, so it sees the crash too: the review's
     // scenario is specifically that the crash and the edit both happen, and
-    // the banner must still say so afterward rather than going silent.
+    // the banner must still say so afterward rather than going silent. Any
+    // later call rejects as well.
     let rejectFirst: (error: unknown) => void = () => undefined;
     const firstCall = new Promise<never>((_, reject) => {
       rejectFirst = reject;
@@ -188,18 +189,12 @@ describe("editor main — the hover check after a retirement that preserves both
     // moved on, so `stillCurrent()` must drop this particular write.
     rejectFirst(new Error("simulated decode failure"));
 
-    // The rename's own landing is what must have re-armed the gate
-    // (`hoverReport` was still `null` at that point — the first check had
-    // not written anything yet); confirm a second attempt actually ran
-    // rather than the banner just staying empty by coincidence.
-    await vi.waitFor(() => {
-      if (detectKeyframeMotionMock.mock.calls.length < 2) {
-        throw new Error("no recompute was triggered by the rename");
-      }
-    });
-
     // The take-wide report is a card in the status row since 2026-09-22
     // (`renderTakeNotes`); it sat on the timeline's own bar from Task 3.
+    // The rename's own landing is what must have re-armed the gate
+    // (`hoverReport` was still `null` at that point — the first check had
+    // not written anything yet): the stale check's write is dropped
+    // (`stillCurrent()`), so only the re-armed one can say it failed.
     await vi.waitFor(() => {
       const report = document.getElementById("take-notes");
       if (
@@ -211,5 +206,8 @@ describe("editor main — the hover check after a retirement that preserves both
     });
     const report = document.getElementById("take-notes") as HTMLElement;
     expect(report.textContent).toMatch(/could not run|did not run/i);
+    // The motion is the frames' own, so the re-armed check awaited the
+    // detection already running on them rather than decoding them again.
+    expect(detectKeyframeMotionMock).toHaveBeenCalledTimes(1);
   });
 });

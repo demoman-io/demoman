@@ -16,6 +16,10 @@ const state = vi.hoisted(() => ({
   memory: null as MemoryPlatform | null,
   /** Calls of the hover check, the motion-hint check's last step. */
   hoverChecks: 0,
+  /** The motion each bundle's detection finds; none for one not named. */
+  motionOf: new Map<object, { startMs: number; endMs: number }[]>(),
+  /** The hints every camera decision an edit made was handed. */
+  decidedWith: [] as unknown[],
 }));
 // The real module's other exports (`StudioError` among them) stay; only the
 // platform the page builds is the memory one.
@@ -28,7 +32,12 @@ vi.mock("@demoman/compositor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@demoman/compositor")>();
   return {
     ...actual,
-    detectKeyframeMotion: async () => [],
+    detectKeyframeMotion: async (bundle: object) =>
+      state.motionOf.get(bundle) ?? [],
+    decideCamera: (...args: Parameters<typeof actual.decideCamera>) => {
+      state.decidedWith.push(args[3]);
+      return actual.decideCamera(...args);
+    },
     hoverVerdicts: async () => {
       state.hoverChecks += 1;
       return [];
@@ -140,6 +149,8 @@ describe("editor main — a change made elsewhere", () => {
 
   beforeEach(() => {
     state.hoverChecks = 0;
+    state.motionOf.clear();
+    state.decidedWith = [];
     vi.resetModules();
     editorDom();
     history.replaceState({}, "", `/editor.html?scene=${ID}`);
@@ -212,6 +223,58 @@ describe("editor main — a change made elsewhere", () => {
       ?.click();
     expect(notice()).toBeNull();
     expect(said?.textContent).toBe("");
+  }, 20_000);
+
+  // A save refused because the take moved adopts the newer take's frames
+  // with no render between, and re-runs the edit on them. Red if the
+  // re-run reads the hints detected on the frames held before.
+  it("decides a rebased edit with the motion of the frames it adopted", async () => {
+    const before = proceduralBundle({ motionSpans: [] });
+    const after = { ...proceduralBundle({ motionSpans: [] }), madeFrom: [] };
+    state.motionOf.set(before, [{ startMs: 100, endMs: 200 }]);
+    state.motionOf.set(after, [{ startMs: 300, endMs: 400 }]);
+    memory = createMemoryPlatform({
+      scenes: [SCENE],
+      bundles: { [ID]: before },
+    });
+    state.memory = memory;
+    // The page hears no change elsewhere, so its next save is the first to
+    // learn of one.
+    memory.answer("folder.onChange", () => () => {});
+    await import("../../../pages/entrypoints/editor/main");
+    await vi.waitFor(() => {
+      if (!document.querySelector('[data-tick="act-2"]')) {
+        throw new Error("timeline not rendered yet");
+      }
+    });
+    await hintsChecked();
+    (document.querySelector('[data-tick="act-2"]') as HTMLElement).click();
+    const zoomOn = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLButtonElement>(
+        '[data-zoom-on-step="act-2"]',
+      );
+      if (node === null) throw new Error("no Zoom on this step");
+      return node;
+    });
+
+    memory.writeAsOther(withScale(1.6), { page: "editor", window: "other" });
+    memory.serveBundle(after);
+    // Premise: the newer frames are other frames, read as another object.
+    expect(JSON.stringify(after)).not.toBe(JSON.stringify(before));
+    zoomOn.click();
+    const put = await vi.waitFor(() => {
+      const last = memory.putCalls().at(-1);
+      if (last === undefined || last.scene.camera.length === 0)
+        throw new Error("no zoom saved yet");
+      return last;
+    });
+    expect(put.scene.cursor.scale, "rebased on the other writer's").toBe(1.6);
+    // The first try decided on the frames it held, the re-run on the
+    // frames it adopted.
+    expect(state.decidedWith).toEqual([
+      [{ startMs: 100, endMs: 200 }],
+      [{ startMs: 300, endMs: 400 }],
+    ]);
   }, 20_000);
 
   it("a held pointer holds the reload until it is released", async () => {
