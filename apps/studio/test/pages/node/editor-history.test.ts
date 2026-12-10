@@ -443,6 +443,70 @@ describe("per-command undo, against another writer's decisions", () => {
     expect(back.scene.camera).toEqual(pairs.camera);
   });
 
+  // A range edit decides every record again even when none flips, and the
+  // scene its undo lands on may need another answer: another writer's pause
+  // decided a record on the moved range. Red if the undo asks whether the
+  // records changed rather than whether its command decided them.
+  it("decides again on undo after a zoom edit that decided but flipped nothing", () => {
+    const bundle = proceduralBundle();
+    const decided = decideCameraAgain(planned(), bundle);
+    const start = initEditor(decided);
+    const edited = runCommand(
+      start,
+      {
+        kind: "setZoomRange",
+        id: "z-1",
+        // 50 ms later than its lead-in: decided again, nothing flips.
+        start: { actionId: "act-1", offsetMs: -300 },
+        end: null,
+      },
+      ids(),
+      bundle,
+    );
+    expect(edited.error).toBeNull();
+    // Premise: the edit moved the range, decided by the clock, and no
+    // record flipped.
+    expect(zoom(edited.scene, "z-1")?.marker).not.toEqual(
+      zoom(start.scene, "z-1")?.marker,
+    );
+    expect(edited.past.at(-1)?.decided).toBe("all");
+    expect(edited.scene.camera.map((c) => c.arrives)).toEqual(
+      start.scene.camera.map((c) => c.arrives),
+    );
+    expect(edited.scene.arrivesFinal).toBe(start.scene.arrivesFinal);
+
+    // What the clock decides once the range is back, with the other
+    // writer's pause.
+    const pause = { id: "gap-o", afterActionId: "act-2", durationMs: 700 };
+    const withPause = (scene: SceneDocument): SceneDocument => ({
+      ...scene,
+      edits: { ...scene.edits, gaps: [...scene.edits.gaps, pause] },
+    });
+    const clock = decideCameraAgain(
+      withPause(
+        withZoom(edited.scene, "z-1", {
+          marker: zoom(start.scene, "z-1")?.marker,
+        }),
+      ),
+      bundle,
+    );
+    const flipped = clock.camera.find((c) => c.arrives !== undefined);
+    if (flipped === undefined) throw new Error("the clock decided no record");
+    // The other writer's pause recorded the opposite for that zoom.
+    const other = elsewhere(edited, (s) =>
+      withZoom(withPause(s), flipped.id, {
+        arrives: flipped.arrives === "pan" ? "return" : "pan",
+      }),
+    );
+
+    const back = undo(other, bundle);
+    expect(back.error).toBeNull();
+    expect(zoom(back.scene, "z-1")?.marker).toEqual(
+      zoom(start.scene, "z-1")?.marker,
+    );
+    expect(back.scene.camera).toEqual(clock.camera);
+  });
+
   it("decides the camera again on the frames when the returns cannot come back", () => {
     const bundle = proceduralBundle();
     const added = runCommand(

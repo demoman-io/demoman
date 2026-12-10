@@ -647,6 +647,10 @@ describe("editor session — the hints a camera edit decides with", () => {
       durationMs: 900,
     });
     expect(saved(d)?.edits.gaps).toHaveLength(2);
+    // Nor does its undo: by the pairs, with no record to decide.
+    await session.undo();
+    expect(session.snapshot().error).toBeNull();
+    expect(saved(d)?.edits.gaps).toHaveLength(1);
   });
 
   // Red if every edit waits: a rename decides nothing with the hints, so

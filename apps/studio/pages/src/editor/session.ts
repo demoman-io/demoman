@@ -546,7 +546,9 @@ export function createSession(deps: SessionDeps) {
         null,
         (current) => {
           const entry = current.past[current.past.length - 1];
-          return entry !== undefined && entryMayDecideCamera(entry);
+          return (
+            entry !== undefined && entryMayDecideCamera(entry, current.scene)
+          );
         },
       ),
     redo: (): Promise<boolean> =>
@@ -555,7 +557,9 @@ export function createSession(deps: SessionDeps) {
         null,
         (current) => {
           const entry = current.future[0];
-          return entry !== undefined && entryMayDecideCamera(entry);
+          return (
+            entry !== undefined && entryMayDecideCamera(entry, current.scene)
+          );
         },
       ),
 

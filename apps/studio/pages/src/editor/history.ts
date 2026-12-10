@@ -80,23 +80,22 @@ type Zoom = SceneDocument["camera"][number];
 const withoutArrives = (camera: readonly Zoom[]): Omit<Zoom, "arrives">[] =>
   camera.map(({ arrives: _decided, ...zoom }) => zoom);
 
-/** The camera's decisions, left out of every change: see `move`. Only
- *  what was decided, each zoom's `arrives` and the stamp: a zoom's scale or
- *  a pause is not a decision, and an entry that changed only those decided
- *  nothing. */
-const decision = (scene: SceneDocument): unknown => ({
-  arrives: Object.fromEntries(scene.camera.map((c) => [c.id, c.arrives])),
-  arrivesFinal: scene.arrivesFinal,
-});
-
 /**
- * Whether moving `entry` can decide the camera again (`move`): only an
- * entry whose command changed what the camera decided. The session waits
- * for the motion hints for these, as for a command that may
- * (`mayDecideCamera`).
+ * Whether moving `entry` onto `scene` can decide the camera again (`move`):
+ * the entry's command decided it (`decided`, the rule it ran), whether or
+ * not that decision flipped a record, since what it is moved onto may need
+ * another answer. By the pairs only on a scene that carries a record, as
+ * `mayDecideCamera` asks of a command: `decidePairsAgain` decides nothing
+ * on one with none. A scale edit or a rename decided nothing, so it neither
+ * decides nor waits for the motion hints (the session asks this first).
  */
-export const entryMayDecideCamera = (entry: UndoEntry): boolean =>
-  !sameValue(decision(entry.before), decision(entry.after));
+export const entryMayDecideCamera = (
+  entry: UndoEntry,
+  scene: SceneDocument,
+): boolean =>
+  entry.decided === "all" ||
+  (entry.decided === "pairs" &&
+    scene.camera.some((c) => c.arrives !== undefined));
 
 /** A zoom's `arrives` is left out of every change: see `move`. */
 function bare(path: readonly PathStep[], value: unknown): unknown {
@@ -266,7 +265,7 @@ function move(
     // pause or a cut, the others keeping the records `scene` holds. So the
     // renderer never decides over a record, and another writer's records
     // the command never touched stay theirs.
-    if (entryMayDecideCamera(entry)) {
+    if (entryMayDecideCamera(entry, scene)) {
       const target = entry[to];
       if (sameValue(decidedFrom(draft), decidedFrom(target))) {
         draft.camera = structuredClone(target.camera);
