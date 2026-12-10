@@ -13,7 +13,7 @@ export function scene(
   writeUrls: string[] = [],
 ): SceneDocument {
   return {
-    schemaVersion: 18,
+    schemaVersion: 19,
     meta: {
       id: "s1",
       name: "s",

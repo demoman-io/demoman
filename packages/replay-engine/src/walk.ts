@@ -568,7 +568,7 @@ export interface RoomPolicy {
   arrives(gap: {
     heldUntilMs: number | null;
     clickMs: number;
-  }): "pan" | "return";
+  }): "hold" | "pan" | "return";
   /** Whether the camera will zoom to this click. Asked once per click and
    *  per drag (its `rect` the box round both ends), in order, with its
    *  marker time as it will be with all added room taken out — under a beat

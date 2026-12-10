@@ -303,7 +303,7 @@ export interface Seed extends CameraKey {
   zoom: boolean;
   authoredEndMs: number | null;
   /** How the recording said the camera reaches this zoom (`arrivesOf`). */
-  arrives: "pan" | "return" | null;
+  arrives: "hold" | "pan" | "return" | null;
   /** `intent.end` was set but `markerOutputMs` could not place it. Distinct
    *  from `authoredEndMs === null` meaning "no end was authored at all" —
    *  see `CameraSegment.endUnplaced`. */
@@ -400,7 +400,7 @@ export function solveCamera(
    * `decideCamera` writes it into the take, once, where the take records
    * the choice and where the author moves the beats.
    */
-  decided: Map<string, "pan" | "return">;
+  decided: Map<string, "hold" | "pan" | "return">;
   /** The zooms with a zoom before them that carry no record, by id: each
    *  drawn as a return (`arrivesOf`). `resolvePlan` reads it to record
    *  them before it draws; anything left after that is a bug, said. */
@@ -507,7 +507,7 @@ export function solveCamera(
   // Pan or return is the record `insertNeutralKeys` draws (`arrivesOf`),
   // read here of the same seeds.
   seeds.sort((a, b) => a.outputTimeMs - b.outputTimeMs);
-  const decided = new Map<string, "pan" | "return">();
+  const decided = new Map<string, "hold" | "pan" | "return">();
   const editedIds = new Set<string>();
   const unrecorded: string[] = [];
   for (const [i, seed] of seeds.entries()) {
@@ -804,7 +804,9 @@ export function returnsBetween(
  * `unrecorded`, never decided by the clock.
  */
 function arrivesOf(seed: Seed): "pan" | "return" {
-  return seed.arrives ?? "return";
+  // A hold is drawn as a pan until the hold draw lands.
+  const a = seed.arrives ?? "return";
+  return a === "hold" ? "pan" : a;
 }
 
 /**
@@ -818,7 +820,7 @@ export type ArrivesRule = (
   holds: readonly { startMs: number; endMs: number }[],
   edited: (before: Seed, seed: Seed) => boolean,
   timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-) => "pan" | "return";
+) => "hold" | "pan" | "return";
 
 /**
  * Where the pull-out of a zoom with no zoom after it lands, unless the

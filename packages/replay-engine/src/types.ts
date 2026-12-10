@@ -655,4 +655,4 @@ export interface ReplayResult {
  */
 export type ZoomDecision =
   | { unwaitedMs: number; scale: number }
-  | { designedMs: number; scale: number; arrives?: "pan" | "return" };
+  | { designedMs: number; scale: number; arrives?: "hold" | "pan" | "return" };

@@ -78,10 +78,10 @@ describe("a select step", () => {
 });
 
 describe("a take's select action", () => {
-  it("validates at schema 18", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(18);
+  it("validates at schema 19", () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(19);
     const { raw } = takeWithSelect();
-    const r = SceneDocumentSchema.safeParse({ ...raw, schemaVersion: 18 });
+    const r = SceneDocumentSchema.safeParse({ ...raw, schemaVersion: 19 });
     expect(r.success, JSON.stringify(r.error?.issues)).toBe(true);
   });
 
@@ -95,7 +95,7 @@ describe("a take's select action", () => {
       beatMs: 1500,
     };
     const { raw, id } = takeWithSelect({ dialogs: [dialog] });
-    const doc = SceneDocumentSchema.parse({ ...raw, schemaVersion: 18 });
+    const doc = SceneDocumentSchema.parse({ ...raw, schemaVersion: 19 });
     const action = doc.actions.find((a) => a.id === id);
     expect(action?.kind === "select" && action.dialogs).toEqual([dialog]);
   });
@@ -111,21 +111,21 @@ describe("a take's select action", () => {
     ]) {
       const { raw } = takeWithSelect(over);
       expect(
-        SceneDocumentSchema.safeParse({ ...raw, schemaVersion: 18 }).success,
+        SceneDocumentSchema.safeParse({ ...raw, schemaVersion: 19 }).success,
       ).toBe(false);
     }
   });
 
-  it("migrates a schema-17 take to 18 unchanged otherwise", () => {
+  it("migrates a schema-17 take to 19 unchanged otherwise", () => {
     const old = { ...fixture(), schemaVersion: 17 };
     const migrated = migrateToCurrent(old);
-    expect(migrated.schemaVersion).toBe(18);
-    expect(migrated).toEqual({ ...old, schemaVersion: 18 });
+    expect(migrated.schemaVersion).toBe(19);
+    expect(migrated).toEqual({ ...old, schemaVersion: 19 });
   });
 
   it("is written back as a select step at version 11, and the draft re-parses", () => {
     const { raw, id } = takeWithSelect();
-    const doc = SceneDocumentSchema.parse({ ...raw, schemaVersion: 18 });
+    const doc = SceneDocumentSchema.parse({ ...raw, schemaVersion: 19 });
     const d = scriptFromTake(doc);
     if (d.outcome !== "derived") throw new Error(`got ${d.outcome}`);
     const step = d.draft.steps.find((s) => s.do === "select");

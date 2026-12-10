@@ -293,7 +293,7 @@ describe("a pan inside a run of zooms", () => {
       ["a", 5000],
       ["b", 7800],
     ]);
-    const solveHeld = (arrives?: "pan" | "return") =>
+    const solveHeld = (arrives?: "hold" | "pan" | "return") =>
       solveCamera(
         [
           { ...zoomOn("za", "a"), scale: 2 },

@@ -50,7 +50,7 @@ export function legacyArrives(
   holds: readonly { startMs: number; endMs: number }[],
   edited: (before: Seed, seed: Seed) => boolean,
   timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-): "pan" | "return" {
+): "hold" | "pan" | "return" {
   const fits = returnFits(seed, before, holds, timings);
   if (seed.arrives !== null && !edited(before, seed)) {
     return seed.arrives === "return" && !fits ? "pan" : seed.arrives;

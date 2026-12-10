@@ -102,7 +102,7 @@ export interface ResolvedPlan {
   /** `solveCamera`'s `decided`: pan or return by zoom id, as this take's
    *  timing decides it (`legacyArrives`). What `decideCamera` records; the
    *  keys draw the record instead. */
-  cameraDecided: Map<string, "pan" | "return">;
+  cameraDecided: Map<string, "hold" | "pan" | "return">;
   /** The zooms of a stamped take that carry no recorded pan or return, by
    *  id: `resolvePlan`'s upcast decided each by the clock, as the renderer
    *  did before records were final, and says so in the export's warnings
@@ -827,10 +827,9 @@ export function resolvePlan(
 
 /** Each zoom's `arrives` as `decided` has it; a zoom it has none for keeps
  *  what it carried. */
-function withRecords<T extends { id: string; arrives?: "pan" | "return" }>(
-  zooms: T[],
-  decided: ReadonlyMap<string, "pan" | "return">,
-): T[] {
+function withRecords<
+  T extends { id: string; arrives?: "hold" | "pan" | "return" },
+>(zooms: T[], decided: ReadonlyMap<string, "hold" | "pan" | "return">): T[] {
   return zooms.map((zoom) => {
     const arrives = decided.get(zoom.id);
     return arrives === undefined ? zoom : { ...zoom, arrives };
@@ -845,7 +844,7 @@ function resolveOnce(
   givenScene: SceneDocument | undefined,
   hints: TimeSpan[],
   cameraFitWindow: { width: number; height: number } | null,
-  records: ReadonlyMap<string, "pan" | "return"> = new Map(),
+  records: ReadonlyMap<string, "hold" | "pan" | "return"> = new Map(),
 ): ResolvedPlan {
   // The page's layout px onto the screen the frames show (`screen-space.ts`).
   // Here and not in `planScene`: the plan's cursor segments are also

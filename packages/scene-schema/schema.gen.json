@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 18
+      "const": 19
     },
     "meta": {
       "type": "object",
@@ -1545,8 +1545,13 @@
             "type": "string",
             "enum": [
               "pan",
-              "return"
+              "return",
+              "hold"
             ]
+          },
+          "banded": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -1609,7 +1614,8 @@
       "type": "string",
       "enum": [
         "clock",
-        "beats"
+        "beats",
+        "zones"
       ]
     },
     "zoomsSkipped": {

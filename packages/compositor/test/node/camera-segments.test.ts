@@ -291,7 +291,7 @@ describe("returnsBetween", () => {
   // An unrecorded pair, as `resolvePlan` upcasts it: decided by
   // `legacyArrives`, then drawn from that record.
   it("pans exactly where returnsBetween says there is no room to return", () => {
-    const solve = (gapMs: number, arrives?: "pan" | "return") =>
+    const solve = (gapMs: number, arrives?: "hold" | "pan" | "return") =>
       solveCamera(
         [
           zoom({ id: "a", actionId: "act-1", offsetMs: 0 }),

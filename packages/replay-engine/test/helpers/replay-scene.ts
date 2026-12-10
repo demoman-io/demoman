@@ -62,7 +62,7 @@ export function scene(over: SceneOptions = {}): SceneDocument {
     typeof spec === "string" ? { id: spec, treePath: "button:1" } : spec,
   );
   return {
-    schemaVersion: 18,
+    schemaVersion: 19,
     meta: {
       id: "scene-1",
       name: "take",

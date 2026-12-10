@@ -22,7 +22,7 @@ export interface CameraDecision {
    *  the fact is kept. */
   aim: { anchor: Identity } | { point: true };
   scale: number | null;
-  arrives: "pan" | "return" | null;
+  arrives: "hold" | "pan" | "return" | null;
   note: string | null;
   /** The step the zoom ends on; null when it has no authored end. */
   end: number | "unplaced" | null;
@@ -66,7 +66,7 @@ export interface DecisionRecord {
    *  assembled since is stamped, and a record is made from one that was just
    *  run, so reading the field is enough here (`cameraRulesOf` would need a
    *  bundle this door is not given). */
-  cameraRules: "clock" | "beats" | null;
+  cameraRules: "clock" | "beats" | "zones" | null;
   arrivesFinal: boolean;
   tailMs: number | null;
   zoomDefault: { scale: number; stillScale: number } | null;

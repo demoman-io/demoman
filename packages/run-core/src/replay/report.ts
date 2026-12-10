@@ -498,7 +498,7 @@ export interface RunReport {
   returnsPanned?: { step: string; note: string }[];
   /** Which rules made the take's zoom records (`SceneDocument.cameraRules`).
    *  Absent when there is no take. */
-  cameraRules?: "clock" | "beats";
+  cameraRules?: "clock" | "beats" | "zones";
 }
 
 /**

@@ -333,6 +333,10 @@ const steps: Record<number, MigrationStep> = {
   // v17 document changes; the bump makes an older build refuse a take whose
   // select it would not know.
   17: (doc) => ({ ...doc, schemaVersion: 18 }),
+  // v18 -> v19 (2026-12-10): a zoom's `arrives` may be `hold`. Nothing in a
+  // v18 document changes; the bump makes an older build refuse a take whose
+  // hold it would not know.
+  18: (doc) => ({ ...doc, schemaVersion: 19 }),
 };
 
 /**
