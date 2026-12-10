@@ -25,16 +25,25 @@ export interface HomeFeeds {
 
 /**
  * Whether a change under `takes/` (the path relative to it) can change the
- * listing: a top-level entry (a take folder made, renamed or removed) or
- * `<id>/scene.json*` (the scene, or its temp file mid-rename). Thumbnails,
- * frames, `outputs.json` and `.busy/` change often and never the listing.
+ * listing: a top-level entry (a take folder made, renamed or removed),
+ * `<id>/scene.json*` (the scene, or its temp file mid-rename), or
+ * `<id>/status.json*` and `<id>/video.json*`: a run's last writes, the take
+ * completing and then joining its video, land after the scene and can land
+ * after the settle, so they must announce the take again (an editor learns
+ * of a newer video from them). Thumbnails, frames, `outputs.json`,
+ * `report.json` and `.busy/` change often and never the listing.
  * A change that cannot be placed counts, because missing one is a stale page.
  */
 export function isTakesChange(filename: string | null): boolean {
   if (filename === null) return true;
   const segments = filename.split(/[\\/]/).filter((s) => s !== "");
   if (segments.length <= 1) return true;
-  return (segments[1] as string).startsWith("scene.json");
+  const name = segments[1] as string;
+  return (
+    name.startsWith("scene.json") ||
+    name.startsWith("status.json") ||
+    name.startsWith("video.json")
+  );
 }
 
 /** `kits.json` itself and its temp files; a reset's `.bak-` copy is not it. */

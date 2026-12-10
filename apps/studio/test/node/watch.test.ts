@@ -144,6 +144,13 @@ describe("isTakesChange", () => {
     [".trash-1", true],
     ["t1/scene.json", true],
     ["t1/scene.json.tmp-1", true],
+    // A run's last writes, after the scene: the take completes, then joins
+    // its video. Each can land after the settle, and must announce again.
+    ["t1/status.json", true],
+    ["t1/status.json.4242.1765000000000.0f8c.tmp", true],
+    ["t1/video.json", true],
+    ["t1/video.json.4242.1765000000000.0f8c.tmp", true],
+    ["t1/report.json", false],
     ["t1/thumbs/x.jpg", false],
     ["t1/frames/kf.jpg", false],
     ["t1/outputs.json", false],
