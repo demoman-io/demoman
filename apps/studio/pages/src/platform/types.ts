@@ -17,6 +17,7 @@ import type {
   RepoFoldersAnswer,
   RepoPrBody,
   RepoRemoveAnswer,
+  SceneWriter,
   SetupPrWire,
   StudioEvent,
   TakesAnswer,
@@ -41,6 +42,9 @@ export type CiEvent = Extract<StudioEvent, { type: "ci" }>;
  */
 export interface Platform {
   scenes: {
+    /** Who this page is when it saves: sent with every `put`. `unknown`
+     *  when the page named no writer. */
+    self: SceneWriter;
     /** Null when no such take is stored. Rejects with the store's reason
      *  when the read itself failed. The chrome side has no revisions, so
      *  `revision` is always null there. */
@@ -50,6 +54,9 @@ export interface Platform {
       /** What reading the take took away from it (`migrateToCurrent`'s
        *  notes), said once in the take's notes. */
       notes: string[];
+      /** Who wrote this revision; null when no write through the Studio
+       *  made the file as it is. */
+      writtenBy: SceneWriter | null;
     } | null>;
     /** Rejects with the store's sentence when the write was refused. */
     put(

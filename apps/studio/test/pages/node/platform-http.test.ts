@@ -334,7 +334,7 @@ describe("scenes", () => {
         ? json(409, {
             reason: "changedElsewhere",
             detail:
-              "This video changed in another window. Reopen it to keep editing.",
+              "This video changed in another window, so this change was not saved.",
           })
         : undefined,
     );
@@ -344,13 +344,67 @@ describe("scenes", () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(StudioError);
     expect((error as StudioError).message).toBe(
-      "This video changed in another window. Reopen it to keep editing.",
+      "This video changed in another window, so this change was not saved.",
     );
     expect((error as StudioError).reason).toBe("changedElsewhere");
     // Premise: the PUT went, with the revision as If-Match.
     const put = studio.calls.find((c) => c.method === "PUT");
     expect(put?.url).toBe(`/api/takes/${scene.meta.id}/scene`);
     expect(put?.headers["If-Match"]).toBe("r-1");
+  });
+
+  it("names its page on a save: the editor by window, the library, and no one", async () => {
+    studio.route((c) =>
+      c.method === "PUT" ? json(200, { revision: "r-2" }) : undefined,
+    );
+    const editor = createPlatform({ writer: "editor" });
+    const library = createPlatform({ writer: "library" });
+    const nobody = createPlatform();
+    // Premise: the editor's window id is one made value, and the others name none.
+    expect(editor.scenes.self.page).toBe("editor");
+    expect(library.scenes.self).toEqual({ page: "library" });
+    expect(nobody.scenes.self).toEqual({ page: "unknown" });
+    const windowId = (editor.scenes.self as { window: string }).window;
+    expect(windowId).not.toBe("");
+
+    const headerOf = async (p: ReturnType<typeof createPlatform>) => {
+      studio.calls.length = 0;
+      await p.scenes.put(readonlyScene(), "r-1");
+      const put = studio.calls.find((c) => c.method === "PUT");
+      expect(put?.headers["If-Match"]).toBe("r-1");
+      return put?.headers["X-Demoman-Writer"];
+    };
+    expect(await headerOf(editor)).toBe(`editor ${windowId}`);
+    expect(await headerOf(editor)).toBe(`editor ${windowId}`);
+    expect(await headerOf(library)).toBe("library");
+    expect(await headerOf(nobody)).toBeUndefined();
+  });
+
+  it("hands writtenBy through as the Studio answered it", async () => {
+    const platform = createPlatform();
+    const scene = readonlyScene();
+    const answer = (writtenBy: unknown) =>
+      json(200, {
+        scene,
+        revision: "r-3",
+        notes: [],
+        videoId: null,
+        videoError: null,
+        writtenBy,
+      });
+    // Routes are tried in order, so one route reads what the test sets.
+    let written: unknown = { page: "editor", window: "w1" };
+    studio.route((c) =>
+      c.url === `/api/takes/${scene.meta.id}/scene`
+        ? answer(written)
+        : undefined,
+    );
+    expect((await platform.scenes.get(scene.meta.id))?.writtenBy).toEqual({
+      page: "editor",
+      window: "w1",
+    });
+    written = null;
+    expect((await platform.scenes.get(scene.meta.id))?.writtenBy).toBeNull();
   });
 
   it("answers the new revision for a save that landed", async () => {
