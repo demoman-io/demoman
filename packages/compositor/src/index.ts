@@ -33,6 +33,7 @@ export {
   type CameraKey,
   type CameraSegment,
   clampCameraCenter,
+  DEAD_INSET,
   fitScaleFor,
   frameCamera,
   heldThroughEndMs,
@@ -40,10 +41,14 @@ export {
   MIN_PAN_MS,
   type MotionTimings,
   motionTimings,
+  PAN_REACH,
   pullOutLandsAt,
   returnsBetween,
   sampleCamera,
   solveCamera,
+  ZONE_BAND,
+  zoneArrives,
+  zoomWindow,
 } from "./plan/camera.js";
 export {
   type CameraTrack,

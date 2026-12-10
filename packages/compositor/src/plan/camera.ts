@@ -681,6 +681,99 @@ export function heldUntilOf(
   );
 }
 
+/** The dead zone's inset on each side, as a share of the window's width and
+ *  height: the target sits in the middle 70% of the shot (set B, picked
+ *  2026-12-10 from rendered options). */
+export const DEAD_INSET = 0.15;
+/** How far the next target's centre may be from the window's centre, in
+ *  windows, for a pan rather than a pull back. */
+export const PAN_REACH = 0.75;
+/** The band round each threshold, in the threshold's own unit (a share of a
+ *  window): see `zoneArrives`. */
+export const ZONE_BAND = 0.05;
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/**
+ * The CSS window a zoom at `scale` aimed at `rect` shows: `drawn` (the
+ * viewport, or the 9:16 cover window) over `scale`, its centre clamped into
+ * the canvas `viewport` as the renderer clamps it (`clampCameraCenter`).
+ */
+export function zoomWindow(
+  rect: Box,
+  scale: number,
+  drawn: { width: number; height: number },
+  viewport: { width: number; height: number },
+): Box {
+  const k = Math.max(1, scale);
+  const c = clampCameraCenter(
+    { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+    k,
+    drawn,
+    viewport,
+  );
+  const width = Math.min(drawn.width / k, viewport.width);
+  const height = Math.min(drawn.height / k, viewport.height);
+  return { x: c.x - width / 2, y: c.y - height / 2, width, height };
+}
+
+/**
+ * Hold, pan or pull back to a zoom whose target is `target` when the zoom
+ * before it shows `window` (`zoomWindow`; CSS px of the capture viewport).
+ * Asked only of an adjacent pair (no room for a return between them): that
+ * is the caller's. In order: a `waited` pair returns; the target grown by
+ * `fitMarginPx` inside the dead zone (the window inset by `DEAD_INSET` of
+ * its width and height) holds; its centre within `PAN_REACH` windows of the
+ * window's centre (`max(|dx| / width, |dy| / height)`) pans; otherwise it
+ * returns. Nothing measured in time decides it.
+ *
+ * The band: a pair is `banded` when it is within `ZONE_BAND` of a threshold.
+ * For the dead zone that is the smallest share of the window's width or
+ * height left clear round the grown target (negative when it pokes out)
+ * within `ZONE_BAND` of `DEAD_INSET`; for the reach, `reach` within
+ * `ZONE_BAND` of `PAN_REACH`. There `previous`, the side the flow's earlier
+ * take recorded for this pair, wins when it is one of that threshold's two
+ * sides (hold or pan at the dead zone, pan or return at the reach); any
+ * other `previous` leaves the rule's side. A layout that moved a target by
+ * less than the band then cannot flip the camera between two recordings.
+ */
+export function zoneArrives(
+  window: Box,
+  target: Box,
+  opts: { waited: boolean; previous?: "hold" | "pan" | "return" | null },
+): { arrives: "hold" | "pan" | "return"; banded: boolean } {
+  if (opts.waited) return { arrives: "return", banded: false };
+  const m = CAMERA_DEFAULTS.fitMarginPx;
+  const clear = Math.min(
+    (target.x - m - window.x) / window.width,
+    (target.y - m - window.y) / window.height,
+    (window.x + window.width - (target.x + target.width + m)) / window.width,
+    (window.y + window.height - (target.y + target.height + m)) / window.height,
+  );
+  const reach = Math.max(
+    Math.abs(target.x + target.width / 2 - (window.x + window.width / 2)) /
+      window.width,
+    Math.abs(target.y + target.height / 2 - (window.y + window.height / 2)) /
+      window.height,
+  );
+  const rule =
+    clear >= DEAD_INSET ? "hold" : reach <= PAN_REACH ? "pan" : "return";
+  const { previous } = opts;
+  if (Math.abs(clear - DEAD_INSET) <= ZONE_BAND) {
+    return {
+      arrives: previous === "hold" || previous === "pan" ? previous : rule,
+      banded: true,
+    };
+  }
+  if (Math.abs(reach - PAN_REACH) <= ZONE_BAND) {
+    return {
+      arrives: previous === "pan" || previous === "return" ? previous : rule,
+      banded: true,
+    };
+  }
+  return { arrives: rule, banded: false };
+}
+
 /**
  * Whether the camera returns to full frame between a zoom held until
  * `heldUntilMs` and the next arriving at `nextArrivalMs`: the gap has to pay
