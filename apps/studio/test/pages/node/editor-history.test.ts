@@ -427,7 +427,7 @@ describe("per-command undo, against another writer's decisions", () => {
       ...other.scene,
       edits: { ...other.scene.edits, gaps: start.scene.edits.gaps },
     };
-    const pairs = decidePairsAgain(other.scene, undone, bundle);
+    const pairs = decidePairsAgain(other.scene, undone, bundle, []);
     const every = decideCameraAgain(undone, bundle);
     // Premise: deciding every record differs from deciding the pairs, so
     // the two rules are told apart here, and some pair kept its record.
