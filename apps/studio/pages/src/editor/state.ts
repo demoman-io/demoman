@@ -1,7 +1,12 @@
 import type { FrameBundle, TimeSpan } from "@demoman/compositor";
 import type { SceneDocument } from "@demoman/scene-schema";
 import { sameBranding } from "./branding";
-import { applyCommand, type EditCommand, labelOf } from "./commands";
+import {
+  applyCommand,
+  cameraRuleOf,
+  type EditCommand,
+  labelOf,
+} from "./commands";
 import {
   type Applied,
   changesBetween,
@@ -88,6 +93,9 @@ export function commandOn(
   ) {
     return { ...state, error: null };
   }
+  // Read off `next`, already decided: of it the rule reads only the
+  // smoothness, which deciding does not move.
+  const decided = cameraRuleOf(command, state.scene, next);
   return {
     scene: next,
     past: [
@@ -97,6 +105,7 @@ export function commandOn(
         changes: changesBetween(state.scene, next),
         before: state.scene,
         after: next,
+        ...(decided === null ? {} : { decided }),
       },
     ].slice(-UNDO_LIMIT),
     future: [],

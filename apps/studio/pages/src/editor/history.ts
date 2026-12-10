@@ -1,6 +1,10 @@
 import type { FrameBundle, TimeSpan } from "@demoman/compositor";
 import { type SceneDocument, SceneDocumentSchema } from "@demoman/scene-schema";
-import { decideCameraAgain } from "./commands";
+import {
+  type CameraRule,
+  decideCameraAgain,
+  decidePairsAgain,
+} from "./commands";
 
 /**
  * Per-command undo (spec 2026-11-28 second writer, §6). An entry holds the
@@ -27,6 +31,10 @@ export interface UndoEntry {
   /** The scene the command ran on and the scene it made. */
   before: SceneDocument;
   after: SceneDocument;
+  /** How the command decided the camera (`cameraRuleOf`): the rule an
+   *  undo or redo decides it again by when the records cannot come back.
+   *  Absent for a command that decides nothing. */
+  decided?: CameraRule;
 }
 
 export type Applied =
@@ -72,16 +80,19 @@ type Zoom = SceneDocument["camera"][number];
 const withoutArrives = (camera: readonly Zoom[]): Omit<Zoom, "arrives">[] =>
   camera.map(({ arrives: _decided, ...zoom }) => zoom);
 
-/** The camera's decisions, left out of every change: see `move`. */
+/** The camera's decisions, left out of every change: see `move`. Only
+ *  what was decided, each zoom's `arrives` and the stamp: a zoom's scale or
+ *  a pause is not a decision, and an entry that changed only those decided
+ *  nothing. */
 const decision = (scene: SceneDocument): unknown => ({
-  camera: scene.camera,
+  arrives: Object.fromEntries(scene.camera.map((c) => [c.id, c.arrives])),
   arrivesFinal: scene.arrivesFinal,
 });
 
 /**
  * Whether moving `entry` can decide the camera again (`move`): only an
- * entry whose command changed the zooms or their decisions. The session
- * waits for the motion hints for these, as for a command that may
+ * entry whose command changed what the camera decided. The session waits
+ * for the motion hints for these, as for a command that may
  * (`mayDecideCamera`).
  */
 export const entryMayDecideCamera = (entry: UndoEntry): boolean =>
@@ -247,22 +258,29 @@ function move(
         return { refused: `${where(change.path)} is gone` };
     }
     // `arrives` is the camera's decision about the zoom before each one,
-    // left out of the changes because any zoom edit decides every one
-    // again. The target's come back only onto the very scene they were
-    // decided on, as far as the decision reads it; otherwise the camera is
-    // decided again on the frames, as after any zoom edit
-    // (`decideCameraAgain`), so the renderer never decides over a record.
+    // left out of the changes because the command decided them by its own
+    // rule. The target's come back only onto the very scene they were
+    // decided on, as far as the decision reads it; otherwise they are
+    // decided again on the frames by the rule the command used: every one
+    // after a zoom edit, only the pairs the moved beats lie between after a
+    // pause or a cut, the others keeping the records `scene` holds. So the
+    // renderer never decides over a record, and another writer's records
+    // the command never touched stay theirs.
     if (entryMayDecideCamera(entry)) {
       const target = entry[to];
       if (sameValue(decidedFrom(draft), decidedFrom(target))) {
         draft.camera = structuredClone(target.camera);
         if (target.arrivesFinal === undefined) delete draft.arrivesFinal;
         else draft.arrivesFinal = target.arrivesFinal;
-      } else draft = decideCameraAgain(draft, bundle, hints);
+      } else
+        draft =
+          entry.decided === "pairs"
+            ? decidePairsAgain(scene, draft, bundle, hints)
+            : decideCameraAgain(draft, bundle, hints);
     }
   } catch (error) {
-    // Not another writer's change: `decideCameraAgain` refusing a take with
-    // records and no frames. The entry is still good once they load.
+    // Not another writer's change: `decideCameraAgain` or
+    // `decidePairsAgain` refusing a take with records and no frames. The entry is still good once they load.
     return {
       failed: error instanceof Error ? error.message : String(error),
     };

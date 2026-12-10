@@ -5,6 +5,7 @@ import { readonlyScene } from "../../../../../packages/replay-engine/test/helper
 import {
   applyCommand,
   decideCameraAgain,
+  decidePairsAgain,
   type EditCommand,
   labelOf,
 } from "../../../pages/src/editor/commands";
@@ -343,7 +344,11 @@ describe("per-command undo", () => {
 });
 
 describe("per-command undo, against another writer's decisions", () => {
-  it("decides the returns again when another writer changed what they were decided from", () => {
+  // A scale edit decides nothing (`applyCommand`), so its undo decides
+  // nothing either: the records another writer's pause decided stay
+  // theirs. Red if the entry counts the zooms' other fields as a decision:
+  // the undo then decides every record again from the clock.
+  it("leaves the returns as they stand when its command decided none", () => {
     const bundle = proceduralBundle();
     const start = initEditor(planned());
     const edited = runCommand(
@@ -352,37 +357,90 @@ describe("per-command undo, against another writer's decisions", () => {
       ids(),
       bundle,
     );
-    // Premise: a scale edit keeps every `arrives`.
-    expect(carriesArrives(edited.scene)).toBe(3);
-    // The other writer changes the smoothness, which decides every return
-    // again on the frames.
+    // Premise: a scale edit keeps every `arrives`, and its entry says it
+    // decided nothing.
+    expect(edited.scene.camera).toEqual(
+      start.scene.camera.map((c) =>
+        c.id === "z-1" ? { ...c, scale: 2.5 } : c,
+      ),
+    );
+    expect(edited.past.at(-1)?.decided).toBeUndefined();
+    // The other writer sets a pause, which decides the pairs around it on
+    // the frames.
     const other = {
       ...edited,
       scene: applyCommand(
         edited.scene,
-        { kind: "setMotion", patch: { smoothness: 1 } },
+        { kind: "setGap", afterActionId: "act-1", durationMs: 900 },
         ids(),
         bundle,
       ),
     };
     expect(other.scene.arrivesFinal).toBe(true);
-    expect(other.scene.camera.map((c) => c.arrives)).not.toEqual(
-      edited.scene.camera.map((c) => c.arrives),
-    );
+    const theirs = arrivesOf(other.scene, ["z-1", "z-2", "z-3"]);
+    // Premise: the clock decides otherwise, so an undo that decided again
+    // would differ below.
+    expect(
+      arrivesOf(
+        decideCameraAgain(withZoom(other.scene, "z-1", { scale: 1.8 }), bundle),
+        ["z-1", "z-2", "z-3"],
+      ),
+    ).not.toEqual(theirs);
 
     const back = undo(other, bundle);
     expect(back.error).toBeNull();
     expect(zoom(back.scene, "z-1")?.scale).toBe(1.8);
-    expect(back.scene.motion?.smoothness).toBe(1);
-    // `start`'s returns were decided at the old smoothness: not restored,
-    // but decided again on the frames, as after any zoom edit.
-    expect(back.scene.camera).toEqual(
-      decideCameraAgain(withZoom(other.scene, "z-1", { scale: 1.8 }), bundle)
-        .camera,
+    expect(back.scene.edits.gaps).toEqual(other.scene.edits.gaps);
+    expect(arrivesOf(back.scene, ["z-1", "z-2", "z-3"])).toEqual(theirs);
+    expect(back.scene.arrivesFinal).toBe(true);
+
+    // Nothing to decide, so no frames are needed: the refusal for a take
+    // whose frames are not loaded is for an undo that decides.
+    expect(undo(other).scene).toEqual(back.scene);
+  });
+
+  // A pause decides only the pairs its beat lies between, so an undo that
+  // cannot bring the records back decides only those again, and every
+  // other pair keeps the record the scene holds. Red if the fallback
+  // decides every record again.
+  it("decides only the pairs a pause moved when its records cannot come back", () => {
+    const bundle = proceduralBundle();
+    const start = initEditor(planned());
+    const paused = runCommand(
+      start,
+      { kind: "setGap", afterActionId: "act-1", durationMs: 900 },
+      ids(),
+      bundle,
     );
-    expect(arrivesOf(back.scene, ["z-1", "z-2", "z-3"])).not.toEqual(
-      arrivesOf(start.scene, ["z-1", "z-2", "z-3"]),
-    );
+    expect(paused.error).toBeNull();
+    // Premise: the pause decided its pairs, and its entry says by which
+    // rule.
+    expect(paused.scene.arrivesFinal).toBe(true);
+    expect(paused.past.at(-1)?.decided).toBe("pairs");
+    // Another writer moves something the records were decided from.
+    const other = elsewhere(paused, (s) => withZoom(s, "z-3", { scale: 2.5 }));
+
+    const back = undo(other, bundle);
+    expect(back.error).toBeNull();
+    expect(back.scene.edits.gaps).toEqual(start.scene.edits.gaps);
+    const undone = {
+      ...other.scene,
+      edits: { ...other.scene.edits, gaps: start.scene.edits.gaps },
+    };
+    const pairs = decidePairsAgain(other.scene, undone, bundle);
+    const every = decideCameraAgain(undone, bundle);
+    // Premise: deciding every record differs from deciding the pairs, so
+    // the two rules are told apart here, and some pair kept its record.
+    expect(every.camera).not.toEqual(pairs.camera);
+    expect(
+      pairs.camera.some(
+        (c) =>
+          c.arrives !== undefined &&
+          zoom(other.scene, c.id)?.arrives === c.arrives &&
+          zoom(every, c.id)?.arrives !== c.arrives,
+      ),
+    ).toBe(true);
+    expect(back.scene.camera).toEqual(pairs.camera);
   });
 
   it("decides the camera again on the frames when the returns cannot come back", () => {

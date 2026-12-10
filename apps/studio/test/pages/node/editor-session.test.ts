@@ -1157,6 +1157,51 @@ describe("editor session — a second writer", () => {
     expect(s.stored.arrivesFinal).toBe(true);
   });
 
+  // Red if an undo of an entry that decided nothing waits for the motion
+  // hints, or decides the camera again: the scale edit's undo leaves every
+  // record the other writer's pause left.
+  it("undoes a scale change without the hints, leaving the returns as they stand", async () => {
+    const s = store();
+    let armed = false;
+    const hints = vi.fn(async () => {
+      if (armed) throw new Error("the hints were awaited");
+      return [];
+    });
+    const d = s.deps({ hints });
+    const { session, zoomId } = await withZoom(s, d);
+    await session.dispatch({
+      kind: "addZoom",
+      marker: { actionId: "act-1", offsetMs: 0 },
+      target: { kind: "element", anchorId: "a-search" },
+      scale: 2,
+    });
+    await session.dispatch({ kind: "setZoomScale", id: zoomId, scale: 3 });
+    // Another writer sets a pause, and its camera decides a record the
+    // editor's frames would not.
+    s.writeAsOther((scene) => ({
+      ...scene,
+      edits: {
+        ...scene.edits,
+        gaps: [{ id: "gap-x", afterActionId: "act-2", durationMs: 900 }],
+      },
+      camera: scene.camera.map((c, i) =>
+        i === 1 ? { ...c, arrives: c.arrives === "pan" ? "return" : "pan" } : c,
+      ),
+    }));
+    await session.reload();
+    const theirs = s.stored.camera.map((c) => c.arrives);
+    // Premise: the take carries records at stake.
+    expect(theirs.filter((a) => a !== undefined).length).toBeGreaterThan(0);
+    armed = true;
+    const asked = hints.mock.calls.length;
+
+    await session.undo();
+    expect(session.snapshot().error).toBeNull();
+    expect(hints).toHaveBeenCalledTimes(asked);
+    expect(s.stored.camera.find((c) => c.id === zoomId)?.scale).toBe(2);
+    expect(s.stored.camera.map((c) => c.arrives)).toEqual(theirs);
+  });
+
   it("says whether a write failed while settled() waited, even in the sentence already on screen", async () => {
     const s = store();
     const d = s.deps();

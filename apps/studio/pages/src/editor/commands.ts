@@ -636,13 +636,34 @@ export function applyCommand(
   hints: TimeSpan[] = [],
 ): SceneDocument {
   const next = reduce(scene, command, newId);
+  const rule = cameraRuleOf(command, scene, next);
   return SceneDocumentSchema.parse(
-    ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next)
+    rule === "all"
       ? decideCameraAgain(next, bundle, hints)
-      : BEAT_EDITS.has(command.kind)
+      : rule === "pairs"
         ? decidePairsAgain(scene, next, bundle, hints)
         : next,
   );
+}
+
+/** Every pan or return decided again (`decideCameraAgain`), or only the
+ *  pairs whose beats moved (`decidePairsAgain`). */
+export type CameraRule = "all" | "pairs";
+
+/**
+ * Which rule `applyCommand` decides the camera by when `command` takes
+ * `scene` to `next` (before any decision), or null for none. Recorded on
+ * the command's undo entry, so an undo that cannot bring the records back
+ * decides them again by the same rule (`history.ts`).
+ */
+export function cameraRuleOf(
+  command: EditCommand,
+  scene: SceneDocument,
+  next: SceneDocument,
+): CameraRule | null {
+  if (ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next))
+    return "all";
+  return BEAT_EDITS.has(command.kind) ? "pairs" : null;
 }
 
 /**
@@ -755,7 +776,7 @@ function refuseWithoutFrames(next: SceneDocument, atStake: boolean): void {
  * refused, saying why: dropping them would turn the walk's pans elsewhere
  * into the clock's returns.
  */
-function decidePairsAgain(
+export function decidePairsAgain(
   before: SceneDocument,
   next: SceneDocument,
   bundle: FrameBundle | null,
