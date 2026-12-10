@@ -200,11 +200,12 @@ export function createSession(deps: SessionDeps) {
    *  still a new failure. */
   let failedWrites = 0;
   /**
-   * The last write whose save threw, so its answer is unknown and it may
-   * have landed: the state it ran on, the state it would have made, and
-   * the error it left. A read that brings this window's write of that very
-   * scene back says it did (`adopt`). Not kept for a refusal the store
-   * answered (a 409 run out, a take gone): those did not land.
+   * The last write whose save threw, so whether it landed is not known:
+   * the state it ran on, the state it would have made, and the error it
+   * left. Every refusal `saveScene` rejects with sets it, a store's sentence
+   * as much as a lost connection; only a read written by this window whose
+   * scene equals this write's says it landed (`adopt`), which a refused
+   * write cannot produce. A 409 that ran out, or a take gone, never sets it.
    */
   let unanswered: {
     from: EditorState;
