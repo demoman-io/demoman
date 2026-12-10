@@ -306,7 +306,7 @@ describe("two editor windows on one take", () => {
       const { seg, grab } = await vi.waitFor(
         async () => {
           const read = await a.evaluate(
-            ([segSel, capSel]) => {
+            ([segSel, capSel]: [string, string]) => {
               const box = (el: Element | null) => {
                 if (el === null) return null;
                 const r = el.getBoundingClientRect();
@@ -328,7 +328,7 @@ describe("two editor windows on one take", () => {
                 owed: document.body.getAttribute("data-render-owed"),
               };
             },
-            [segment, '.cap[data-cap="end"]'],
+            [segment, '.cap[data-cap="end"]'] as [string, string],
           );
           const { seg, grab } = read;
           if (
