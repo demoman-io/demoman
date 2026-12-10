@@ -304,6 +304,55 @@ describe("editor main — a change made elsewhere", () => {
     expect(notice()?.textContent).toContain("Updated by the Flows page.");
   }, 20_000);
 
+  // Red if only a release lets the hold go: the release of a press the
+  // author switched away from lands in another window, and the change
+  // elsewhere would wait for the next press.
+  it.each([
+    [
+      "the window loses the focus",
+      () => window.dispatchEvent(new Event("blur")),
+    ],
+    [
+      "the page is hidden",
+      () => {
+        Object.defineProperty(document, "visibilityState", {
+          value: "hidden",
+          configurable: true,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      },
+    ],
+  ])(
+    "a held reload runs when %s mid-press",
+    async (_, away) => {
+      await import("../../../pages/entrypoints/editor/main");
+      await openCursorPanel();
+      const before = shownScale();
+      document
+        .getElementById("timeline")
+        ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      const listed = listingReads(memory);
+      memory.writeAsOther(withScale(1.6), { page: "library" });
+      await vi.waitFor(() => {
+        if (listingReads(memory) === listed) throw new Error("event not heard");
+      });
+      await drain();
+      // Premise: the press holds it.
+      expect(shownScale()).toBe(before);
+
+      try {
+        away();
+        await vi.waitFor(() => {
+          if (shownScale() !== "1.6") throw new Error("still held");
+        });
+      } finally {
+        // jsdom's own value back, for the tests after this one.
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    },
+    20_000,
+  );
+
   it("a right-click holds nothing: its release may never come", async () => {
     await import("../../../pages/entrypoints/editor/main");
     await openCursorPanel();

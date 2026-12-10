@@ -774,16 +774,20 @@ document.addEventListener(
   },
   true,
 );
-window.addEventListener(
-  "contextmenu",
-  () => {
-    releaseReload();
-    // A Control-click's menu takes its release too: pay what the press
-    // held (`renderUnlessHeld`).
-    if (renderOwed) render(session.snapshot());
-  },
-  true,
-);
+/** A press whose release this page may never see: run the reload it held,
+ *  and pay the render it owed (`renderUnlessHeld`). */
+function letGoOfPress(): void {
+  releaseReload();
+  if (renderOwed) render(session.snapshot());
+}
+// A Control-click's menu takes its release too.
+window.addEventListener("contextmenu", letGoOfPress, true);
+// So does a switch away mid-press (Cmd+Tab): the release lands in another
+// window, and the change elsewhere would wait for the next press.
+window.addEventListener("blur", letGoOfPress);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") letGoOfPress();
+});
 const pointerReleased = (): void => {
   pointerHeld = false;
   releaseReload();
