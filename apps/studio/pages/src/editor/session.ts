@@ -103,6 +103,17 @@ const GONE: Record<GoneError["what"], string> = {
   anchor: "the element it aimed at is gone",
 };
 
+/**
+ * Whether two reads of a take's frames name the same frames. The whole
+ * bundle as the studio serves it, not its refs alone: a ref is
+ * `kf:<take>:<index>`, a name a second recording of the take mints again,
+ * and the markers, rects and `madeFrom` beside the refs are what an edit
+ * decides the camera from. Text, not pixels: one stringify per read.
+ */
+const sameFrames = (a: FrameBundle | null, b: FrameBundle | null): boolean =>
+  a === b ||
+  (a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b));
+
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 /** A reason set inside one of our sentences, its own full stop dropped. */
@@ -240,7 +251,10 @@ export function createSession(deps: SessionDeps) {
     // `madeFrom` in place of a real bundle — every reader downstream would
     // silently operate on the wrong shape instead of throwing here.
     const active = await deps.bundles.active(deps.sceneId);
-    bundle = active.bundle;
+    // The same frames read again keep the object held: the preview's decoded
+    // source, the motion hints and the drawn picture are keyed on it, and a
+    // new object for the same frames decoded and detected them all again.
+    if (!sameFrames(bundle, active.bundle)) bundle = active.bundle;
     replay = active.replay;
   };
 
@@ -257,7 +271,8 @@ export function createSession(deps: SessionDeps) {
    */
   const adopt = async (read: SceneRead): Promise<void> => {
     // A renderMode change moves the frames, and a re-run command decides
-    // the camera from them (`applyCommand`'s bundle).
+    // the camera from them (`applyCommand`'s bundle). Frames that did not
+    // move keep the bundle held (`readFrames`).
     await readFrames();
     state = { ...state, scene: read.scene, dirty: false, hoverReport: null };
     revision = read.revision;

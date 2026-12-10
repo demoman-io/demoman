@@ -767,6 +767,49 @@ describe("editor session — a second writer", () => {
     expect(session.snapshot().hoverReport).toBeNull();
   });
 
+  // Red if a reload swaps in every bundle it reads: the preview's decoded
+  // frames and the motion hints are keyed on the object held.
+  it("keeps the bundle it holds when a reload reads the same frames, and swaps it when they moved", async () => {
+    const s = store();
+    const frames = proceduralBundle();
+    const other = captureBundle();
+    // As the studio answers: a new object on every read.
+    let serving = frames;
+    const d = s.deps({
+      bundles: {
+        active: vi.fn(async () => ({
+          bundle: structuredClone(serving),
+          replay: null,
+        })),
+        load: vi.fn(),
+      },
+    });
+    const session = createSession(d);
+    await session.load();
+    const held = session.snapshot().bundle;
+
+    s.writeAsOther((scene) => ({
+      ...scene,
+      meta: { ...scene.meta, name: "Named elsewhere" },
+    }));
+    await session.reload();
+    // Premise: the reload adopted the rename, reading the frames again.
+    expect(session.snapshot().scene.meta.name).toBe("Named elsewhere");
+    expect(d.bundles.active).toHaveBeenCalledTimes(2);
+    expect(session.snapshot().bundle).toBe(held);
+
+    // "Back to your recording" elsewhere: other frames.
+    serving = other;
+    s.writeAsOther((scene) => ({
+      ...scene,
+      meta: { ...scene.meta, renderMode: "screen" },
+    }));
+    await session.reload();
+    expect(d.bundles.active).toHaveBeenCalledTimes(3);
+    expect(session.snapshot().bundle).not.toBe(held);
+    expect(session.snapshot().bundle).toEqual(other);
+  });
+
   it("keeps scene, revision and frames together when a reload's frame read fails, and adopts all three next time", async () => {
     const s = store();
     const other = { ...proceduralBundle(), madeFrom: [] };
