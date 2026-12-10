@@ -299,11 +299,52 @@ describe("two editor windows on one take", () => {
         { timeout: PAINT_MS, interval: 50 },
       );
       await settled(a);
-      const cap = `${segment} .cap[data-cap="end"]`;
-      const seg = await a.locator(segment).first().boundingBox();
-      const grab = await a.locator(cap).first().boundingBox();
-      if (seg === null || grab === null)
-        throw new Error(`no zoom to drag: ${await evidence()}`);
+      // Waited for, not read once: on the slower Linux runner the timeline
+      // can still be rebuilding from the undo's echo when this is reached,
+      // and a box read mid-rebuild is null. The failure names what the
+      // timeline held.
+      const { seg, grab } = await vi.waitFor(
+        async () => {
+          const read = await a.evaluate(
+            ([segSel, capSel]) => {
+              const box = (el: Element | null) => {
+                if (el === null) return null;
+                const r = el.getBoundingClientRect();
+                return { x: r.x, y: r.y, width: r.width, height: r.height };
+              };
+              const segEl = document.querySelector(segSel);
+              return {
+                seg: box(segEl),
+                grab: box(segEl?.querySelector(capSel) ?? null),
+                window: [innerWidth, innerHeight],
+                segments: [...document.querySelectorAll(segSel)].map((el) => {
+                  const r = el.getBoundingClientRect();
+                  const s = getComputedStyle(el);
+                  return `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)} ${s.display}/${s.visibility}`;
+                }),
+                held: document
+                  .querySelector("#timeline")
+                  ?.getAttribute("data-render-held"),
+                owed: document.body.getAttribute("data-render-owed"),
+              };
+            },
+            [segment, '.cap[data-cap="end"]'],
+          );
+          const { seg, grab } = read;
+          if (
+            seg === null ||
+            grab === null ||
+            seg.width === 0 ||
+            grab.width === 0
+          ) {
+            throw new Error(
+              `no zoom to drag: ${JSON.stringify(read)}; ${await evidence()}`,
+            );
+          }
+          return { seg, grab };
+        },
+        { timeout: PAINT_MS, interval: 50 },
+      );
       const before = (await sceneOf(studio, takeId)).scene.camera[0];
       const x = grab.x + grab.width / 2;
       const y = grab.y + grab.height / 2;
