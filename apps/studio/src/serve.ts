@@ -4,8 +4,10 @@ import type { EventEmitter } from "node:events";
 import { mkdir } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import {
+  EXPORT_MOTION_VALUES,
   EXPORT_QUALITY_VALUES,
   type FileType,
+  isExportMotion,
   isExportQuality,
 } from "@demoman/run-core";
 import {
@@ -383,10 +385,11 @@ export function buildHandlers(o: {
           `Nothing was exported: ${body.error}.`,
         );
       }
-      const { fileType, revision, quality } = (body.value ?? {}) as {
+      const { fileType, revision, quality, motion } = (body.value ?? {}) as {
         fileType?: unknown;
         revision?: unknown;
         quality?: unknown;
+        motion?: unknown;
       };
       if (!FILE_TYPES.includes(fileType as FileType)) {
         return refuse(
@@ -410,6 +413,21 @@ export function buildHandlers(o: {
           `Nothing was exported: only an MP4 has a quality, not ${fileType === "gif" ? "a GIF" : "stills"}.`,
         );
       }
+      if (motion !== undefined && !isExportMotion(motion)) {
+        return refuse(
+          400,
+          "exportMotionInvalid",
+          `Nothing was exported: ${JSON.stringify(motion)} is not ${EXPORT_MOTION_VALUES.join(" or ")}.`,
+        );
+      }
+      // Stills have no motion: asked of them, it would be ignored.
+      if (motion !== undefined && fileType === "stills") {
+        return refuse(
+          400,
+          "exportMotionInvalid",
+          "Nothing was exported: stills have no motion to reduce.",
+        );
+      }
       if (typeof revision !== "string" || revision === "") {
         return refuse(
           428,
@@ -421,6 +439,7 @@ export function buildHandlers(o: {
         fileType: fileType as FileType,
         revision,
         ...(quality === undefined ? {} : { quality }),
+        ...(motion === undefined ? {} : { motion }),
       });
       if ("reason" in started) {
         return json(QUEUE_STATUS[started.reason], started);

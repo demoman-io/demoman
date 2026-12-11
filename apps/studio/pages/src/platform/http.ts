@@ -204,7 +204,7 @@ function outputRowOf(listing: OutputListing): OutputRow {
       ? null
       : saved.fileType === "stills"
         ? `${saved.width}×${saved.height}`
-        : `${saved.width}×${saved.height} · ${saved.fps} fps`;
+        : `${saved.width}×${saved.height} · ${saved.fps} fps${listing.motion === "reduced" ? " · reduced motion" : ""}`;
   return {
     kind: "file",
     key: `${listing.path}@${listing.renderedAt}`,
@@ -1109,7 +1109,7 @@ export function createPlatform(
       },
     },
     exports: {
-      async start(takeId, { fileType, revision, quality }) {
+      async start(takeId, { fileType, revision, quality, motion }) {
         // `aspect` is not sent: the revision pins the scene, and the scene
         // pins it (Global Constraints).
         if (revision === null) {
@@ -1123,6 +1123,7 @@ export function createPlatform(
           fileType,
           revision,
           ...(quality === undefined ? {} : { quality }),
+          ...(motion === undefined ? {} : { motion }),
         };
         starting += 1;
         let started: ExportStartAnswer | null = null;

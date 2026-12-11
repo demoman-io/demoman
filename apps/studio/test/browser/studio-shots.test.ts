@@ -407,6 +407,93 @@ function controlsPainted(page: Page) {
   });
 }
 
+/**
+ * The Export panel's Reduced motion row as painted: whether the points at
+ * its box's centre and at each of its words' land on them (not covered,
+ * not clipped), each word inside the panel, the row on screen, and the row
+ * clear of `#stage` and of the timeline (`#dock`) by their boxes and by
+ * what is painted at the row's corners. A rect alone is not the paint
+ * (CLAUDE.md), so every claim is a hit test beside its rect.
+ */
+function motionRowPainted(page: Page) {
+  return page.evaluate(() => {
+    const box = document.querySelector<HTMLInputElement>(
+      "[data-export-motion]",
+    );
+    const row = box?.closest("label");
+    const panel = row?.closest("[data-panel-export]");
+    const stage = document.getElementById("stage");
+    const dock = document.getElementById("dock");
+    if (!box || !row || !panel || !stage || !dock) {
+      return {
+        missing: { box: !!box, row: !!row, panel: !!panel, stage: !!stage },
+      };
+    }
+    const r = row.getBoundingClientRect();
+    const p = panel.getBoundingClientRect();
+    const hits = (e: Element, x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit !== null && e.contains(hit);
+    };
+    const centre = (e: Element) => {
+      const q = e.getBoundingClientRect();
+      return [q.left + q.width / 2, q.top + q.height / 2] as const;
+    };
+    const overlaps = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right &&
+      b.left < a.right &&
+      a.top < b.bottom &&
+      b.top < a.bottom;
+    // Inset a pixel: the row's own corners, painted by the row or the panel
+    // it sits in, never by the stage or the timeline.
+    const corners = [
+      [r.left + 1, r.top + 1],
+      [r.right - 1, r.top + 1],
+      [r.left + 1, r.bottom - 1],
+      [r.right - 1, r.bottom - 1],
+    ].map(([x, y]) => {
+      const hit = document.elementFromPoint(x as number, y as number);
+      return hit === null
+        ? "nothing"
+        : stage.contains(hit)
+          ? "stage"
+          : dock.contains(hit)
+            ? "dock"
+            : panel.contains(hit)
+              ? "panel"
+              : hit.outerHTML.slice(0, 80);
+    });
+    return {
+      checked: box.checked,
+      boxPainted: hits(box, ...centre(box)),
+      words: [...row.querySelectorAll("span")].map((w) => {
+        const q = w.getBoundingClientRect();
+        return {
+          text: w.textContent,
+          painted: hits(w, ...centre(w)),
+          inside: q.left >= p.left - 0.5 && q.right <= p.right + 0.5,
+        };
+      }),
+      onScreen: r.top >= 0 && r.bottom <= innerHeight && r.height > 16,
+      clearOfStage: !overlaps(r, stage.getBoundingClientRect()),
+      clearOfDock: !overlaps(r, dock.getBoundingClientRect()),
+      corners,
+    };
+  });
+}
+
+const MOTION_ROW_PAINTED = {
+  boxPainted: true,
+  words: [
+    { text: "Reduced motion", painted: true, inside: true },
+    { text: "the camera cuts", painted: true, inside: true },
+  ],
+  onScreen: true,
+  clearOfStage: true,
+  clearOfDock: true,
+  corners: ["panel", "panel", "panel", "panel"],
+};
+
 /** The least contrast a control's ink keeps on its fill: WCAG's 3:1 for a
  *  control's glyphs (1.4.11), which the quietest ink here, `--ink-4` on
  *  the near-black ground, clears at about 4.4:1. */
@@ -1110,6 +1197,31 @@ describe("the Studio's screenshot set", () => {
       const ticked = join(SHOTS, "editor-export-files-1440x900-dark.png");
       await page.screenshot({ path: ticked });
       shots.push(ticked);
+      // Reduced motion (camera spec B6), ticked by a real pointer, under the
+      // files it applies to. The shot above is its control: the same sheet
+      // with the box clear. Red if the row is covered, clipped, cut off past
+      // the panel, painted over the stage or the timeline, or the tick does
+      // not change what is painted.
+      const motionBox = page.locator("[data-export-motion]");
+      const motionOff = await motionBox.screenshot();
+      const off1440 = await motionRowPainted(page);
+      expect(off1440, "editor 1440x900: Reduced motion, clear").toEqual({
+        ...MOTION_ROW_PAINTED,
+        checked: false,
+      });
+      await motionBox.click();
+      const on1440 = await motionRowPainted(page);
+      expect(on1440, "editor 1440x900: Reduced motion, ticked").toEqual({
+        ...MOTION_ROW_PAINTED,
+        checked: true,
+      });
+      expect(
+        (await motionBox.screenshot()).equals(motionOff),
+        "editor 1440x900: the tick is painted",
+      ).toBe(false);
+      const motionShot = join(SHOTS, "editor-export-motion-1440x900-dark.png");
+      await page.screenshot({ path: motionShot });
+      shots.push(motionShot);
       // Settings → Export, with the Export folder under the
       // quality. Red if the field is not painted, shows no folder, or its
       // label or the --out-dir line is missing.
@@ -1160,6 +1272,30 @@ describe("the Studio's screenshot set", () => {
       expect(await limeOutsideItsPlaces(page), "editor 900x800: lime").toEqual(
         [],
       );
+      // Reduced motion stacked: scrolled to, shot clear (the control) and
+      // ticked, each asserted on its paint as at 1440x900.
+      const stackedBox = page.locator("[data-export-motion]");
+      await stackedBox.scrollIntoViewIfNeeded();
+      const stackedOff = await stackedBox.screenshot();
+      expect(
+        await motionRowPainted(page),
+        "editor 900x800: Reduced motion, clear",
+      ).toEqual({ ...MOTION_ROW_PAINTED, checked: false });
+      const offShot = join(SHOTS, "editor-export-motion-off-900x800-dark.png");
+      await page.screenshot({ path: offShot });
+      shots.push(offShot);
+      await stackedBox.click();
+      expect(
+        await motionRowPainted(page),
+        "editor 900x800: Reduced motion, ticked",
+      ).toEqual({ ...MOTION_ROW_PAINTED, checked: true });
+      expect(
+        (await stackedBox.screenshot()).equals(stackedOff),
+        "editor 900x800: the tick is painted",
+      ).toBe(false);
+      const onShot = join(SHOTS, "editor-export-motion-900x800-dark.png");
+      await page.screenshot({ path: onShot });
+      shots.push(onShot);
       // Two zooms the camera pans between (2026-10-22): each block drawn
       // from its push-in setting off, the first ending where the second
       // sets off. A second zoom is added just past the take's own through
@@ -1236,7 +1372,7 @@ describe("the Studio's screenshot set", () => {
         Math.abs(blocks?.gap ?? Number.NaN),
         `editor zoom hand-off: ${JSON.stringify(blocks)}`,
       ).toBeLessThan(1.5);
-      expect(shots).toHaveLength(12);
+      expect(shots).toHaveLength(15);
       expect(console_.faults(), console_.lines.join("\n")).toEqual([]);
       running = null;
       expect(await studio.stop(), studio.logs.join("\n")).toBe(0);

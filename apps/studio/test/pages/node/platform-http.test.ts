@@ -1028,6 +1028,55 @@ describe("frames, outputs, nav", () => {
     expect(JSON.stringify(row)).not.toContain("Saved /a/demo.mp4");
   });
 
+  // Red: drop the record's motion from `outputRowOf`'s frame line.
+  it("says a reduced-motion export beside its frame", async () => {
+    const platform = createPlatform();
+    const saved = {
+      outcome: "saved",
+      takeId: "t1",
+      aspect: "16:9",
+      width: 800,
+      height: 450,
+      fps: 15,
+      fileType: "gif",
+      file: { path: "/a/demo.gif", byteLength: 10, downloadId: null },
+      warnings: { logo: null, unavailableSpans: [], detailViolations: [] },
+      summary: "Saved /a/demo.gif (800×450, 15 fps, reduced motion).",
+    };
+    const listing = {
+      path: "/a/demo.gif",
+      fileType: "gif",
+      aspect: "16:9",
+      byteLength: 10,
+      sceneDigest: "d",
+      exists: true,
+    };
+    studio.route((c) =>
+      c.url === "/api/takes/t1/outputs"
+        ? json(200, {
+            outputs: [
+              {
+                ...listing,
+                renderedAt: "2026-10-16T02:00:00.000Z",
+                motion: "reduced",
+                report: { ...saved, motion: "reduced" },
+              },
+              {
+                ...listing,
+                renderedAt: "2026-10-16T01:00:00.000Z",
+                report: saved,
+              },
+            ],
+          })
+        : undefined,
+    );
+    const rows = await platform.outputs.list("t1");
+    expect(rows.map((r) => (r.kind === "file" ? r.detail : null))).toEqual([
+      "800×450 · 15 fps · reduced motion",
+      "800×450 · 15 fps",
+    ]);
+  });
+
   // A record an older studio wrote, its warnings not in the shape this
   // build reads: the row says they could not be read, never reads as clean.
   // Red: let `caveatsOf` answer [] when `exportCaveats` throws.
