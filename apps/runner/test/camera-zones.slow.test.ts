@@ -533,8 +533,8 @@ describe("the zones camera, on the picture", () => {
         evidence(),
       ).toEqual([]);
 
-      // Pull back: from C's click to D's, frames at full frame (measured:
-      // 43 frames, 6600-7317 ms).
+      // Pull back: from C's click to D's, frames at full frame (measured on
+      // the Mac 2026-12-11: 65 frames, 6467-7533 ms).
       expect(
         between(film, c, d).filter(backdrop).length,
         evidence(),
@@ -627,9 +627,6 @@ describe("the zones camera, on the picture", () => {
       expect(inside(landscape, rectB), said(take, { landscape })).toBe(true);
       expect(inside(crop, rectB), said(take, { crop })).toBe(false);
 
-      // The record: not a hold.
-      expect(take.zooms[1]?.arrives, said(take, { crop })).not.toBe("hold");
-
       // The picture: at B's click B is painted, whole, inside the frame.
       const film = await exportFilm("vertical", take.takeId);
       const atB = at(film, take.clicks[1] as number);
@@ -649,6 +646,9 @@ describe("the zones camera, on the picture", () => {
       expect(atB.b?.edge, evidence).toBe(false);
       // B is 120x40: cut at an edge, its painted box would be narrower.
       expect((atB.b?.w ?? 0) / (atB.b?.h ?? 1), evidence).toBeGreaterThan(2.5);
+      // The record, after the picture, so a hold decided in the landscape
+      // window is caught by what it draws first: not a hold.
+      expect(take.zooms[1]?.arrives, evidence).not.toBe("hold");
       console.info(
         `camera-zones: measured 9:16 ${JSON.stringify({ arrives: take.zooms.map((z) => z.arrives), crop, landscape, atB: atB.b })}`,
       );

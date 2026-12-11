@@ -40,15 +40,16 @@ import { mp4FrameTimes, readMp4CropSets } from "./mp4-probe.js";
 // and read about 15 s.
 const RUN_MS = 150_000;
 const EXPORT_MS = 200_000;
-/** The most the finder may read the tip from the pointer's own position at
- *  rest, in output px at 1920 wide (the arrow's stroke and its mitred tip
- *  stand out past the hotspot by about that much). A pointer drawn 6 px off
- *  its samples reads over it, so the allowance below cannot absorb one.
- *  Measured on the Mac: 0.66 px at 2560 wide (0.50 at 1920) on the desktop
- *  rest frame, 0.94 px at 1018 wide (1.77 at 1920) on the phone's tap. The
- *  presses then measured 0.37 to 0.90 px from their buttons' centres against
- *  3.3 to 3.5 allowed, and the phone's 0.50 against 2.0. */
-const FINDER_MAX_PX = 3.5;
+/** The most the finder may read the arrow's tip from the pointer's own
+ *  position, in output px at 1920 wide: measured on the Mac at 0.50 (0.66 at
+ *  2560) resting on the last press and 0.32 (0.43) resting on #rest, so 2x
+ *  headroom or more. Under the spec's 2 px, so a pointer drawn uniformly
+ *  off its samples by 1 px or more at 1920 fails here, and cannot hide in the
+ *  per-press allowance below, which adds this reading. */
+const ARROW_FINDER_MAX_PX = 1.0;
+/** The same for the phone's fingertip, whose ring is read by its extent:
+ *  measured 1.77 (0.94 at 1018 wide), so about 1.4x headroom. */
+const RING_FINDER_MAX_PX = 2.5;
 /** Darker than this is the pointer's stroke (grey 22) or its edge; the
  *  page's darkest grey is 110. */
 const INK_MAX = 70;
@@ -60,14 +61,17 @@ const VIEWPORT = { width: 1280, height: 800 };
 const hex = (g: number) => `#${g.toString(16).padStart(2, "0").repeat(3)}`;
 const button = (id: string, grey: number, x: number, y: number) =>
   `<button id=${id} aria-label=${id} style="position:absolute;left:${x}px;top:${y}px;width:240px;height:120px;border:0;padding:0;background:${hex(grey)}"></button>`;
-const INNER = `<style>body{margin:0;background:#e1e1e1}</style>${button("inner", GREYS.inner, 130, 90)}`;
+/** The iframe's own page, served at /inner: its button is centred in the
+ *  500x300 frame, so a press on the frame element lands on it. */
+const INNER = `<!doctype html><meta charset=utf-8><title>Inner</title><link rel=icon href="data:,"><style>body{margin:0;background:#e1e1e1}</style>${button("inner", GREYS.inner, 130, 90)}`;
 /** Wider than the viewport, so the last button needs a sideways scroll. */
 const DESKTOP = `<!doctype html><meta charset=utf-8><title>Anchors</title><link rel=icon href="data:,">
 <style>html,body{margin:0;background:#e1e1e1;overflow-y:hidden}body{width:3000px;height:800px}
 iframe{position:absolute;left:100px;top:400px;width:500px;height:300px;border:0}</style>
 ${button("plain", GREYS.plain, 100, 100)}${button("zoomed", GREYS.zoomed, 600, 100)}
-<iframe id=frame title=frame srcdoc="${INNER.replace(/"/g, "&quot;")}"></iframe>
-${button("far", GREYS.far, 2400, 500)}`;
+<iframe id=frame title=frame src="/inner"></iframe>
+${button("far", GREYS.far, 2400, 500)}
+<div id=rest aria-label=rest style="position:absolute;left:2150px;top:150px;width:80px;height:80px"></div>`;
 /** Laid out 982 px wide on a 393 px phone, which fits it at 0.4 by the
  *  arithmetic; the spec asks for 0.4, but Chrome records 0.25 for this page
  *  (and for the same page with no meta viewport, or `width=982` alone), so
@@ -98,8 +102,11 @@ async function recordTake(callId: string, script: object): Promise<Take> {
   const id = run.ok
     ? (run.value as { provenance?: { takeId?: unknown } }).provenance?.takeId
     : undefined;
-  if (typeof id !== "string") {
-    throw new Error(`the take was not made: ${JSON.stringify(run)}`);
+  const outcome = run.ok
+    ? (run.value as { outcome?: unknown }).outcome
+    : undefined;
+  if (typeof id !== "string" || outcome !== "complete") {
+    throw new Error(`the take was not made whole: ${JSON.stringify(run)}`);
   }
   const library = createLibrary(home);
   return {
@@ -112,7 +119,9 @@ async function recordTake(callId: string, script: object): Promise<Take> {
 beforeAll(async () => {
   server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(req.url === "/phone" ? PHONE : DESKTOP);
+    res.end(
+      req.url === "/phone" ? PHONE : req.url === "/inner" ? INNER : DESKTOP,
+    );
   });
   const url = await listenOnLoopback(server);
   home = await mkdtemp(join(tmpdir(), "demoman-cursor-anchor-"));
@@ -138,10 +147,20 @@ beforeAll(async () => {
       { do: "waitForLoad" },
       { do: "click", on: { stableId: "plain" }, zoom: false },
       { do: "click", on: { stableId: "zoomed" } },
-      // A script names only what the top document holds, so the press is on
-      // the iframe, whose centre is the button inside it.
+      // A script cannot name the button inside the iframe. Asked with
+      // `on: { stableId: "inner" }` (same-origin, served at /inner), the run
+      // stopped: "Stopped at script step 4 of 7: an element this demo
+      // depends on was not on the page — check the step's target names
+      // something the page really shows, or what the step before it does"
+      // (reason "unresolvedAnchor", strategy "broken", candidates 0), and a
+      // snapshot lists light DOM under <body> only (`snapshotTargets`). So
+      // the press is on the iframe element, whose centre is the button: the
+      // pointer is checked over a frame's painted contents, not through the
+      // walk's frame hops.
       { do: "click", on: { stableId: "frame" }, zoom: false },
       { do: "click", on: { stableId: "far" }, zoom: false },
+      // The finder's frame: the pointer rests away from every press point.
+      { do: "hover", on: { stableId: "rest" } },
       { do: "pause", ms: 1200 },
     ],
   });
@@ -397,17 +416,19 @@ describe("the drawn pointer at each press", () => {
 
       const exported = await exportAt(desktop, "desktop", (filmMs, endMs) => [
         ...presses.map((id) => filmMs(markerOf(desktop, id).sourceMs)),
-        // At rest, after the last press: the pointer has not moved since.
+        // At rest on #rest, away from every press point.
         endMs - 100,
       ]);
       const { answer } = exported;
       const width = answer.width;
       const anchor = Math.max(1, (ANCHOR_PX_AT_1920 * width) / 1920);
-      const finderMax = (FINDER_MAX_PX * width) / 1920;
+      const finderMax = (ARROW_FINDER_MAX_PX * width) / 1920;
 
       // The finder, on the rest frame: the pointer stands on its last
-      // sample, at full frame (asserted: the closing screen is the first
-      // one's window), and the tip is read this far from it.
+      // sample, on no press point, at full frame (asserted: the closing
+      // screen is the first one's window), and the tip is read this far
+      // from it. Measured apart from every press, so a pointer drawn off
+      // one press only is not absorbed by the allowance at that press.
       const rest = exported.frames.at(-1) as Grey;
       const last = desktop.bundle.cursorSamples.at(-1) as Vec & {
         sourceTimeMs: number;
@@ -433,6 +454,16 @@ describe("the drawn pointer at each press", () => {
         warnings: answer.warnings.cursorOffPress,
       };
       expect(finder, JSON.stringify(facts)).toBeLessThanOrEqual(finderMax);
+      // Premise: that rest is away from every press (over 100 CSS px from
+      // the last one's centre), or the finder would read a press point.
+      const farAt = (markerOf(desktop, "far").action as { rect: Box }).rect;
+      expect(
+        Math.hypot(
+          last.x - (farAt.x + farAt.width / 2),
+          last.y - (farAt.y + farAt.height / 2),
+        ),
+        JSON.stringify({ last, farAt }),
+      ).toBeGreaterThan(100);
 
       // Each press: the tip against the button's painted centre, within the
       // bound plus the finder's own reading (scaled with the pointer, which
@@ -491,7 +522,11 @@ describe("the drawn pointer at each press", () => {
       const tip = fingertipOf(frame);
       const box = boxCentre(frame, GREYS.plain, tip);
       // The finder: the fingertip against the tap's own sample at full frame
-      // (the tap did not zoom). A ring has no overhang to allow for.
+      // (the tap did not zoom). A fingertip is drawn only around a tap, so
+      // there is no frame apart from the press to measure it on: the finder
+      // and the press read the same ring, and a fingertip drawn off its tap
+      // moves both. Here the ceiling (`RING_FINDER_MAX_PX`) is the only real
+      // guard, and the distance check below adds little.
       const sample = (phone.bundle.cursorSamples ?? [])
         .filter((c) => c.sourceTimeMs <= tap.sourceMs)
         .at(-1);
@@ -527,7 +562,7 @@ describe("the drawn pointer at each press", () => {
       };
       console.info(`cursor-anchor: measured phone ${JSON.stringify(facts)}`);
       expect(finder, JSON.stringify(facts)).toBeLessThanOrEqual(
-        (FINDER_MAX_PX * width) / 1920,
+        (RING_FINDER_MAX_PX * width) / 1920,
       );
       expect(distance, JSON.stringify(facts)).toBeLessThanOrEqual(
         anchor + finder,
