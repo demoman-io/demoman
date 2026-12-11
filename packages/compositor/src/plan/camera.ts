@@ -504,14 +504,25 @@ export function solveCamera(
   // inside a run (the zoom before it holds until the camera pans straight
   // on) waits for the act alone: the author traded the settle for flow there
   // (spec 2026-10-22, pacing "C"), and the walk adds no room to pay for it.
-  // Pan or return is the record `insertNeutralKeys` draws (`arrivesOf`),
-  // read here of the same seeds.
+  // Hold, pan or return is the record `insertNeutralKeys` draws
+  // (`arrivesOf`), read here of the same seeds.
   seeds.sort((a, b) => a.outputTimeMs - b.outputTimeMs);
   const decided = new Map<string, "hold" | "pan" | "return">();
   const editedIds = new Set<string>();
   const unrecorded: string[] = [];
   for (const [i, seed] of seeds.entries()) {
     const before = seeds[i - 1];
+    // A hold is a pan whose destination is the zoom before's window. The
+    // render clamps from a key's centre and scale alone, so the same pair
+    // draws the same window; in order, so a hold after a hold keeps the
+    // first one's. Its own hold and pull-out still count from its arrival.
+    // Its own fit is not drawn, so it reports none: the window's fit is the
+    // zoom before's, reported there.
+    if (before !== undefined && seed.arrives === "hold") {
+      seed.center = before.center;
+      seed.scale = before.scale;
+      seed.fitted = null;
+    }
     if (before !== undefined) {
       if (decide !== null) {
         decided.set(seed.id, decide(seed, before, holds, edited, timings));
@@ -519,7 +530,7 @@ export function solveCamera(
       if (edited(before, seed)) editedIds.add(seed.id);
       if (seed.arrives === null) unrecorded.push(seed.id);
     }
-    const pans = before !== undefined && arrivesOf(seed) === "pan";
+    const pans = before !== undefined && arrivesOf(seed) !== "return";
     const notBeforeMs =
       (actEndOf.get(seed) ?? Number.NEGATIVE_INFINITY) +
       (pans ? 0 : CAMERA_DEFAULTS.actSettleMs);
@@ -795,7 +806,8 @@ export function returnsBetween(
 }
 
 /**
- * Whether the camera pans or returns on its way to `seed`, as drawn: the
+ * Whether the camera holds, pans or returns on its way to `seed`, as drawn
+ * (a hold is a pan to the window before, `solveCamera`): the
  * record (`seed.arrives`), never decided over, so a record that leaves no
  * room for a return draws a return squeezed into the gap it has; its fit
  * is checked where it is written (`decideCamera`). A zoom with no record
@@ -803,10 +815,8 @@ export function returnsBetween(
  * before it draws), drawn as a return and named in `solveCamera`'s
  * `unrecorded`, never decided by the clock.
  */
-function arrivesOf(seed: Seed): "pan" | "return" {
-  // A hold is drawn as a pan until the hold draw lands.
-  const a = seed.arrives ?? "return";
-  return a === "hold" ? "pan" : a;
+function arrivesOf(seed: Seed): "hold" | "pan" | "return" {
+  return seed.arrives ?? "return";
 }
 
 /**
@@ -958,7 +968,9 @@ function insertNeutralKeys(
     // the opening key is a zoom, stamped `zoomInMs` by `solveCamera`.
     const latestMs =
       next.outputTimeMs - next.plannedTransitionMs - neutral.minPlateauMs;
-    if (arrivesOf(next) === "pan") {
+    // A hold is drawn as this pan, to a key `solveCamera` set on this one's
+    // centre and scale: the move goes nowhere.
+    if (arrivesOf(next) !== "return") {
       // No room to return: the camera pans straight to the next beat. That
       // pan is the next key's move, and it used to keep the push-in's
       // `zoomInMs` — 1300ms at the default smoothness — so on two clicks a
