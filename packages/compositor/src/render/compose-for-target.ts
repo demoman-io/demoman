@@ -39,7 +39,8 @@ function framedPlan(plan: RenderPlan, target: RenderTarget): RenderPlan {
  * The CSS px a `cover` frame shows at camera scale 1 — its crop — or null
  * for `contain`, whose frame shows the whole viewport.
  *
- * Every zoom in a `cover` render is fitted to this (`solveCamera`). The
+ * Every zoom in a `cover` render is fitted to this (`solveCamera`), and the
+ * walk's zone rule decides in it (`room.ts` in `@demoman/run-core`). The
  * zooms a take carries were fitted against the capture viewport when it was
  * made (`zoomsForClicks`, 2026-10-01), and a 9:16 crop is a fraction of that
  * width: a 900x552 capture shows 310 CSS px across, 270 at the vertical cap.
@@ -51,7 +52,7 @@ function framedPlan(plan: RenderPlan, target: RenderTarget): RenderPlan {
  * its author chose; under `cover` the vertical cap overrides that scale
  * already, and this only lowers it further toward 1.
  */
-function coverWindow(
+export function coverWindow(
   target: RenderTarget,
   frameRect: Rect,
   viewport: { width: number; height: number },

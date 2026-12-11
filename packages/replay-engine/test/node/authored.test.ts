@@ -443,6 +443,7 @@ function assemble(
   script: DemoScript,
   driven: Driven,
   walked: ReplayResult = walkedStub(),
+  roomRules?: "zones",
 ): ReturnType<typeof assembleAuthored> {
   return assembleAuthored(script, {
     sceneId: driven.deps.sceneId,
@@ -459,6 +460,7 @@ function assemble(
       () => undefined,
     ),
     steps: driven.run.steps,
+    ...(roomRules === undefined ? {} : { roomRules }),
   });
 }
 
@@ -2027,6 +2029,26 @@ describe("a held take's camera check at assembly", () => {
     expect(heldThrew.document?.cameraRules).toBe("beats");
     expect(planned.document?.cameraRules).toBe("beats");
     expect(noPlan.document?.cameraRules).toBe("clock");
+  });
+
+  // A walk whose room policy decides by zones made its records by them,
+  // where a plan or a held clock records them at all. Red if the stamp
+  // ignores the policy's rule, or stamps zones on a take with no records.
+  it("says zones where the room policy decided by them", async () => {
+    const driven = await drive(oneStepScript());
+    const actionId = driven.run.steps[0]?.actionId as string;
+    const zones = (walked: ReplayResult) =>
+      assemble(oneStepScript(), driven, walked, "zones").document?.cameraRules;
+    expect(zones(walkedStub({ bundle: heldBundle(actionId, false) }))).toBe(
+      "zones",
+    );
+    expect(zones(walkedStub({ bundle: heldBundle(actionId, true) }))).toBe(
+      "zones",
+    );
+    expect(zones(walkedStub({ pacing: { beats: [], tailMs: 0 } }))).toBe(
+      "zones",
+    );
+    expect(zones(walkedStub())).toBe("clock");
   });
 
   // Red if the held path's `catch` stops writing `cameraUnchecked`, or the

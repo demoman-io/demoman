@@ -2,7 +2,6 @@
 import {
   type ClampedRange,
   type DetailViolation,
-  type FrameBundle,
   GIF_800,
   GIF_VERTICAL_450,
   HIGH_LANDSCAPE,
@@ -16,6 +15,7 @@ import {
   SHARE_VERTICAL,
   STILL_1440,
   STILL_VERTICAL_1080,
+  type StillSizes,
   type UnavailableSpan,
   type UnplacedStill,
   VERTICAL_1080,
@@ -139,7 +139,7 @@ export function frameOf(
  *  viewport, or the take's recorded one before any frames exist. The
  *  export panel's readout names the same size. */
 export function recordingOf(
-  bundle: FrameBundle | null,
+  bundle: StillSizes | null,
   frame: FrameFacts,
 ): { width: number; height: number } {
   return bundle?.viewport ?? frame.viewport;
@@ -150,7 +150,7 @@ export function recordingOf(
  *  wider than `maxTier` when one is given. */
 function landscapeTier(
   fileType: FileType,
-  bundle: FrameBundle | null,
+  bundle: StillSizes | null,
   aspect: SceneAspect,
   maxTier: RenderTarget | undefined,
 ): RenderTarget {
@@ -228,7 +228,7 @@ function highTier(tier: RenderTarget): RenderTarget {
 export function targetFor(
   fileType: FileType,
   aspect: SceneAspect,
-  bundle: FrameBundle | null,
+  bundle: StillSizes | null,
   frame: FrameFacts,
   options: TargetOptions = {},
 ): RenderTarget {

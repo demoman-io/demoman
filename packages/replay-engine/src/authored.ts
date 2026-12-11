@@ -37,6 +37,7 @@ import {
   planScene,
   resolvePlan,
   SELECT_BEAT_MS,
+  type StillSizes,
   sourceDurationOf,
   toOutputMs,
   transformAt,
@@ -301,6 +302,8 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
     /** The script's zoom intent per action: the run's one lookup, the
      *  same function `cameraFor` is handed. */
     intentOf: ZoomIntentOf,
+    /** What the camera will be drawn in, which the zone rule decides in. */
+    drawn: DrawnLook,
   ): RoomPolicy;
   /**
    * Resolves an intent against the live page and captures a real anchor from
@@ -388,9 +391,19 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
  *  zoom from. */
 export interface StillBacking {
   /** The take's frames: its stills and the size they were recorded at. */
-  bundle: FrameBundle;
+  bundle: StillSizes;
   branding: SceneBranding;
   aspect: SceneAspect;
+}
+
+/** The frame the take will be drawn in, known before the walk: its look,
+ *  as `assembleAuthored` writes it, and a held take's still scale
+ *  (`HeldClock.scale`, at which every frame is captured), null in real
+ *  time, whose 3x stills back the camera's default. */
+export interface DrawnLook {
+  branding: SceneBranding;
+  aspect: SceneAspect;
+  stillScale: number | null;
 }
 
 /** What `AuthoredDeps.cameraFor` answers: the zooms, every click they left
@@ -1458,6 +1471,9 @@ export function assembleAuthored(
     /** The room policy's `settledAfterMs`, which a planned take's zoom-outs
      *  are placed with; absent with no room. */
     settledAfterMs?: (heldUntilMs: number) => number;
+    /** The room policy's `cameraRules`: which rule its records were made
+     *  by; absent with no room, or a policy that names none. */
+    roomRules?: RoomPolicy["cameraRules"];
   },
 ): {
   document: SceneDocument | null;
@@ -1626,7 +1642,15 @@ export function assembleAuthored(
   // still carries `pacing` and is `beats`: the walk made its records on the
   // beats, whatever placing them on the frames did after. The reader's own
   // fallback writes it, read before the field is set, so the two are one.
-  document = { ...document, cameraRules: cameraRulesOf(document, bundle) };
+  // A take the room policy decided by zones (every walk the executor's
+  // policy paces) says so where it would say `beats`: the same records,
+  // made by the zone rule.
+  const rules = cameraRulesOf(document, bundle);
+  document = {
+    ...document,
+    cameraRules:
+      rules === "beats" && args.roomRules === "zones" ? "zones" : rules,
+  };
 
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here
@@ -2046,7 +2070,16 @@ export async function runAuthored(
 
   // Each click's zoom is decided once, by the walk; the take is handed what
   // it was decided on (`ReplayResult.decided`, `cameraInputs`).
-  const room = deps.roomFor?.(viewport, run.zoomIntentOf);
+  // The take's look, as `assembleAuthored` writes it: the zone rule decides
+  // in the frame it is drawn in, and a held take's stills back its zooms.
+  const look = {
+    branding: script.look?.branding ?? deps.startingBranding,
+    aspect: script.look?.canvas?.aspect ?? CANVAS_DEFAULTS.aspect,
+  };
+  const room = deps.roomFor?.(viewport, run.zoomIntentOf, {
+    ...look,
+    stillScale: deps.held?.scale ?? null,
+  });
   const walked = await runWalk(
     run.source,
     // The log these frames were made from, which for an authored run is what
@@ -2091,16 +2124,11 @@ export async function runAuthored(
     walked.decided,
   );
   // Held: every still is a held frame at the flow's scale, which may back
-  // less than the camera's default. Branding and aspect as
-  // `assembleAuthored` writes them.
+  // less than the camera's default.
   const backing: StillBacking | undefined =
     deps.held === undefined || walked.bundle === null
       ? undefined
-      : {
-          bundle: walked.bundle,
-          branding: script.look?.branding ?? deps.startingBranding,
-          aspect: script.look?.canvas?.aspect ?? CANVAS_DEFAULTS.aspect,
-        };
+      : { bundle: walked.bundle, ...look };
   const camera = deps.cameraFor(
     inputs.actions,
     viewport,
@@ -2139,6 +2167,7 @@ export async function runAuthored(
     ...(deps.region === undefined ? {} : { region: deps.region }),
     steps: run.steps,
     ...(room === undefined ? {} : { settledAfterMs: room.settledAfterMs }),
+    ...(room?.cameraRules === undefined ? {} : { roomRules: room.cameraRules }),
   });
 
   // A target the source could not capture after a step opened two or more

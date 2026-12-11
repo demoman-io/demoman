@@ -1,5 +1,5 @@
-import { CAMERA_DEFAULTS } from "@demoman/compositor";
-import { MOTION_DEFAULTS } from "@demoman/scene-schema";
+import { CAMERA_DEFAULTS, zoneArrives, zoomWindow } from "@demoman/compositor";
+import { BRANDING_DEFAULTS, MOTION_DEFAULTS } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import { takeOf } from "../../../replay-engine/test/helpers/film";
 import { ZOOM_FLOOR_SCALE, zoomsForClicks } from "../../src/auto-zoom.js";
@@ -11,6 +11,28 @@ import { MIN_ZOOM_GAP_MS } from "../../src/zoom-defaults.js";
 // not have had. So the policy decides exactly as zoomsForClicks does.
 
 const viewport = { width: 1280, height: 800 };
+
+/** A 100x40 target centred on `cx, cy`. */
+const box = (cx: number, cy: number) => ({
+  x: cx - 50,
+  y: cy - 20,
+  width: 100,
+  height: 40,
+});
+
+/** Zoomed clicks at these centres, 1200 ms apart, asked of `policy` as the
+ *  walk asks them (`zooms`); each must zoom. */
+function zoomAt(
+  policy: ReturnType<typeof createRoomPolicy>,
+  ...centres: [number, number][]
+) {
+  expect(MIN_ZOOM_GAP_MS).toBeLessThan(1200); // premise: each one zooms
+  for (const [i, centre] of centres.entries()) zoomAtStep(policy, i, centre);
+}
+
+/** A click 1200 ms after the zoom before it: no room to return, so where
+ *  the target is decides. */
+const adjacent = { heldUntilMs: 1000 - 350, clickMs: 2200 };
 
 describe("createRoomPolicy", () => {
   it("needs the settle, the push-in and the lead-in", () => {
@@ -31,13 +53,18 @@ describe("createRoomPolicy", () => {
   // needs no push-in, so the walk adds nothing (the author's pacing "C").
   it("needs nothing for a pan inside a run", () => {
     const policy = createRoomPolicy(viewport, MOTION_DEFAULTS);
+    // Two targets half a window apart: a pan by where the second is.
+    zoomAt(policy, [640, 400], [1000, 400]);
     // The zoom before landed 350ms before its click at 1000; this click is
     // 1.2s after that one.
-    expect(policy.neededMs({ heldUntilMs: 1000 - 350, clickMs: 2200 })).toBe(0);
+    expect(policy.arrives(adjacent)).toBe("pan");
+    expect(policy.neededMs(adjacent)).toBe(0);
   });
 
   it("needs the push-in's room where the camera will return", () => {
     const policy = createRoomPolicy(viewport, MOTION_DEFAULTS);
+    // A pan by where the target is, so the clock alone decides below.
+    zoomAt(policy, [640, 400], [1000, 400]);
     // Premise: 2725 is exactly the gap a return needs at the default
     // smoothness (push-in 1300, pull-out 925, two 250ms holds).
     expect(
@@ -171,3 +198,106 @@ describe("createRoomPolicy", () => {
     expect(CAMERA_DEFAULTS.neutral.zoomHoldMs).toBe(1200);
   });
 });
+
+// The zone rule (spec 2026-12 camera zones, §B1), asked as the walk asks
+// it: `zooms`, then `arrives`, for each zoomed click in turn. At the
+// default 1.8x a 1280x800 window shows 711x444; centred on (640, 400), its
+// dead zone (inset 15%) is x 391..889.
+describe("createRoomPolicy, by where the target is", () => {
+  const none = { waited: false };
+  const windowOf = (cx: number, cy: number) =>
+    zoomWindow(
+      box(cx, cy),
+      CAMERA_DEFAULTS.defaultZoomScale,
+      viewport,
+      viewport,
+    );
+
+  it("decides by zones, and says so", () => {
+    expect(createRoomPolicy(viewport, MOTION_DEFAULTS).cameraRules).toBe(
+      "zones",
+    );
+  });
+
+  // Carried from the hold's drawing: a hold is drawn in the window of the
+  // zoom before it, so the pair after a hold is judged in that window, not
+  // in one centred on the held zoom's own target. Red if the policy tracks
+  // each zoom's own window.
+  it("judges the pair after a hold in the window the hold is drawn in", () => {
+    // B, grown x 696..844, is in A's dead zone. C, grown x 802..950, is in
+    // the dead zone of a window centred on B, and not in A's.
+    const A: [number, number] = [640, 400];
+    const B: [number, number] = [770, 400];
+    const C: [number, number] = [876, 400];
+    expect(zoneArrives(windowOf(...A), box(...B), none)).toEqual({
+      arrives: "hold",
+      banded: false,
+    });
+    expect(zoneArrives(windowOf(...B), box(...C), none)).toEqual({
+      arrives: "hold",
+      banded: false,
+    });
+    expect(zoneArrives(windowOf(...A), box(...C), none)).toEqual({
+      arrives: "pan",
+      banded: false,
+    });
+    const policy = createRoomPolicy(viewport, MOTION_DEFAULTS);
+    const answers: string[] = [];
+    for (const [i, centre] of [A, B, C].entries()) {
+      zoomAtStep(policy, i, centre);
+      answers.push(
+        policy.arrives(
+          i === 0
+            ? { heldUntilMs: null, clickMs: 1000 }
+            : {
+                heldUntilMs: 1000 + 1200 * (i - 1) - 350,
+                clickMs: 1000 + 1200 * i,
+              },
+        ),
+      );
+    }
+    expect(answers).toEqual(["return", "hold", "pan"]);
+  });
+
+  // The decision is made in the frame the take is drawn in: a 9:16 take
+  // shows a crop about 395 px wide at scale 1, capped at 1.15x. Red if the
+  // policy decides in the landscape window whatever the aspect.
+  it("decides a 9:16 take in its crop", () => {
+    const ask = (aspect: "auto" | "9:16") => {
+      const policy = createRoomPolicy(viewport, MOTION_DEFAULTS, undefined, {
+        branding: BRANDING_DEFAULTS,
+        aspect,
+        stillScale: null,
+      });
+      zoomAt(policy, [640, 400], [770, 400]);
+      return policy.arrives(adjacent);
+    };
+    expect(ask("auto")).toBe("hold");
+    expect(ask("9:16")).toBe("pan");
+  });
+
+  // The failure path: an adjacent pair asked with no zoom before it decided
+  // is a walk that did not ask `zooms` first. Said, never answered as a pan.
+  it("refuses an adjacent pair it has no windows for", () => {
+    const policy = createRoomPolicy(viewport, MOTION_DEFAULTS);
+    expect(() => policy.arrives(adjacent)).toThrow(/no zoom before it/);
+    expect(() => policy.neededMs(adjacent)).toThrow(/no zoom before it/);
+  });
+});
+
+/** One zoomed click, the `i`th, at `centre`, 1200 ms after the one before. */
+function zoomAtStep(
+  policy: ReturnType<typeof createRoomPolicy>,
+  i: number,
+  [cx, cy]: [number, number],
+) {
+  expect(
+    policy.zooms({
+      actionId: `a${i}`,
+      anchorId: `n${i}`,
+      rect: box(cx, cy),
+      unwaitedMs: 1000 + 1200 * i,
+      scale: 1,
+    }),
+  ).toBe(true);
+}

@@ -1,12 +1,24 @@
 import {
   CAMERA_DEFAULTS,
+  coverWindow,
+  derivePresentation,
+  fitScaleFor,
   motionTimings,
   pullOutLandsAt,
   returnsBetween,
+  zoneArrives,
+  zoomWindow,
 } from "@demoman/compositor";
-import { type RoomPolicy, SETTLE_MS } from "@demoman/replay-engine";
+import {
+  type DrawnLook,
+  type RoomPolicy,
+  SETTLE_MS,
+} from "@demoman/replay-engine";
 import type { SceneMotion, ZoomIntentOf } from "@demoman/scene-schema";
-import { decideZoom, type LastZoom } from "./auto-zoom.js";
+import { decideZoom, type LastZoom, zoomDefaultFor } from "./auto-zoom.js";
+import { DEFAULT_EXPORT_QUALITY, targetFor } from "./export/target.js";
+
+type Box = { x: number; y: number; width: number; height: number };
 
 /**
  * How much nearer a return a click's gap must be before the walk paces it
@@ -40,16 +52,35 @@ export const PAN_MARGIN_MS = 300;
  *
  * A click or drag the camera pans to from the zoom before it, without returning to
  * full frame, needs none of that (spec 2026-10-22, the author's pacing "C"):
- * there is no push-in, and the camera trails the pointer. Pan or return is
- * `returnsBetween`, the camera's own rule.
+ * there is no push-in, and the camera trails the pointer. Whether the
+ * camera has room to return is `returnsBetween`, the camera's own rule, on
+ * the designed clock. Where it has none, where the target is decides
+ * (`zoneArrives`, the zone rule): hold on the window of the zoom before it
+ * when the target is well inside it, pan when it is near, pull back with a
+ * whole return's room when it is far. The window is the one the take is
+ * drawn in (`drawn`: the default export's frame and, on a held take, the
+ * default zoom its stills back), so the walk decides what the video shows.
  */
 export function createRoomPolicy(
   viewport: { width: number; height: number },
   motion: SceneMotion,
   intentOf?: ZoomIntentOf,
+  /** Absent: drawn in the viewport at the camera's default zoom. */
+  drawn?: DrawnLook,
 ): RoomPolicy {
   let last: LastZoom | null = null;
   let clicks = 0;
+  const frame = drawnFrame(viewport, drawn);
+  /** The window the zoom before the one being asked about is drawn in. */
+  let shown: Box | null = null;
+  /** The last zoom: its target on the screen, its own window, and how the
+   *  camera arrives at it once asked (a hold is drawn in the window before
+   *  it, so the next pair is judged against that one). */
+  let current: {
+    target: Box;
+    window: Box;
+    arrives: "hold" | "pan" | "return" | null;
+  } | null = null;
   const timings = motionTimings(motion.smoothness);
   const pushIn =
     CAMERA_DEFAULTS.actSettleMs +
@@ -61,19 +92,36 @@ export function createRoomPolicy(
     2 * CAMERA_DEFAULTS.neutral.minPlateauMs +
     timings.zoomOutMs +
     timings.zoomInMs;
-  const arrives: RoomPolicy["arrives"] = ({ heldUntilMs, clickMs }) =>
-    heldUntilMs !== null &&
-    !returnsBetween(
-      heldUntilMs,
-      clickMs + CAMERA_DEFAULTS.leadInMs + PAN_MARGIN_MS,
-      timings,
-    )
-      ? "pan"
-      : "return";
+  const decide: RoomPolicy["arrives"] = ({ heldUntilMs, clickMs }) => {
+    if (
+      heldUntilMs === null ||
+      returnsBetween(
+        heldUntilMs,
+        clickMs + CAMERA_DEFAULTS.leadInMs + PAN_MARGIN_MS,
+        timings,
+      )
+    ) {
+      return "return";
+    }
+    // Adjacent. The walk asks after `zooms` for this click, and a held zoom
+    // before it means one was decided, so both windows are known here.
+    if (shown === null || current === null) {
+      throw new Error(
+        "room policy: asked how the camera arrives at a zoomed click with no zoom before it decided",
+      );
+    }
+    // The walk returns through a known wait itself and never asks this.
+    return zoneArrives(shown, current.target, { waited: false }).arrives;
+  };
   return {
-    arrives,
-    // Defined by `arrives`, so 0 exactly when the camera pans.
-    neededMs: (gap) => (arrives(gap) === "pan" ? 0 : pushIn),
+    cameraRules: "zones",
+    arrives: (gap) => {
+      const answer = decide(gap);
+      if (current !== null) current.arrives = answer;
+      return answer;
+    },
+    // Defined by `arrives`, so 0 exactly when the camera pans or holds.
+    neededMs: (gap) => (decide(gap) === "return" ? pushIn : 0),
     returnShortMs: ({ heldUntilMs, clickMs }) =>
       heldUntilMs === null
         ? 0
@@ -95,9 +143,105 @@ export function createRoomPolicy(
         viewport,
         () => scale,
         intentOf?.(actionId),
+        frame.defaultScale,
       );
-      if (decided.zoom) last = { id, anchorId, timestamp: unwaitedMs };
+      if (decided.zoom) {
+        last = { id, anchorId, timestamp: unwaitedMs };
+        // shortcut: the page's zoom puts the rect on the screen, and a
+        // pinch's visual-viewport offset is not taken out; hand this the
+        // walk's whole `ViewportTransform` if a take ever pinches.
+        const target = {
+          x: rect.x * scale,
+          y: rect.y * scale,
+          width: rect.width * scale,
+          height: rect.height * scale,
+        };
+        // The zoom before this one is drawn as it was answered: a hold in
+        // the window before it, anything else in its own.
+        if (current !== null && current.arrives !== "hold") {
+          shown = current.window;
+        }
+        current = {
+          target,
+          window: zoomWindow(
+            target,
+            frame.drawnScale(target, decided.scale),
+            frame.cover ?? viewport,
+            viewport,
+          ),
+          arrives: null,
+        };
+      }
       return decided.zoom;
     },
+  };
+}
+
+/**
+ * What a take's camera is drawn in at its default export, known before the
+ * walk: a `cover` frame's crop (9:16, `coverWindow`), null for `contain`,
+ * whose window is the viewport; the default zoom, the one a held take's
+ * stills back (`zoomDefaultFor`, which `zoomsForClicks` applies at
+ * assembly), from the scale every held frame is captured at; and the scale
+ * a zoom fitted at `fitted` is drawn at, which under a crop is capped and
+ * fitted to it as `solveCamera` draws it (`verticalCameraIntents`).
+ */
+function drawnFrame(
+  viewport: { width: number; height: number },
+  look: DrawnLook | undefined,
+): {
+  cover: { width: number; height: number } | null;
+  defaultScale: number;
+  drawnScale: (target: Box, fitted: number) => number;
+} {
+  if (look === undefined) {
+    return {
+      cover: null,
+      defaultScale: CAMERA_DEFAULTS.defaultZoomScale,
+      drawnScale: (_, fitted) => fitted,
+    };
+  }
+  const { branding, aspect, stillScale } = look;
+  const stills =
+    stillScale === null
+      ? null
+      : {
+          viewport,
+          keyframes: [
+            {
+              width: Math.round(viewport.width * stillScale),
+              height: Math.round(viewport.height * stillScale),
+            },
+          ],
+        };
+  const target = targetFor(
+    "mp4",
+    aspect,
+    stills,
+    { padding: branding.padding, viewport },
+    { quality: DEFAULT_EXPORT_QUALITY },
+  );
+  const cover = coverWindow(
+    target,
+    derivePresentation(branding, target, viewport).frameRect,
+    viewport,
+  );
+  return {
+    cover,
+    defaultScale:
+      stills === null
+        ? CAMERA_DEFAULTS.defaultZoomScale
+        : zoomDefaultFor({ bundle: stills, branding, aspect }, viewport).scale,
+    drawnScale: (box, fitted) =>
+      cover === null
+        ? fitted
+        : Math.max(
+            1,
+            Math.min(
+              fitScaleFor(box, cover),
+              fitted,
+              CAMERA_DEFAULTS.verticalMaxScale,
+            ),
+          ),
   };
 }

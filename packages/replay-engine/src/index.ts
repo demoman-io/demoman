@@ -52,6 +52,7 @@ export {
   type AuthoredStep,
   authoredTotal,
   type CaptureFailure,
+  type DrawnLook,
   type IntentCapture,
   type IntentResolution,
   runAuthored,

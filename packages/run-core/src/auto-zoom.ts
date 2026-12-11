@@ -328,9 +328,9 @@ function fittedScale(
  * crop) in the take's own branding, from its narrowest still, since the
  * clamp reads the still before each zoom. Never above the camera's default.
  * Never under `ZOOM_FLOOR_SCALE`, so the floor still decides alone which
- * clicks zoom, and the room policy (`room.ts`), which asks that at the
- * camera's default, reads the same answer: a cut to the floor is still
- * reported by the clamp. A smaller export backs more than this; a larger
+ * clicks zoom. The room policy (`room.ts`) asks it before the walk, from
+ * the scale every held frame is captured at, to decide in the window the
+ * take is drawn in: a cut to the floor is still reported by the clamp. A smaller export backs more than this; a larger
  * one is cut, and reported.
  */
 export function zoomDefaultFor(

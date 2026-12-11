@@ -186,6 +186,7 @@ export { cssRectToOutput, cssToOutput, renderFrame } from "./render/compose.js";
 export {
   type Composition,
   composeForTarget,
+  coverWindow,
   followInReach,
 } from "./render/compose-for-target.js";
 export {
@@ -282,6 +283,7 @@ export {
   SHARE_VERTICAL,
   STILL_1440,
   STILL_VERTICAL_1080,
+  type StillSizes,
   VERTICAL_1080,
   verticalCameraIntents,
 } from "./render/target.js";

@@ -546,8 +546,8 @@ export interface RoomPolicy {
   /**
    * Designed ms the camera needs from the latest act's end to a zoomed
    * click's marker: the settle, the push-in and the lead-in — or none for a
-   * click the camera pans to from the zoom before it (spec 2026-10-22):
-   * 0 exactly when `arrives` says "pan".
+   * click the camera pans to from the zoom before it (spec 2026-10-22), or
+   * holds on: 0 exactly when `arrives` says "pan" or "hold".
    * `heldUntilMs` is what that zoom holds until as the camera counts it:
    * a zoomed click's marker plus `leadInMs`, a zoomed drag's release; null
    * before the first zoom. `clickMs` is this click's marker as it will land
@@ -562,9 +562,11 @@ export interface RoomPolicy {
    * `neededMs`, with `clickMs` where the click lands with its room.
    */
   returnShortMs(gap: { heldUntilMs: number | null; clickMs: number }): number;
-  /** How the camera arrives at a click: "pan" from the zoom before it, or
-   *  "return" through full frame ("return" when `heldUntilMs` is null).
-   *  `gap` as for `neededMs`, in designed ms. */
+  /** How the camera arrives at a click: "hold" on the window of the zoom
+   *  before it, "pan" from it, or "return" through full frame ("return"
+   *  when `heldUntilMs` is null). Asked after `zooms` for that click; never
+   *  asked after a known wait, which the walk returns through itself
+   *  (`waitedSince`). `gap` as for `neededMs`, in designed ms. */
   arrives(gap: {
     heldUntilMs: number | null;
     clickMs: number;
@@ -588,6 +590,10 @@ export interface RoomPolicy {
    * on until then, so the decision is recorded in its frames.
    */
   settledAfterMs(heldUntilMs: number): number;
+  /** The rule `arrives` decides by, when it is the zone rule (hold, pan or
+   *  pull back by where the target is): the take is stamped with it
+   *  (`SceneDocument.cameraRules`). Absent: the clock's pan or return. */
+  readonly cameraRules?: "zones";
 }
 
 /**

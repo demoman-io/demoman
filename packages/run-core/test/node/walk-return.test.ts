@@ -5,6 +5,8 @@ import {
   resolvePlan,
   returnsBetween,
   toOutputMs,
+  zoneArrives,
+  zoomWindow,
 } from "@demoman/compositor";
 import {
   type AuthoredDeps,
@@ -32,7 +34,7 @@ import {
   fakeScreenshotBase64,
 } from "../../../replay-engine/test/helpers/cdp-fake";
 import { createMemoryFrameStore } from "../../../replay-engine/test/helpers/frame-store";
-import { zoomsForClicks } from "../../src/auto-zoom.js";
+import { zoomDefaultFor, zoomsForClicks } from "../../src/auto-zoom.js";
 import {
   ARRIVE_MS,
   actMs,
@@ -85,7 +87,11 @@ const anchorFor = (intent: AnchorIntent): SceneAnchor => ({
  *  records: `sleep` moves page time and files a frame on every 30 fps
  *  grid line, each a new picture. Nothing waits on the network. */
 function fakeHeld(): HeldClock {
-  const head = decodeBase64(fakeScreenshotBase64());
+  // At its own scale, as a held page's frames are: the default zoom the
+  // stills back is read from their size at assembly.
+  const head = decodeBase64(
+    fakeScreenshotBase64(2 * PAGE_.width, 2 * PAGE_.height),
+  );
   let now = 0;
   let filed = 0;
   const listeners: ((frame: HeldFrame) => Promise<void>)[] = [];
@@ -134,20 +140,53 @@ function fakeHeld(): HeldClock {
   };
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+
 /** `navigates`: the first click's release starts and commits a new
  *  top-frame document, as a link to another page does. `room` alters the
- *  real room policy. `held`: on a held page clock, the default capture. */
+ *  real room policy. `held`: on a held page clock, the default capture.
+ *  `boxes`: where the page lays out a target, by stable id; any other is
+ *  the fake page's one box. */
 async function walk(
   steps: DemoScript["steps"],
   navigates = false,
   room: (policy: RoomPolicy) => RoomPolicy = (policy) => policy,
   held = false,
+  boxes: Record<string, Box> = {},
 ) {
   const cdp = createCdpFake();
   let clock = 0;
   let navigated = false;
+  const stableOf = new Map<string, string>();
   const send = cdp.send.bind(cdp);
   cdp.send = async (method, params) => {
+    if (method === "DOM.getBoxModel") {
+      const anchorId = String(params?.objectId ?? "").split(":")[1] ?? "";
+      const box = boxes[stableOf.get(anchorId) ?? ""];
+      if (box !== undefined) {
+        const quad = ({ x, y, width, height }: Box) => [
+          x,
+          y,
+          x + width,
+          y,
+          x + width,
+          y + height,
+          x,
+          y + height,
+        ];
+        return {
+          model: {
+            border: quad(box),
+            content: quad({
+              x: box.x + 20,
+              y: box.y + 12,
+              width: box.width - 40,
+              height: box.height - 24,
+            }),
+          },
+        };
+      }
+    }
     if (
       navigates &&
       !navigated &&
@@ -212,24 +251,27 @@ async function walk(
     ...(held ? { held: fakeHeld() } : {}),
     mayReplay: true,
     recording: "continuous",
-    captureResolved: async (intent) => ({
-      anchor: anchorFor(intent),
-      failureReason: null,
-      intentResolution: {
-        strategy: "stableId",
-        candidates: 1,
+    captureResolved: async (intent) => {
+      stableOf.set(intent.id, intent.fingerprint.stableId ?? "");
+      return {
+        anchor: anchorFor(intent),
         failureReason: null,
-      },
-      pageUrl: null,
-    }),
+        intentResolution: {
+          strategy: "stableId",
+          candidates: 1,
+          failureReason: null,
+        },
+        pageUrl: null,
+      };
+    },
     newId: (prefix) => `${prefix}-${++n}`,
     sceneId: "return",
     createdAt: "2026-11-13T09:00:00.000Z",
     viewport: PAGE_,
     startingBranding: BRANDING_DEFAULTS,
     cameraFor: zoomsForClicks,
-    roomFor: (vp, intentOf) =>
-      room(createRoomPolicy(vp, MOTION_DEFAULTS, intentOf)),
+    roomFor: (vp, intentOf, drawn) =>
+      room(createRoomPolicy(vp, MOTION_DEFAULTS, intentOf, drawn)),
     beats: {
       restBefore: rest,
       afterScroll,
@@ -638,5 +680,217 @@ describe("a held take", () => {
         timelineOf(checked, bundle),
       );
     });
+  });
+});
+
+// The zone rule (spec 2026-12 camera zones, §B1): a pair with no room to
+// return between its zooms holds, pans or pulls back by where the second
+// target is in the window the first zoom is drawn in. Nothing measured in
+// time decides it; the designed clock says only whether the pair is
+// adjacent, as before.
+describe("the walk decides by where the target is", () => {
+  /** A 100x40 target centred on `cx, cy`. */
+  const at = (cx: number, cy: number): Box => ({
+    x: cx - 50,
+    y: cy - 20,
+    width: 100,
+    height: 40,
+  });
+  // The first zoom, in the middle. At the default 1.8x a 1280x800 window
+  // shows 711x444 of it, centred here: x 284..996, y 178..622, and its dead
+  // zone (inset 15%) x 391..889, y 244..556.
+  const BOXES: Record<string, Box> = {
+    first: at(640, 400),
+    // Grown by the 24 px margin, x 696..844: 21% of the window clear on the
+    // right, outside the band round the dead zone's 15%.
+    inside: at(770, 400),
+    // Half a window right of the first's centre.
+    near: at(1000, 400),
+    // 0.83 windows across and 0.86 down: past the 0.75 reach and its band.
+    far: at(1230, 780),
+  };
+  const click = (stableId: string): DemoScript["steps"][number] => ({
+    do: "click",
+    on: { stableId },
+  });
+  const ADJACENT: DemoScript["steps"][number] = { do: "pause", ms: 1000 };
+  const APART: DemoScript["steps"][number] = { do: "pause", ms: 6000 };
+  const inOut = (keys: { scale: number }[]) =>
+    keys.map((k) => (k.scale > 1 ? "in" : "out"));
+
+  async function recorded(
+    steps: DemoScript["steps"],
+    room?: (policy: RoomPolicy) => RoomPolicy,
+    held = false,
+  ) {
+    const { result, asked } = await walk(steps, false, room, held, BOXES);
+    const pauseMs = steps.reduce(
+      (n, s) => n + (s.do === "pause" ? s.ms : 0),
+      0,
+    );
+    const evidence = JSON.stringify({
+      outcome: result.outcome,
+      reason: result.reason,
+      pacing: result.pacing,
+      decided: [...(result.decided ?? new Map())],
+      asked,
+      camera: result.document?.camera,
+      zoomDefault: result.document?.zoomDefault,
+      anchorRects: result.bundle?.anchorRects,
+    });
+    expect(result.outcome, evidence).toBe("complete");
+    const { document, bundle } = result;
+    if (document === null || bundle === null) throw new Error(evidence);
+    // Premise: both clicks zoomed, each at the box this fixture lays out.
+    expect(document.camera, evidence).toHaveLength(2);
+    const rectOf = (i: number) =>
+      bundle.anchorRects?.find(
+        (r) => r.actionId === document.camera[i]?.marker.actionId,
+      )?.rect;
+    const [firstId, secondId] = steps
+      .filter((s) => s.do === "click")
+      .map((s) => (s as { on: { stableId: string } }).on.stableId);
+    expect(rectOf(0), evidence).toMatchObject(BOXES[firstId as string] ?? {});
+    expect(rectOf(1), evidence).toMatchObject(BOXES[secondId as string] ?? {});
+    const keys = resolvePlan(planScene(document), bundle, document).cameraKeys;
+    const second = asked.at(-1);
+    if (second === undefined) throw new Error(evidence);
+    // Whether the clock alone would return: the second click's gap with
+    // nothing added for the camera, against a return and the walk's margin
+    // (as the first describe measures it).
+    const baseGap = BASE_REST_MS + pauseMs + second.journeyMs + ARRIVE_MS;
+    return {
+      result,
+      document,
+      arrives: document.camera.map((c) => c.arrives ?? null),
+      second,
+      clockReturns: returnsBetween(
+        leadInMs,
+        baseGap + leadInMs + PAN_MARGIN_MS,
+        timings,
+      ),
+      keys,
+      evidence: `${evidence} keys ${JSON.stringify(keys)}`,
+    };
+  }
+
+  it("stamps the take as decided by zones", async () => {
+    const { document, evidence } = await recorded([
+      click("first"),
+      ADJACENT,
+      click("near"),
+    ]);
+    expect(document.cameraRules, evidence).toBe("zones");
+  });
+
+  // Red if the policy stops asking `zoneArrives`, or a pan is given room.
+  it("pans to a near target with no room added", async () => {
+    const { arrives, second, clockReturns, keys, evidence } = await recorded([
+      click("first"),
+      ADJACENT,
+      click("near"),
+    ]);
+    expect(clockReturns, evidence).toBe(false); // premise: adjacent
+    expect(arrives, evidence).toEqual(["return", "pan"]);
+    expect(second?.roomMs, evidence).toBe(0);
+    expect(second?.returnShortMs ?? 0, evidence).toBe(0);
+    expect(inOut(keys), evidence).toEqual(["out", "in", "in", "out"]);
+  });
+
+  // Red if a far adjacent pair is left to the clock (a pan across the
+  // page), or its return is given less than a whole one.
+  it("pulls back from a far target, with a whole return's room", async () => {
+    const { arrives, result, second, clockReturns, keys, evidence } =
+      await recorded([click("first"), ADJACENT, click("far")]);
+    // Premise: adjacent, so the clock alone would have panned here.
+    expect(clockReturns, evidence).toBe(false);
+    expect(arrives, evidence).toEqual(["return", "return"]);
+    const beat = result.pacing?.beats[1];
+    if (beat === undefined || second === undefined) throw new Error(evidence);
+    expect(second.returnShortMs ?? 0, evidence).toBeGreaterThan(0);
+    const designedGap =
+      beat.restMs +
+      second.journeyMs +
+      beat.arriveMs +
+      (beat.afterScrollMs ?? 0);
+    expect(
+      returnsBetween(leadInMs, designedGap + leadInMs - PAN_MARGIN_MS, timings),
+      evidence,
+    ).toBe(true);
+    expect(result.returnsPanned, evidence).toBeUndefined();
+    expect(inOut(keys), evidence).toEqual(["out", "in", "out", "in", "out"]);
+  });
+
+  // Red if the dead zone is not asked, or a hold is given room.
+  it("holds on a target inside the dead zone, and the camera does not move", async () => {
+    const { arrives, second, clockReturns, keys, evidence } = await recorded([
+      click("first"),
+      ADJACENT,
+      click("inside"),
+    ]);
+    expect(clockReturns, evidence).toBe(false); // premise: adjacent
+    expect(arrives, evidence).toEqual(["return", "hold"]);
+    expect(second?.roomMs, evidence).toBe(0);
+    expect(inOut(keys), evidence).toEqual(["out", "in", "in", "out"]);
+    const [, firstIn, secondIn] = keys;
+    expect(secondIn?.center, evidence).toEqual(firstIn?.center);
+    expect(secondIn?.scale, evidence).toBe(firstIn?.scale);
+  });
+
+  // Only pairs the clock would pan are asked. Red if the zone rule is asked
+  // of every pair: this one is inside the dead zone and would hold.
+  it("returns as before where there is room to return", async () => {
+    const { arrives, clockReturns, keys, evidence } = await recorded([
+      click("first"),
+      APART,
+      click("inside"),
+    ]);
+    expect(clockReturns, evidence).toBe(true); // premise: not adjacent
+    expect(arrives, evidence).toEqual(["return", "return"]);
+    expect(inOut(keys), evidence).toEqual(["out", "in", "out", "in", "out"]);
+  });
+
+  // Decided in the window the take is drawn in (ruling P2): a held take's
+  // 2x stills back less than the camera's 1.8x, so it is drawn at the
+  // default they back, whose window is wider. Red if the walk decides at
+  // 1.8x: the second target then pans.
+  it("decides a held take at the default zoom its stills back", async () => {
+    const backed = zoomDefaultFor(
+      {
+        bundle: {
+          viewport: PAGE_,
+          keyframes: [{ width: 2 * PAGE_.width, height: 2 * PAGE_.height }],
+        },
+        branding: BRANDING_DEFAULTS,
+        aspect: "auto",
+      },
+      PAGE_,
+    ).scale;
+    // Grown, x 796..944: inside the dead zone of the window at `backed`,
+    // and outside it and its band in the one at 1.8x.
+    const target = at(870, 400);
+    const windowAt = (scale: number) =>
+      zoomWindow(BOXES.first as Box, scale, PAGE_, PAGE_);
+    const none = { waited: false };
+    expect(backed).toBeLessThan(CAMERA_DEFAULTS.defaultZoomScale); // premise
+    expect(zoneArrives(windowAt(backed), target, none)).toEqual({
+      arrives: "hold",
+      banded: false,
+    });
+    expect(
+      zoneArrives(windowAt(CAMERA_DEFAULTS.defaultZoomScale), target, none),
+    ).toEqual({ arrives: "pan", banded: false });
+    BOXES.backed = target;
+    const steps = [click("first"), ADJACENT, click("backed")];
+    const heldTake = await recorded(steps, undefined, true);
+    expect(heldTake.clockReturns, heldTake.evidence).toBe(false); // premise
+    // The take is drawn at the default the walk decided at: one answer.
+    expect(heldTake.document.zoomDefault?.scale, heldTake.evidence).toBe(
+      backed,
+    );
+    expect(heldTake.arrives, heldTake.evidence).toEqual(["return", "hold"]);
+    // And real time, whose stills back 1.8x, pans to the same target.
+    const realTime = await recorded(steps);
+    expect(realTime.arrives, realTime.evidence).toEqual(["return", "pan"]);
   });
 });
