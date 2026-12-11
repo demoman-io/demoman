@@ -117,14 +117,43 @@ export async function flowScaleOf(
 }
 
 /**
+ * What refresh hands `flowTakeOf`: the receipt beside the committed files,
+ * its path (for the words), and whether it was written for this flow's
+ * script: its `scriptDigest` against the kept file's script, the one both
+ * writers digest (the run's own script is rewritten for --base-url and the
+ * repo's image paths). Or why there is none, in refresh's own words.
+ */
+export type EarlierReceipt =
+  | { receipt: KeptReceipt; at: string; sameScript: boolean }
+  | { unread: string };
+
+/** `EarlierReceipt` for a refresh of `kept`: `missing` says why there is
+ *  no receipt, when there is none. */
+export function earlierReceiptOf(
+  kept: { script: DemoScript },
+  receipt: KeptReceipt | null,
+  at: string,
+  missing: string,
+): EarlierReceipt {
+  if (receipt === null) return { unread: missing };
+  const digest = receipt.scriptDigest;
+  return {
+    receipt,
+    at,
+    // A receipt from before the digest cannot say: read as the same.
+    sameScript: digest === undefined || digest === scriptDigest(kept.script),
+  };
+}
+
+/**
  * The flow's last take as its camera recorded it (`EarlierTake`), read for
  * the zone rule's band (`createRoomPolicy`) and for saying the rules that
  * frame the camera changed: the one reader of it.
  *
  * From the repo's receipt when the caller hands one (refresh, which records
  * into a library of its own: the receipt says what the committed video
- * shows, `camera`), its script the same when the receipt's `scriptDigest`
- * is this script's. Otherwise from the flow's latest take (`latestOf`), the
+ * shows, `camera`), its script the same as refresh decided it
+ * (`earlierReceiptOf`). Otherwise from the flow's latest take (`latestOf`), the
  * one a re-record builds from (`takeCameraOf`), its script the same when
  * its steps are.
  *
@@ -137,22 +166,20 @@ export async function flowTakeOf(
   video: VideoRecord,
   script: DemoScript,
   known?: Promise<LatestVideo>,
-  /** Refresh's: the receipt beside the committed files (null: there is
-   *  none), and its path, for the words. */
-  receipt?: { receipt: KeptReceipt | null; at: string },
+  /** Refresh's: the receipt beside the committed files (`EarlierReceipt`). */
+  receipt?: EarlierReceipt,
 ): Promise<EarlierTake> {
   if (receipt !== undefined) {
-    const r = receipt.receipt;
-    if (r === null) return { unread: `${receipt.at} is missing` };
-    if (r.camera === undefined)
+    if ("unread" in receipt) return receipt;
+    const { camera } = receipt.receipt;
+    if (camera === undefined)
       return {
         unread: `${receipt.at} keeps no record of the camera's sides (it was written before receipts kept them, or its video's could not be read)`,
       };
     return {
-      cameraRules: r.camera.cameraRules,
-      sameScript:
-        r.scriptDigest === undefined || r.scriptDigest === scriptDigest(script),
-      zooms: zoomsBy(r.camera),
+      cameraRules: camera.cameraRules,
+      sameScript: receipt.sameScript,
+      zooms: zoomsBy(camera),
     };
   }
   try {
@@ -191,9 +218,23 @@ const zoomsBy = (camera: ReceiptCamera) =>
  * A take's camera as a receipt keeps it (`ReceiptCamera`): the rules that
  * made its records (`cameraRulesOf`) and each zoom's side by script step,
  * placed through its `script.json` as a re-record's merge reads it; with
- * the script's verbs, step by step. Or why it cannot be read.
+ * the script's verbs, step by step. Or why it cannot be read: never a
+ * throw, since the receipt it is written into is delivered without it.
  */
 export async function takeCameraOf(
+  library: Library,
+  id: string,
+): Promise<{ camera: ReceiptCamera; steps: string[] } | { unread: string }> {
+  try {
+    return await readTakeCamera(library, id);
+  } catch (error) {
+    return {
+      unread: `video ${id}'s camera could not be read (${messageOf(error)})`,
+    };
+  }
+}
+
+async function readTakeCamera(
   library: Library,
   id: string,
 ): Promise<{ camera: ReceiptCamera; steps: string[] } | { unread: string }> {

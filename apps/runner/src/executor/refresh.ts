@@ -48,7 +48,11 @@ import type { ResetOutcome } from "./app-start.js";
 import { codeClause, codeSpanText, prLine } from "./attach.js";
 import type { BrowserSession } from "./browser.js";
 import type { ScreensAnswer } from "./export.js";
-import { takeCameraOf } from "./flow-size.js";
+import {
+  type EarlierReceipt,
+  earlierReceiptOf,
+  takeCameraOf,
+} from "./flow-size.js";
 import {
   filmedAtOf,
   filmedCodeIn,
@@ -170,6 +174,8 @@ type Job = {
   previous: KeptReceipt | null;
   /** What a note calls `previous`: its receipt, or the v1 file it came from. */
   previousAt: string;
+  /** `previous` as the run's zone band reads it (`flowTakeOf`). */
+  earlier: EarlierReceipt;
   receiptFile: string;
   /** The folder of screen images beside the receipt. */
   screensAt: string;
@@ -621,12 +627,17 @@ export async function refreshKept(
       const ahead = await libraryAhead(kept, previous, file, deps);
       if (ahead !== null) notes.push(ahead);
     }
-    if (previous === null)
-      notes.push(
-        receiptAt === null
-          ? noPrevious
-          : `${toFolder ? receiptAt : receiptFile} is missing`,
-      );
+    const missing =
+      receiptAt === null
+        ? noPrevious
+        : `${toFolder ? receiptAt : receiptFile} is missing`;
+    if (previous === null) notes.push(missing);
+    const previousAt =
+      "receipt" in had
+        ? toFolder
+          ? (receiptAt as string)
+          : receiptFile
+        : file;
     const script = scriptFor(kept, root, args.baseUrl);
     const { width, height } = script.viewport ?? DEVICE_DISPLAY;
     const display = `${width}x${height}@${kept.scale}`;
@@ -635,12 +646,8 @@ export async function refreshKept(
       {
         kept,
         previous,
-        previousAt:
-          "receipt" in had
-            ? toFolder
-              ? (receiptAt as string)
-              : receiptFile
-            : file,
+        previousAt,
+        earlier: earlierReceiptOf(kept, previous, previousAt, missing),
         receiptFile,
         screensAt:
           commit?.screens ??
@@ -905,7 +912,7 @@ async function filmOne(
       // Refresh is the one reader of the last screen's dates.
       readDates: true,
       // What the committed video's camera recorded, for the zone band.
-      earlierReceipt: { receipt: job.previous, at: job.receiptFile },
+      earlierReceipt: job.earlier,
     });
     const answered: Record<string, unknown> = out.ok
       ? (out.value as Record<string, unknown>)

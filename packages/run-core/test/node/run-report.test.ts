@@ -1963,6 +1963,39 @@ describe("RunReport opening, trim and zoom notes", () => {
     ]);
   });
 
+  // The dead zone's line has words of its own: between staying put and
+  // panning. Red if the report names every band the reach's line.
+  it("a zoom on the dead zone's line says it stays put", () => {
+    const built = opening({});
+    if (!("walk" in built) || built.scene === null)
+      throw new Error("walked, with a scene");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    const { actionId } = click;
+    const report = buildRunReport({
+      ...built,
+      scene: {
+        ...built.scene,
+        camera: [
+          {
+            id: "z-1",
+            kind: "zoom" as const,
+            marker: { actionId, offsetMs: 0 },
+            arrives: "hold" as const,
+            banded: true as const,
+          },
+        ],
+      },
+      walk: {
+        ...built.walk,
+        zoneBands: [{ actionId, line: "deadZone", untold: { none: true } }],
+      },
+    });
+    expect(report.zoneBand).toEqual([
+      "Step 3: this zoom sits on the line between staying put and panning, and no earlier video of this flow said which; it stays put, and the next video will do the same.",
+    ]);
+  });
+
   // Red if `buildRunReport` drops `returnsPanned`, or names the zoom by
   // anything but its script step: a return the video draws as a pan would
   // go unsaid, as the renderer's conversion did.

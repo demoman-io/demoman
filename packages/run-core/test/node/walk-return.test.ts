@@ -1084,6 +1084,41 @@ describe("the walk decides by where the target is", () => {
       ]);
     });
 
+    // The other line, between holding and panning: a target whose grown
+    // box leaves 15.4% of the window clear on the right, inside the dead
+    // zone's band (15% ± 5%). Red if the probe names the reach's line.
+    it("on the dead zone's line, takes the rule's hold and names that line", async () => {
+      BOXES.deadEdge = at(812, 400);
+      const window = zoomWindow(
+        BOXES.first as Box,
+        CAMERA_DEFAULTS.defaultZoomScale,
+        PAGE_,
+        PAGE_,
+      );
+      // Premise: the rule holds, in the band, and a recorded pan is kept.
+      expect(
+        zoneArrives(window, BOXES.deadEdge as Box, { waited: false }),
+      ).toEqual({ arrives: "hold", banded: true });
+      expect(
+        zoneArrives(window, BOXES.deadEdge as Box, {
+          waited: false,
+          previous: "pan",
+        }).arrives,
+      ).toBe("pan");
+      const { result, document, arrives, clockReturns, evidence } =
+        await recorded([click("first"), ADJACENT, click("deadEdge")]);
+      expect(clockReturns, evidence).toBe(false); // premise: adjacent
+      expect(arrives, evidence).toEqual(["return", "hold"]);
+      expect(banding(document), evidence).toEqual([null, true]);
+      expect(result.zoneBands, evidence).toEqual([
+        {
+          actionId: document.camera[1]?.marker.actionId,
+          line: "deadZone",
+          untold: { none: true },
+        },
+      ]);
+    });
+
     // Red if a side is read off another pair (that take's zoom before the
     // step was not this one's) or off rules that decided it by time.
     it("reads no side for another pair, or one the clock decided", async () => {
