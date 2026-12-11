@@ -115,6 +115,7 @@ export function createRoomPolicy(
   };
   return {
     cameraRules: "zones",
+    defaultScale: frame.defaultScale,
     arrives: (gap) => {
       const answer = decide(gap);
       if (current !== null) current.arrives = answer;

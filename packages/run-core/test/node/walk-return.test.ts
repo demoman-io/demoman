@@ -86,11 +86,12 @@ const anchorFor = (intent: AnchorIntent): SceneAnchor => ({
 /** A held page clock with no browser behind it, as the default capture
  *  records: `sleep` moves page time and files a frame on every 30 fps
  *  grid line, each a new picture. Nothing waits on the network. */
-function fakeHeld(): HeldClock {
-  // At its own scale, as a held page's frames are: the default zoom the
-  // stills back is read from their size at assembly.
+function fakeHeld(stillsAt = 2): HeldClock {
+  // At its own scale, as a held page's frames are, unless `stillsAt` says
+  // otherwise: the default zoom the stills back is read from their size at
+  // assembly.
   const head = decodeBase64(
-    fakeScreenshotBase64(2 * PAGE_.width, 2 * PAGE_.height),
+    fakeScreenshotBase64(stillsAt * PAGE_.width, stillsAt * PAGE_.height),
   );
   let now = 0;
   let filed = 0;
@@ -146,13 +147,15 @@ type Box = { x: number; y: number; width: number; height: number };
  *  top-frame document, as a link to another page does. `room` alters the
  *  real room policy. `held`: on a held page clock, the default capture.
  *  `boxes`: where the page lays out a target, by stable id; any other is
- *  the fake page's one box. */
+ *  the fake page's one box. `stillsAt`: the scale a held clock's frames come
+ *  back at; the clock says 2. */
 async function walk(
   steps: DemoScript["steps"],
   navigates = false,
   room: (policy: RoomPolicy) => RoomPolicy = (policy) => policy,
   held = false,
   boxes: Record<string, Box> = {},
+  stillsAt = 2,
 ) {
   const cdp = createCdpFake();
   let clock = 0;
@@ -248,7 +251,7 @@ async function walk(
             clock += ms;
           },
         },
-    ...(held ? { held: fakeHeld() } : {}),
+    ...(held ? { held: fakeHeld(stillsAt) } : {}),
     mayReplay: true,
     recording: "continuous",
     captureResolved: async (intent) => {
@@ -722,8 +725,16 @@ describe("the walk decides by where the target is", () => {
     steps: DemoScript["steps"],
     room?: (policy: RoomPolicy) => RoomPolicy,
     held = false,
+    stillsAt = 2,
   ) {
-    const { result, asked } = await walk(steps, false, room, held, BOXES);
+    const { result, asked } = await walk(
+      steps,
+      false,
+      room,
+      held,
+      BOXES,
+      stillsAt,
+    );
     const pauseMs = steps.reduce(
       (n, s) => n + (s.do === "pause" ? s.ms : 0),
       0,
@@ -884,13 +895,53 @@ describe("the walk decides by where the target is", () => {
     const steps = [click("first"), ADJACENT, click("backed")];
     const heldTake = await recorded(steps, undefined, true);
     expect(heldTake.clockReturns, heldTake.evidence).toBe(false); // premise
-    // The take is drawn at the default the walk decided at: one answer.
+    // The take is drawn at the default the walk decided at: one answer,
+    // so nothing is said.
     expect(heldTake.document.zoomDefault?.scale, heldTake.evidence).toBe(
       backed,
     );
+    expect(heldTake.result.zoneScaleDiffers, heldTake.evidence).toBeUndefined();
     expect(heldTake.arrives, heldTake.evidence).toEqual(["return", "hold"]);
     // And real time, whose stills back 1.8x, pans to the same target.
     const realTime = await recorded(steps);
     expect(realTime.arrives, realTime.evidence).toEqual(["return", "pan"]);
+  });
+
+  // Checked, not forced: the walk decides at the default it expects the
+  // held clock's stills to back, and the take is drawn at the one they do.
+  // Stills that come back at another size are drawn as they back, and said.
+  // Red if assembly stops comparing the two.
+  it("says so when the stills back another default than the walk decided at", async () => {
+    const backs = (scale: number) =>
+      zoomDefaultFor(
+        {
+          bundle: {
+            viewport: PAGE_,
+            keyframes: [
+              { width: scale * PAGE_.width, height: scale * PAGE_.height },
+            ],
+          },
+          branding: BRANDING_DEFAULTS,
+          aspect: "auto",
+        },
+        PAGE_,
+      ).scale;
+    // Premise: the clock's 2x and stills at 4x back different defaults.
+    expect(backs(2)).toBeLessThan(backs(4));
+    const { result, document, evidence } = await recorded(
+      [click("first"), ADJACENT, click("near")],
+      undefined,
+      true,
+      4,
+    );
+    // Drawn at what the stills back, never upscaled to the walk's.
+    expect(
+      document.zoomDefault?.scale ?? CAMERA_DEFAULTS.defaultZoomScale,
+      evidence,
+    ).toBe(backs(4));
+    expect(result.zoneScaleDiffers, evidence).toEqual({
+      walk: backs(2),
+      drawn: backs(4),
+    });
   });
 });

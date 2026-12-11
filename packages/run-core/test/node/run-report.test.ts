@@ -1905,6 +1905,22 @@ describe("RunReport opening, trim and zoom notes", () => {
     );
   });
 
+  // Red if `buildRunReport` drops `zoneScaleDiffers`: a take drawn at
+  // another default than its hold, pan or pull back was decided at would
+  // read like one decided where it is drawn.
+  it("a default zoom the stills back otherwise than the walk decided at says both", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    expect(buildRunReport(built).zoneScale).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: { ...built.walk, zoneScaleDiffers: { walk: 1.2, drawn: 1.8 } },
+    });
+    expect(report.zoneScale).toBe(
+      "The camera's hold, pan or pull back between zooms was decided at the walk's 1.2x default zoom, and is drawn at 1.8x, the one the video's frames back: they were captured at another size than the walk expected, so a target near the edge of a shot may be framed differently than it was decided. The script is not at fault.",
+    );
+  });
+
   // Red if `buildRunReport` drops `returnsPanned`, or names the zoom by
   // anything but its script step: a return the video draws as a pan would
   // go unsaid, as the renderer's conversion did.

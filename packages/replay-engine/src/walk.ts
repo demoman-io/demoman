@@ -594,6 +594,11 @@ export interface RoomPolicy {
    *  pull back by where the target is): the take is stamped with it
    *  (`SceneDocument.cameraRules`). Absent: the clock's pan or return. */
   readonly cameraRules?: "zones";
+  /** The default zoom its windows were decided at (the one a held take's
+   *  stills are expected to back). Assembly compares it with the default
+   *  the stills it got back (`AuthoredResult.zoneScaleDiffers`). Absent: a
+   *  policy that decides nothing by window. */
+  readonly defaultScale?: number;
 }
 
 /**

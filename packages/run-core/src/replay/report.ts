@@ -496,6 +496,11 @@ export interface RunReport {
    *  video draws as a pan from the zoom before it, and why
    *  (`AuthoredResult.returnsPanned`). Absent when every return fit. */
   returnsPanned?: { step: string; note: string }[];
+  /** The default zoom the camera's hold, pan or pull back was decided at
+   *  and the one the video's stills back and it is drawn at, when they
+   *  differ (`AuthoredResult.zoneScaleDiffers`), in a sentence. Absent when
+   *  they agree. */
+  zoneScale?: string;
   /** Which rules made the take's zoom records (`SceneDocument.cameraRules`).
    *  Absent when there is no take. */
   cameraRules?: "clock" | "beats" | "zones";
@@ -566,6 +571,7 @@ export interface WalkResultLike {
   trimPlanFailed?: string;
   cameraUnchecked?: string;
   returnsPanned?: string[];
+  zoneScaleDiffers?: { walk: number; drawn: number };
 }
 
 interface BuildArgsCommon {
@@ -767,6 +773,13 @@ export function zoomDefaultSentence(
   if (d === undefined) return null;
   const x = (n: number) => `${Number(n.toFixed(2))}x`;
   return `Zooms start at ${x(d.scale)}, not ${x(CAMERA_DEFAULTS.defaultZoomScale)}: the video's frames are ${x(d.stillScale)}, and the default export cannot zoom further without upscaling them.`;
+}
+
+/** The default zoom the camera's hold, pan or pull back was decided at, and
+ *  the one the video's frames back and draw it at, when they differ. */
+export function zoneScaleSentence(d: { walk: number; drawn: number }): string {
+  const x = (n: number) => `${Number(n.toFixed(2))}x`;
+  return `The camera's hold, pan or pull back between zooms was decided at the walk's ${x(d.walk)} default zoom, and is drawn at ${x(d.drawn)}, the one the video's frames back: they were captured at another size than the walk expected, so a target near the edge of a shot may be framed differently than it was decided. The script is not at fault.`;
 }
 
 /** A click's asked-for zoom that the take refused, per script step. */
@@ -1269,6 +1282,11 @@ export function buildRunReport(args: BuildArgs): RunReport {
           cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
         }),
     ...returnsPannedOf(args.walk, args.steps),
+    ...(args.walk.zoneScaleDiffers === undefined
+      ? {}
+      : {
+          zoneScale: zoneScaleSentence(args.walk.zoneScaleDiffers),
+        }),
     // The take this run just assembled is always stamped; no bundle here.
     ...(args.scene?.cameraRules === undefined
       ? {}

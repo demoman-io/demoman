@@ -24,6 +24,7 @@
  * step, so it moves the clock without entering the log.
  */
 import {
+  CAMERA_DEFAULTS,
   type CursorSegment,
   cameraRulesOf,
   cursorEntryPoint,
@@ -459,6 +460,13 @@ export interface AuthoredResult extends ReplayResult {
    *  frame that the check at assembly recorded as a pan instead: the take's
    *  own timeline had no room for the return. Absent when none was. */
   returnsPanned?: string[];
+  /** The default zoom the walk decided hold, pan or pull back at
+   *  (`RoomPolicy.defaultScale`, from the scale a held clock captures at)
+   *  and the one the take's stills back and its zooms are drawn at
+   *  (`CameraPlan.zoomDefault`), when the two differ: stills that came back
+   *  at another size than the clock's. The frames still draw what the
+   *  stills back. Absent when they agree, or with no room policy. */
+  zoneScaleDiffers?: { walk: number; drawn: number };
 }
 
 /**
@@ -2136,6 +2144,15 @@ export async function runAuthored(
     run.zoomIntentOf,
     backing,
   );
+  // The walk decided its windows at the default it expected the stills to
+  // back; the zooms are drawn at the one they did. Drawn as backed, never
+  // upscaled, and said when the two differ.
+  const drawnDefault =
+    camera.zoomDefault?.scale ?? CAMERA_DEFAULTS.defaultZoomScale;
+  const zoneScaleDiffers =
+    room?.defaultScale === undefined || room.defaultScale === drawnDefault
+      ? undefined
+      : { walk: room.defaultScale, drawn: drawnDefault };
   // Pan or return, as the walk decided it for the click: recorded on the
   // zoom so the renderer reads it rather than asking again.
   const arrivesOf = (actionId: string) => {
@@ -2219,6 +2236,7 @@ export async function runAuthored(
     ...(assembled.returnsPanned === undefined
       ? {}
       : { returnsPanned: assembled.returnsPanned }),
+    ...(zoneScaleDiffers === undefined ? {} : { zoneScaleDiffers }),
   };
 }
 

@@ -2,7 +2,11 @@ import { CAMERA_DEFAULTS, zoneArrives, zoomWindow } from "@demoman/compositor";
 import { BRANDING_DEFAULTS, MOTION_DEFAULTS } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import { takeOf } from "../../../replay-engine/test/helpers/film";
-import { ZOOM_FLOOR_SCALE, zoomsForClicks } from "../../src/auto-zoom.js";
+import {
+  ZOOM_FLOOR_SCALE,
+  zoomDefaultFor,
+  zoomsForClicks,
+} from "../../src/auto-zoom.js";
 import { createRoomPolicy, PAN_MARGIN_MS } from "../../src/room.js";
 import { MIN_ZOOM_GAP_MS } from "../../src/zoom-defaults.js";
 
@@ -217,6 +221,34 @@ describe("createRoomPolicy, by where the target is", () => {
     expect(createRoomPolicy(viewport, MOTION_DEFAULTS).cameraRules).toBe(
       "zones",
     );
+  });
+
+  // Assembly compares this with the default the stills back. Red if the
+  // policy says another default than the one it decided at.
+  it("says the default zoom it decided at", () => {
+    expect(createRoomPolicy(viewport, MOTION_DEFAULTS).defaultScale).toBe(
+      CAMERA_DEFAULTS.defaultZoomScale,
+    );
+    const held = createRoomPolicy(viewport, MOTION_DEFAULTS, undefined, {
+      branding: BRANDING_DEFAULTS,
+      aspect: "auto",
+      stillScale: 2,
+    });
+    const backed = zoomDefaultFor(
+      {
+        bundle: {
+          viewport,
+          keyframes: [
+            { width: 2 * viewport.width, height: 2 * viewport.height },
+          ],
+        },
+        branding: BRANDING_DEFAULTS,
+        aspect: "auto",
+      },
+      viewport,
+    ).scale;
+    expect(backed).toBeLessThan(CAMERA_DEFAULTS.defaultZoomScale); // premise
+    expect(held.defaultScale).toBe(backed);
   });
 
   // Carried from the hold's drawing: a hold is drawn in the window of the
