@@ -251,6 +251,9 @@ export interface CameraKey {
   transitionMs: number;
   /** `springEase`'s `a` for that arriving move. */
   stiffness: number;
+  /** A reduced-motion export's key (`reducedMotion`): the move that arrives
+   *  here is a cut at its middle instead of an ease. */
+  cut?: true;
 }
 
 /** One zoom's span on the output axis, for the editor's Zoom lane. */
@@ -1198,7 +1201,9 @@ function zoomBetween(
 }
 
 /**
- * Camera state at an output time. Eased between keys — never a cut.
+ * Camera state at an output time. Eased between keys — never a cut, except
+ * into a key marked `cut` (a reduced-motion export), which holds the
+ * departing key to the middle of the move's window and then shows its own.
  *
  * This has no notion of a timeline hold: `outputTimeMs` is the only input,
  * and a hold is just a stretch of output time where `toSourceMs` happens to
@@ -1249,6 +1254,10 @@ export function sampleCamera(
       windowMs <= 0
         ? 1
         : (outputTimeMs - (to.outputTimeMs - windowMs)) / windowMs;
+    if (to.cut) {
+      const at = raw < 0.5 ? from : to;
+      return { center: at.center, scale: at.scale };
+    }
     return zoomBetween(from, to, springEase(clamp(raw, 0, 1), to.stiffness));
   }
   return { center: last.center, scale: last.scale };

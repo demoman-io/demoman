@@ -34,6 +34,7 @@ import {
 import type { SceneDocument } from "@demoman/scene-schema";
 import type { CapRender, VideoCap } from "../export/report.js";
 import {
+  type ExportMotion,
   type FileType,
   MAX_STILL_SIDE,
   type StillsOptions,
@@ -182,6 +183,9 @@ export interface RenderFacts {
   /** The still screens of the render that was kept. Set for mp4 and gif;
    *  stills have none. */
   screens?: Screens;
+  /** "reduced": the kept render drew reduced motion
+   *  (`RenderResult.motion`). Absent: full. */
+  motion?: "reduced";
 }
 
 /**
@@ -313,6 +317,9 @@ export async function renderOutput(input: {
   /** Stills only: the output instants to take, honoured exactly
    *  (`renderStills`' own). Absent: one still per step. */
   outputTimesMs?: number[];
+  /** MP4 and GIF: `renderScene`'s `motion`, every render of a ladder alike.
+   *  Absent: full. */
+  motion?: ExportMotion;
 }): Promise<RenderOutput> {
   const { fileType, target, scene, bundle, frames, onFrame } = input;
   // Rasterised per output: an SVG is drawn at each target's own size. A
@@ -571,6 +578,7 @@ export async function renderOutput(input: {
         ports,
         logo,
         wallpaper: wallpaper.image,
+        ...(input.motion === undefined ? {} : { motion: input.motion }),
         ...(onFrame === undefined
           ? {}
           : {
@@ -757,6 +765,7 @@ export async function renderOutput(input: {
       // From `done`, the render kept: a capped or budgeted file is the
       // last rung that was kept, and its screens are that render's.
       screens: result.screens,
+      ...(result.motion === undefined ? {} : { motion: result.motion }),
     },
   };
 }

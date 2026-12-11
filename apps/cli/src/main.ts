@@ -25,7 +25,11 @@ import {
   serveCli,
 } from "@demoman/mcp/serve-cli";
 import { createUpdateCheck } from "@demoman/mcp/update-check";
-import { isExportQuality } from "@demoman/run-core";
+import {
+  type ExportMotion,
+  isExportMotion,
+  isExportQuality,
+} from "@demoman/run-core";
 import {
   appPlanFor,
   createLocalExecutor,
@@ -148,8 +152,9 @@ const USAGE = `demoman ${VERSION}
                              sign in as a demo account from .demoman/accounts.json (CI, or a check)
   npx demoman studio [video] open the Studio, to look over and edit flows and export them
   npx demoman studio --stop  close the Studio
-  npx demoman add <flow> --to <path>[:<aspect>] [--gif <path>[:<aspect>]] [--report <path>] [--quality share|high|full] [--deliver commit|files]
+  npx demoman add <flow> --to <path>[:<aspect>] [--gif <path>[:<aspect>]] [--report <path>] [--quality share|high|full] [--motion full|reduced] [--deliver commit|files]
                              add a flow to the repo: its DemoScript in .demoman/flows/, its exports in the repo
+                             (--motion reduced: the camera cuts instead of moving)
                              (--deliver files writes the DemoScript alone; outputs are file names for --out-dir)
   npx demoman remove <flow>  remove a flow from the repo: its DemoScript and receipt go, its exports stay
   npx demoman join-flow <from> <into>
@@ -369,6 +374,7 @@ async function add(args: string[]): Promise<void> {
     gif?: string[];
     report?: string;
     quality?: string;
+    motion?: string;
     deliver?: string;
   };
   let positionals: string[];
@@ -380,6 +386,7 @@ async function add(args: string[]): Promise<void> {
         gif: { type: "string", multiple: true },
         report: { type: "string" },
         quality: { type: "string" },
+        motion: { type: "string" },
         deliver: { type: "string" },
       },
       allowPositionals: true,
@@ -400,6 +407,10 @@ async function add(args: string[]): Promise<void> {
   const quality = values.quality ?? "share";
   if (!isExportQuality(quality)) {
     return usage(`--quality is share, high or full, not "${quality}"`);
+  }
+  const motion = values.motion ?? "full";
+  if (!isExportMotion(motion)) {
+    return usage(`--motion is full or reduced, not "${motion}"`);
   }
   const deliver = values.deliver ?? "commit";
   if (deliver !== "commit" && deliver !== "files") {
@@ -423,7 +434,12 @@ async function add(args: string[]): Promise<void> {
     root,
     {
       video,
-      to: outputsOf(asked, quality, deliver === "files" ? (p) => p : inRoot),
+      to: outputsOf(
+        asked,
+        quality,
+        motion,
+        deliver === "files" ? (p) => p : inRoot,
+      ),
       ...(values.report === undefined
         ? {}
         : {
@@ -446,6 +462,7 @@ async function add(args: string[]): Promise<void> {
 function outputsOf(
   asked: ReadonlyArray<readonly ["mp4" | "gif", string]>,
   quality: KeepOutput["quality"],
+  motion: ExportMotion,
   place: (path: string) => string,
 ): KeepOutput[] {
   return asked.map(([fileType, arg]) => {
@@ -454,6 +471,7 @@ function outputsOf(
       path: place(m?.[1] ?? arg),
       fileType,
       quality,
+      ...(motion === "reduced" ? { motion } : {}),
       ...(m?.[2] === undefined
         ? {}
         : { aspect: m[2] as NonNullable<KeepOutput["aspect"]> }),
@@ -558,6 +576,7 @@ function repoDoors(): RepoDoors {
               ...(a.gif ?? []).map((p) => ["gif", p] as const),
             ],
             "share",
+            "full",
             (p) => inRepoPath(root, p),
           ),
           deliver: "commit",

@@ -53,6 +53,29 @@ export interface RenderResult {
   /** The largest camera scale this render draws (its clamped keys), or 1
    *  with none: how far the background was magnified. */
   deepestScale: number;
+  /** "reduced": the render drew `reducedMotion`. Absent: full motion. Read
+   *  off what was drawn, so a report built on it cannot claim a cut the
+   *  render never made. */
+  motion?: "reduced";
+}
+
+/**
+ * What a reduced-motion export draws: the same records, timeline and
+ * length, with each camera move a cut at its middle (`CameraKey.cut`), the
+ * follow spring off (a zoom holds its key's framing) and no camera blur.
+ * Nothing is decided again. The cursor still moves: it is the content, not
+ * decoration, so its trail stays.
+ */
+export function reducedMotion<T extends Composed["resolved"]>(resolved: T): T {
+  return {
+    ...resolved,
+    cameraKeys: resolved.cameraKeys.map((key) => ({
+      ...key,
+      cut: true as const,
+    })),
+    cameraFollow: [],
+    motion: { ...resolved.motion, blur: 0 },
+  };
 }
 
 /**
@@ -80,6 +103,8 @@ export async function renderScene(args: {
   /** Called after each frame is handed to the sink, with how many are done
    *  and how many there will be. The editor's "Exporting · 43%". */
   onFrame?: (done: number, total: number) => void;
+  /** Absent: full. "reduced" draws `reducedMotion`. */
+  motion?: "full" | "reduced";
 }): Promise<RenderResult> {
   const {
     plan,
@@ -107,7 +132,7 @@ export async function renderScene(args: {
   }
 
   const {
-    resolved: composed,
+    resolved: asComposed,
     presentation,
     violations,
   } = await composeLikeRender({
@@ -119,6 +144,10 @@ export async function renderScene(args: {
     logo,
     wallpaper,
   });
+  // Everything below reads what is drawn: the pointer check and the
+  // screens' windows see the cuts too.
+  const reduced = args.motion === "reduced";
+  const composed = reduced ? reducedMotion(asComposed) : asComposed;
 
   const canvas = ports.surface.create(target.width, target.height);
   const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
@@ -248,6 +277,7 @@ export async function renderScene(args: {
           }),
     screens,
     deepestScale: composed.cameraKeys.reduce((m, k) => Math.max(m, k.scale), 1),
+    ...(reduced ? { motion: "reduced" as const } : {}),
   };
 }
 

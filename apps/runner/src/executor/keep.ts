@@ -507,6 +507,7 @@ export async function keepVideo(
           unlisted: true,
           // A GIF has no quality to choose; export refuses one.
           ...(o.fileType === "mp4" ? { quality: o.quality } : {}),
+          ...(o.motion === undefined ? {} : { motion: o.motion }),
         },
         { ...deps.export, outDir: temp, pinned },
         () => undefined,
@@ -1028,6 +1029,7 @@ async function buildKept(
       fileType: o.fileType,
       aspect: o.aspect ?? scene.canvas.aspect,
       quality: o.quality,
+      ...(o.motion === undefined ? {} : { motion: o.motion }),
     })),
     report: a.report,
   };

@@ -16,6 +16,9 @@ export interface OutputRecord {
   sceneDigest: string;
   /** The saved answer, summary included. */
   report: ExportAnswer;
+  /** "reduced": made with reduced motion (`ExportMotion`). Absent: full,
+   *  as every record from before the option reads. */
+  motion?: "reduced";
 }
 
 /** A record plus whether its file is still on disk at read time. */

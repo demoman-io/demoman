@@ -415,6 +415,9 @@ export type ExportReport =
        *  `screens`), as it found them. Nothing compares them: refresh
        *  compares the take's page screens (a `screensOnly` export). */
       screens?: Screens;
+      /** "reduced": drawn with reduced motion (`ExportMotion`), as the
+       *  render says it drew. Absent: full. */
+      motion?: "reduced";
     })
   | (SavedCommon & {
       fileType: "stills";
@@ -509,6 +512,8 @@ export function reportForSave(args: {
   videoSize?: VideoSize;
   /** See `ExportReport`'s `screens`. */
   screens?: Screens;
+  /** See `ExportReport`'s `motion`. */
+  motion?: "reduced";
   /** See `warnings.untagged`. */
   untagged?: { error: string };
   /** See `warnings.taggedWithoutCommit`. */
@@ -555,6 +560,7 @@ export function reportForSave(args: {
         height: args.target.height,
         fps: args.target.fps,
         ...(args.screens === undefined ? {} : { screens: args.screens }),
+        ...(args.motion === undefined ? {} : { motion: args.motion }),
         warnings: warningsOf(
           {
             logoWarning: file.logoWarning ?? null,
@@ -955,13 +961,17 @@ export function exportVerdict(report: ExportReport): string {
       const but = exportCaveats(report);
       const capClause =
         report.fileType === "stills" ? null : videoCapClause(videoSize, report);
+      const reduced =
+        report.fileType !== "stills" && report.motion === "reduced"
+          ? ", reduced motion"
+          : "";
       const head =
         report.fileType === "stills"
           ? `Saved ${plural(report.folder.files.length, "still", "stills")} in ${report.folder.path} (${report.width}×${report.height})`
           : capClause !== null && videoSize !== undefined
             ? // The size leaves the brackets to lead what the cap cost.
-              `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps), ${fileSize(videoSize.byteLength)}${capClause}`
-            : `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps${videoSize === undefined ? "" : `, ${fileSize(videoSize.byteLength)}`})`;
+              `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps${reduced}), ${fileSize(videoSize.byteLength)}${capClause}`
+            : `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps${reduced}${videoSize === undefined ? "" : `, ${fileSize(videoSize.byteLength)}`})`;
       const said =
         but.length === 0 ? `${head}.` : `${head}, but ${but.join("; ")}.`;
       const listing =

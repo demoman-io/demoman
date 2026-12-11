@@ -20,6 +20,7 @@ import {
   settleRender,
   type VideoCap,
   type VideoStep,
+  withSummary,
   zoomWarnings,
 } from "../../src/export/report.js";
 import type { RenderedFile } from "../../src/export/target.js";
@@ -136,6 +137,28 @@ describe("reportForSave", () => {
       outcome: "saved",
       file: { path: "/x/a.mp4", byteLength: 10, downloadId: null },
     });
+  });
+
+  // The record and the sentence both say a reduced-motion file; a full
+  // one says neither, as every export did before the option.
+  it("says reduced motion in the report and its sentence, and a full export says nothing", () => {
+    const saved = {
+      ...base,
+      saved: {
+        kind: "saved" as const,
+        downloadId: null,
+        savedAs: "demo.mp4",
+        path: "/D/demo.mp4",
+      },
+    };
+    const reduced = withSummary(reportForSave({ ...saved, motion: "reduced" }));
+    expect(reduced).toMatchObject({ outcome: "saved", motion: "reduced" });
+    expect(reduced.summary).toMatch(
+      /^Saved \/D\/demo\.mp4 \(1920×1080, 60 fps, reduced motion\)/,
+    );
+    const full = withSummary(reportForSave(saved));
+    expect(full).not.toHaveProperty("motion");
+    expect(full.summary).not.toContain("reduced");
   });
 
   it("a measured save is saved, with the absolute path", () => {

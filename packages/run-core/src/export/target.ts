@@ -55,6 +55,19 @@ export const isExportQuality = (v: unknown): v is ExportQuality =>
   typeof v === "string" &&
   (EXPORT_QUALITY_VALUES as readonly string[]).includes(v);
 
+/**
+ * How an MP4 or a GIF moves. `full`: as recorded. `reduced`: the same
+ * records, timeline and length, each camera move a cut at its middle, the
+ * follow spring and the camera blur off, the cursor moving as ever
+ * (`reducedMotion` in `@demoman/compositor`). Stills have no motion.
+ */
+export const EXPORT_MOTION_VALUES = ["full", "reduced"] as const;
+export type ExportMotion = (typeof EXPORT_MOTION_VALUES)[number];
+
+export const isExportMotion = (v: unknown): v is ExportMotion =>
+  typeof v === "string" &&
+  (EXPORT_MOTION_VALUES as readonly string[]).includes(v);
+
 /** `targetFor`'s choices beyond the file type, the shape and the frames. */
 export interface TargetOptions {
   /** Caps a landscape MP4's tier. Tests only (`ExecutorOptions.mp4MaxTier`). */

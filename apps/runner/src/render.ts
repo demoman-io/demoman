@@ -50,6 +50,7 @@ import {
 } from "@demoman/compositor";
 import {
   type CapRender,
+  type ExportMotion,
   type FileType,
   frameOf,
   type GifSize,
@@ -273,6 +274,8 @@ export interface Rendered {
   stillsCapped?: { askedWidth: number };
   /** Set for an mp4 or gif: the still screens of the render kept. */
   screens?: Screens;
+  /** "reduced": the render drew reduced motion (`RenderFacts.motion`). */
+  motion?: "reduced";
 }
 
 /**
@@ -314,6 +317,8 @@ export async function renderToFiles(input: {
   stills?: StillsOptions;
   /** See `RenderManifest.outputTimesMs`. */
   outputTimesMs?: number[];
+  /** See `RenderManifest.motion`. */
+  motion?: ExportMotion;
   /** Marked at each of this render's stages (`stage-times.ts`). */
   times?: StageTimes;
 }): Promise<Rendered> {
@@ -331,6 +336,7 @@ export async function renderToFiles(input: {
     mp4Cap,
     stills,
     outputTimesMs,
+    motion,
     times,
   } = input;
   const stamped: SceneDocument = {
@@ -401,6 +407,7 @@ export async function renderToFiles(input: {
       ...(mp4Cap === undefined ? {} : { mp4Cap }),
       ...(stills === undefined ? {} : { stills }),
       ...(outputTimesMs === undefined ? {} : { outputTimesMs }),
+      ...(motion === undefined ? {} : { motion }),
     });
     times?.mark("render");
     const { renderMs, framesMs, frameReads, sink } = facts.timing;
@@ -445,6 +452,7 @@ export async function renderToFiles(input: {
       ...(facts.gifBudget === undefined ? {} : { gifBudget: facts.gifBudget }),
       ...(facts.videoCap === undefined ? {} : { videoCap: facts.videoCap }),
       ...(facts.screens === undefined ? {} : { screens: facts.screens }),
+      ...(facts.motion === undefined ? {} : { motion: facts.motion }),
       ...(facts.stillsCapped === undefined
         ? {}
         : { stillsCapped: facts.stillsCapped }),

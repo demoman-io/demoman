@@ -987,6 +987,7 @@ async function filmOne(
       unlisted: true,
       // A GIF has no quality to choose; export refuses one.
       ...(o.fileType === "mp4" ? { quality: o.quality } : {}),
+      ...(o.motion === undefined ? {} : { motion: o.motion }),
       ...(screensOnly ? { screensOnly: true } : {}),
     });
     if (!out.ok) return { failed: `${o.path}: ${out.detail}` };

@@ -192,6 +192,37 @@ describe("the kept file", () => {
     );
   });
 
+  // Written only when reduced: a full output's file stays as it was.
+  it("round-trips a reduced-motion output, writes no motion for a full one, and refuses another value", () => {
+    expect(JSON.parse(serializeKept(kept)).outputs[0]).not.toHaveProperty(
+      "motion",
+    );
+    const reduced: KeptVideo = {
+      ...kept,
+      outputs: [{ ...(kept.outputs[0] as KeptOutput), motion: "reduced" }],
+    };
+    expect(JSON.parse(serializeKept(reduced)).outputs[0].motion).toBe(
+      "reduced",
+    );
+    expect(parseKept(serializeKept(reduced), "x.json")).toEqual({
+      ok: true,
+      kept: reduced,
+      migrated: null,
+    });
+    const asked = (motion: unknown) =>
+      withChange({
+        outputs: [{ ...JSON.parse(serializeKept(kept)).outputs[0], motion }],
+      });
+    expect(parseKept(asked("full"), "x.json")).toEqual({
+      ok: true,
+      kept,
+      migrated: null,
+    });
+    expect(refusal(asked("calm"))).toContain(
+      "outputs[0].motion must be one of full, reduced",
+    );
+  });
+
   it("refuses another keptVersion, naming it", () => {
     expect(refusal(withChange({ keptVersion: 3 }))).toContain("keptVersion");
   });

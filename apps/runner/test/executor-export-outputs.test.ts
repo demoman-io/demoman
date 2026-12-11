@@ -110,6 +110,36 @@ describe("export lists what it saved, and holds a lease while it works", () => {
     EXPORT_MS,
   );
 
+  // Through the real render page: the answer's motion is what the render
+  // says it drew, so a door that dropped the option on the way would answer
+  // renderFailed here, not a reduced file that moves.
+  it(
+    "a reduced-motion export says so in its answer, its sentence and its row",
+    async () => {
+      await rm(join(home, "takes", take.takeId, "outputs.json"), {
+        force: true,
+      });
+      await putTake(home, take.takeId, take.original, take.bundle);
+      const answer = await exportOnce(
+        { fileType: "mp4", motion: "reduced" },
+        depsFor(),
+      );
+      if (answer.outcome !== "saved" || answer.fileType === "stills")
+        throw new Error(`not a saved file: ${JSON.stringify(answer)}`);
+      expect(answer.motion).toBe("reduced");
+      expect(answer.summary).toContain(", reduced motion");
+      const rows = JSON.parse(
+        await readFile(
+          join(home, "takes", take.takeId, "outputs.json"),
+          "utf8",
+        ),
+      ) as { motion?: string; report: ExportAnswer }[];
+      expect(rows.at(-1)?.motion).toBe("reduced");
+      expect(rows.at(-1)?.report.summary).toBe(answer.summary);
+    },
+    EXPORT_MS,
+  );
+
   it(
     "holds a lease named for the agent door during the render, and none after",
     async () => {

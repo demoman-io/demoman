@@ -28,7 +28,12 @@ import {
   SINK_TIMES_GLOBAL,
   type SinkTimes,
 } from "@demoman/compositor";
-import type { CapRender, FileType, StillsOptions } from "@demoman/run-core";
+import type {
+  CapRender,
+  ExportMotion,
+  FileType,
+  StillsOptions,
+} from "@demoman/run-core";
 import { decodeLogo } from "@demoman/run-core/logo";
 import {
   framesFor,
@@ -85,6 +90,8 @@ export interface RenderManifest {
   /** Stills only: the output instants to take (`renderOutput`'s). Absent:
    *  one per step. */
   outputTimesMs?: number[];
+  /** MP4 and GIF: `renderOutput`'s `motion`. Absent: full. */
+  motion?: ExportMotion;
 }
 
 export interface RenderedFacts extends RenderFacts {
@@ -296,6 +303,7 @@ async function render(manifest: RenderManifest): Promise<RenderedFacts> {
     ...(manifest.outputTimesMs === undefined
       ? {}
       : { outputTimesMs: manifest.outputTimesMs }),
+    ...(manifest.motion === undefined ? {} : { motion: manifest.motion }),
     onFrame: wholePercent((done, total, width, pass) =>
       width === undefined
         ? report?.(done, total)

@@ -3,8 +3,10 @@
 import { type DemoScript, DemoScriptSchema } from "@demoman/scene-schema";
 import {
   cutToBytes,
+  EXPORT_MOTION_VALUES,
   EXPORT_QUALITY_VALUES,
   type ExportQuality,
+  isExportMotion,
 } from "../export/target.js";
 import type { RecordingFrameRate } from "../recording-frame-rate.js";
 import { unreadVersion } from "../run-host.js";
@@ -29,6 +31,9 @@ export type KeptOutput = {
   fileType: "mp4" | "gif";
   aspect: "auto" | "16:9" | "9:16";
   quality: ExportQuality;
+  /** Exported with reduced motion (`ExportMotion`). Absent: full, and
+   *  written only when reduced, so a file kept before reads the same. */
+  motion?: "reduced";
 };
 
 /** A receipt's page screens (receipt version 3): the take's own pictures of
@@ -243,11 +248,16 @@ export function parseKept(text: string, file: string): Parsed {
       return bad(
         `outputs[${i}].quality must be one of ${EXPORT_QUALITY_VALUES.join(", ")}`,
       );
+    if (o.motion !== undefined && !isExportMotion(o.motion))
+      return bad(
+        `outputs[${i}].motion must be one of ${EXPORT_MOTION_VALUES.join(", ")}`,
+      );
     outputs.push({
       path: o.path,
       fileType: o.fileType,
       aspect: o.aspect,
       quality: o.quality as ExportQuality,
+      ...(o.motion === "reduced" ? { motion: "reduced" as const } : {}),
     });
   }
   let migrated: KeptReceipt | null = null;
@@ -328,6 +338,7 @@ export function serializeKept(k: KeptVideo): string {
       fileType: o.fileType,
       aspect: o.aspect,
       quality: o.quality,
+      ...(o.motion === undefined ? {} : { motion: o.motion }),
     })),
     report: k.report,
   };
