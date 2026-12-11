@@ -171,7 +171,9 @@ export async function record(
     const realMs = Date.now() - t0;
     const said = () => JSON.stringify({ report, lines: lines.slice(-20) });
     expect(report.outcome, said()).toBe("complete");
-    const takeId = report.provenance.takeId as string;
+    const takeId = report.provenance.takeId;
+    if (typeof takeId !== "string")
+      throw new Error(`the run saved no take: ${said()}`);
     const scene = (await library.getScene(takeId)) as SceneDocument;
     const store = library.frameStore(takeId);
     const bundle = (await store.getBundle(takeId)) as FrameBundle;

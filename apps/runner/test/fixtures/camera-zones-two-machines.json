@@ -1,0 +1,171 @@
+{
+  "decisions": {
+    "cameraRules": "zones",
+    "arrivesFinal": true,
+    "tailMs": null,
+    "zoomDefault": { "scale": 1.3470029185063235, "stillScale": 2 },
+    "unplaced": { "camera": [], "zoomsSkipped": [], "dialogs": [] },
+    "steps": [
+      {
+        "index": 0,
+        "do": "waitForLoad",
+        "strategy": null,
+        "target": null,
+        "candidates": null,
+        "page": null,
+        "beat": null,
+        "camera": [],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 1,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "a",
+          "role": "button",
+          "accessibleName": "Alpha",
+          "textContent": null,
+          "treePath": "body:1/button:1",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "a",
+                "role": "button",
+                "accessibleName": "Alpha",
+                "textContent": null,
+                "treePath": "body:1/button:1",
+                "dataKey": null
+              }
+            },
+            "scale": 1.3470029185063235,
+            "arrives": "return",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 2,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "b",
+          "role": "button",
+          "accessibleName": "Bravo",
+          "textContent": null,
+          "treePath": "body:1/button:2",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "b",
+                "role": "button",
+                "accessibleName": "Bravo",
+                "textContent": null,
+                "treePath": "body:1/button:2",
+                "dataKey": null
+              }
+            },
+            "scale": 1.3470029185063235,
+            "arrives": "hold",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 3,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "c",
+          "role": "button",
+          "accessibleName": "Charlie",
+          "textContent": null,
+          "treePath": "body:1/button:3",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "c",
+                "role": "button",
+                "accessibleName": "Charlie",
+                "textContent": null,
+                "treePath": "body:1/button:3",
+                "dataKey": null
+              }
+            },
+            "scale": 1.3470029185063235,
+            "arrives": "pan",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      },
+      {
+        "index": 4,
+        "do": "click",
+        "strategy": "stableId",
+        "target": {
+          "stableId": "d",
+          "role": "button",
+          "accessibleName": "Delta",
+          "textContent": null,
+          "treePath": "body:1/button:4",
+          "dataKey": null
+        },
+        "candidates": 1,
+        "page": "/",
+        "beat": null,
+        "camera": [
+          {
+            "kind": "zoom",
+            "aim": {
+              "anchor": {
+                "stableId": "d",
+                "role": "button",
+                "accessibleName": "Delta",
+                "textContent": null,
+                "treePath": "body:1/button:4",
+                "dataKey": null
+              }
+            },
+            "scale": 1.3470029185063235,
+            "arrives": "return",
+            "note": null,
+            "end": null
+          }
+        ],
+        "zoomSkipped": null,
+        "dialogs": []
+      }
+    ]
+  }
+}

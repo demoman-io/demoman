@@ -22,6 +22,12 @@ import {
   record,
   SCRIPT_STEPS,
 } from "./held-record.js";
+import {
+  ZONES_LOOK,
+  ZONES_STEPS,
+  ZONES_VIEWPORT,
+  zonesPage,
+} from "./zones-fixture.js";
 
 /**
  * Spec test 2: one script, the same timing on any machine. CI runs this
@@ -34,6 +40,12 @@ import {
  */
 
 const GOLDEN = join(import.meta.dirname, "fixtures", "held-two-machines.json");
+/** The zones fixture's records, written on a Mac like `GOLDEN`. */
+const ZONES_GOLDEN = join(
+  import.meta.dirname,
+  "fixtures",
+  "camera-zones-two-machines.json",
+);
 /** A slow machine on this one: every CDP command held this long (`lag.ts`). */
 const LAG_MS = 40;
 
@@ -279,6 +291,80 @@ describe("a held recording", () => {
           parted(golden.decisions, d1),
         ).toEqual([]);
         expect(one.timing, said).toEqual(golden.timing);
+      }
+    },
+    BOTH_MS,
+  );
+
+  // Spec camera-zones §B8 test 3: the zones camera decides from rects, and
+  // a rect is measured, so its records must be the same on any machine:
+  // the slowed recording here, and CI's ubuntu against the golden written
+  // on a Mac (`ZONES_GOLDEN`, rewritten by a run with `WRITE_GOLDEN=1`).
+  // Every rect in the fixture is explicit, so no glyph width moves one.
+  // Red when a decision follows the machine: its speed, or its layout.
+  it(
+    "the zones camera's records are the same on any machine",
+    async () => {
+      const s = createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(zonesPage());
+      });
+      const at = await listenOnLoopback(s);
+      try {
+        // The look's motion only: this helper calls the walk past the
+        // executor's door, which is what completes a script's own branding,
+        // and the default kit's frame is the picture test's (asserted below
+        // by the scale it gives).
+        const script = {
+          viewport: ZONES_VIEWPORT,
+          look: { motion: ZONES_LOOK.motion },
+        };
+        const fast = await record(home, at, ZONES_STEPS, script);
+        const slow = await record(home, at, ZONES_STEPS, script, LAG_MS);
+        const [d1, d2] = [
+          decisionRecord(fast.scene, fast.report),
+          decisionRecord(slow.scene, slow.report),
+        ];
+        const said = JSON.stringify({
+          platform: process.platform,
+          realMs: [fast.realMs, slow.realMs],
+          decisions: [d1, d2],
+        });
+        // Premise: the slowed recording really was slower, both were
+        // decided by the zones rules, and the fixture is the one the picture
+        // test judges: hold, pan and pull back after the first zoom, at the
+        // held default 1440x900 stills back, none in the band.
+        expect(slow.realMs, said).toBeGreaterThan(fast.realMs + 5_000);
+        for (const r of [fast, slow]) {
+          expect(r.scene.cameraRules, said).toBe("zones");
+          const zooms = r.scene.camera.filter((c) => c.kind === "zoom");
+          expect(
+            zooms.map((z) => [z.arrives, z.banded ?? false]),
+            said,
+          ).toEqual([
+            ["return", false],
+            ["hold", false],
+            ["pan", false],
+            ["return", false],
+          ]);
+          for (const z of zooms) expect(z.scale, said).toBeCloseTo(1.347, 2);
+        }
+        const parted = (x: DecisionRecord, y: DecisionRecord) =>
+          `${decisionDifferences(x, y).join("\n")}\n${said}`;
+        expect(decisionDifferences(d1, d2), parted(d1, d2)).toEqual([]);
+        if (process.env.WRITE_GOLDEN === "1")
+          writeFileSync(ZONES_GOLDEN, `${JSON.stringify({ decisions: d1 })}\n`);
+        else {
+          const golden = JSON.parse(readFileSync(ZONES_GOLDEN, "utf8")) as {
+            decisions: DecisionRecord;
+          };
+          expect(
+            decisionDifferences(golden.decisions, d1),
+            parted(golden.decisions, d1),
+          ).toEqual([]);
+        }
+      } finally {
+        s.close();
       }
     },
     BOTH_MS,
