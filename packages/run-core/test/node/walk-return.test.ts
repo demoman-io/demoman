@@ -507,6 +507,39 @@ describe("a zoomed click after a known wait", () => {
   );
 });
 
+// Open question 5, answered: a wait also resets the gap rule, so the click
+// after it is asked as a first zoom. Red if the walk stops telling the room
+// policy (`afterWait`), or stops recording it for the take.
+describe("a click after a load is asked as a first zoom", () => {
+  const B: DemoScript["steps"][number] = { do: "click", on: { stableId: "b" } };
+  const C: DemoScript["steps"][number] = { do: "click", on: { stableId: "c" } };
+  // The load is counted at the step after the click that started it.
+  const SHORT: DemoScript["steps"][number] = { do: "pause", ms: 200 };
+  it("zooms where the gap rule would have said too close, and records the wait", async () => {
+    // Premise: with no wait between them the second click is too close.
+    const plain = await walk([B, SHORT, C]);
+    expect(
+      plain.result.document?.camera.length,
+      JSON.stringify(plain.result.document?.camera),
+    ).toBe(1);
+    expect(plain.result.document?.zoomsSkipped?.[0]?.reason).toBe("tooClose");
+
+    const { result, navigated } = await walk([B, SHORT, C], true);
+    // Premise: the fake committed the load the first click started.
+    expect(navigated).toBe(true);
+    const evidence = JSON.stringify({
+      decided: [...(result.decided ?? new Map())],
+      camera: result.document?.camera,
+      skipped: result.document?.zoomsSkipped,
+    });
+    expect(result.document?.camera.length, evidence).toBe(2);
+    const afterWait = [...(result.decided ?? new Map()).values()].map(
+      (d) => "afterWait" in d && d.afterWait === true,
+    );
+    expect(afterWait, evidence).toEqual([false, true]);
+  });
+});
+
 // Held takes, the default capture, are checked and stamped at assembly too
 // (author's ruling 2026-11-29): a held walk plays its plan as page time and
 // hands on no `pacing`, and its take was left unstamped, so the renderer

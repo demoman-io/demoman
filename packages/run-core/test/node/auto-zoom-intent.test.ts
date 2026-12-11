@@ -38,6 +38,25 @@ describe("the script's say on a click's zoom", () => {
     expect(camera.every((c) => c.source === "click")).toBe(true);
   });
 
+  it("asks a click after a known wait as a first zoom", () => {
+    const actions = clicks([1000, 1000 + MIN_ZOOM_GAP_MS / 2]);
+    // Premise: without the wait the second is too close to the first.
+    expect(
+      zoomsForClicks(actions, viewport).zoomsSkipped.map((s) => s.reason),
+    ).toEqual(["tooClose"]);
+    const second = actions[1];
+    const { camera, zoomsSkipped } = zoomsForClicks(
+      actions,
+      viewport,
+      undefined,
+      undefined,
+      undefined,
+      (a) => a.id === second?.id,
+    );
+    expect(zoomsSkipped).toEqual([]);
+    expect(camera.length).toBe(2);
+  });
+
   it("zoom false on the middle click: no event, an off skip, and the third still zooms", () => {
     const at = [1000, 1000 + MIN_ZOOM_GAP_MS, 1000 + MIN_ZOOM_GAP_MS * 1.5];
     const actions = clicks(at);

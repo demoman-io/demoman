@@ -384,6 +384,9 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
     /** What a held take's stills back, for the default zoom; absent in
      *  real time, whose 3x stills back the camera's default. */
     backing?: StillBacking,
+    /** Whether a known wait came since the last zoom, by action: the gap
+     *  rule asks that click as a first zoom (`cameraInputs`). */
+    afterWait?: (action: SceneAction) => boolean,
   ): CameraPlan;
 }
 
@@ -2000,7 +2003,11 @@ export function cameraInputs(
    * The scale is used either way.
    */
   decided: ReadonlyMap<string, ZoomDecision> = new Map(),
-): { actions: SceneAction[]; scaleAt: (action: SceneAction) => number } {
+): {
+  actions: SceneAction[];
+  scaleAt: (action: SceneAction) => number;
+  afterWait: (action: SceneAction) => boolean;
+} {
   const realAt = new Map(actions.map((a) => [a.id, a.timestamp]));
   return {
     actions: unwaitedActions(actions, markers).map((action) => {
@@ -2016,6 +2023,11 @@ export function cameraInputs(
       transformAt(transforms, realAt.get(action.id) ?? action.timestamp)
         ?.scale ??
       1,
+    // As the walk recorded it, never re-derived from measured time.
+    afterWait: (action) => {
+      const d = decided.get(action.id);
+      return d !== undefined && "afterWait" in d && d.afterWait === true;
+    },
   };
 }
 
@@ -2143,6 +2155,7 @@ export async function runAuthored(
     inputs.scaleAt,
     run.zoomIntentOf,
     backing,
+    inputs.afterWait,
   );
   // The walk decided its windows at the default it expected the stills to
   // back; the zooms are drawn at the one they did. Drawn as backed, never

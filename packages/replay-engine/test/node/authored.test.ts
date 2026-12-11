@@ -1913,6 +1913,26 @@ describe("cameraInputs, given the walk's decisions", () => {
   });
 });
 
+describe("cameraInputs, given a wait the walk recorded", () => {
+  it("hands the take the wait only for the click the walk recorded it on", () => {
+    const click = (id: string) =>
+      ({ id, kind: "click", timestamp: 1000 }) as unknown as SceneAction;
+    const { afterWait } = cameraInputs(
+      [click("a"), click("b")],
+      [],
+      [],
+      new Map([
+        ["a", { designedMs: 1000, scale: 1 }],
+        ["b", { designedMs: 1200, scale: 1, afterWait: true as const }],
+      ]),
+    );
+    expect([afterWait(click("a")), afterWait(click("b"))]).toEqual([
+      false,
+      true,
+    ]);
+  });
+});
+
 describe("a trim's end, against how long the take filmed", () => {
   it("places a tail inside cursor travel past the closing still", async () => {
     const authored: DemoScript = {

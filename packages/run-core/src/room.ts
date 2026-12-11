@@ -136,7 +136,8 @@ export function createRoomPolicy(
     // The camera's own landing, plus a settle so the film ends still.
     settledAfterMs: (heldUntilMs) =>
       pullOutLandsAt(heldUntilMs, timings) + SETTLE_MS,
-    zooms({ actionId, anchorId, rect, unwaitedMs, scale }) {
+    zooms({ afterWait, actionId, anchorId, rect, unwaitedMs, scale }) {
+      if (afterWait === true) last = null;
       const id = `click-${++clicks}`;
       const decided = decideZoom(
         last,

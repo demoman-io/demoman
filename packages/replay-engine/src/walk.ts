@@ -577,6 +577,9 @@ export interface RoomPolicy {
    *  plan, its designed marker before any room for it. Keeps its own
    *  record of the last zoom. */
   zooms(click: {
+    /** A known wait came since the last zoom (`waitedSince`): the gap rule
+     *  asks this click as a first zoom. */
+    afterWait?: boolean;
     actionId: string;
     anchorId: string;
     rect: Rect;
@@ -1123,10 +1126,9 @@ export async function runWalk(
    *  Decided from the script and from whether a load started, never from
    *  how long either took, which a server sets. A `waitFor` met at once
    *  counts too: the author accepted that pause (2026-11-24).
-   *  shortcut: whether a click after a wait zooms at all is still the gap
-   *  rule's on the designed clock, which counts the wait as no time (the
-   *  walk's `room.zooms` and the take's `cameraFor` both ask it); upgrade
-   *  by handing both the wait, if a ruling wants a zoom there. */
+   *  The wait also resets the gap rule: the click after it is asked as a
+   *  first zoom, which the walk records (`ZoomDecision.afterWait`) and the
+   *  take's `cameraFor` reads (`cameraInputs`), so both ask alike. */
   const waitedSince = (): boolean =>
     designedHeldUntil !== null && (waitedSinceZoom || navsCounted > navsAtZoom);
   /** Rest the plan added for the camera (room, a return's shortfall) to the
@@ -4393,13 +4395,21 @@ export async function runWalk(
         const ahead = journeyMs + SETTLE_MS;
         const scale = viewportTransforms.at(-1)?.scale ?? 1;
         const unwaitedMs = at() + ahead - roomAdded - roomHere;
+        // Decided once for this click: the gap rule, the return and the
+        // record all read it.
+        const afterWait = waitedSince();
         decided.set(
           step.action.id,
           beats === undefined
             ? { unwaitedMs, scale }
-            : { designedMs: askedMs, scale },
+            : {
+                designedMs: askedMs,
+                scale,
+                ...(afterWait ? { afterWait: true as const } : {}),
+              },
         );
         const zooms = room.zooms({
+          afterWait,
           actionId: step.action.id,
           anchorId: step.action.anchorId as string,
           rect:
@@ -4423,12 +4433,12 @@ export async function runWalk(
           if (plannedBeats.length > 0) {
             // After a wait, a return's room, as before a first zoom.
             roomMs = room.neededMs({
-              heldUntilMs: waitedSince() ? null : designedHeldUntil,
+              heldUntilMs: afterWait ? null : designedHeldUntil,
               clickMs: unroomedMs,
             });
             planRoom(0);
           }
-          const arrives = waitedSince()
+          const arrives = afterWait
             ? "return"
             : room.arrives({
                 heldUntilMs: designedHeldUntil,
@@ -4449,6 +4459,7 @@ export async function runWalk(
             designedMs: askedMs,
             scale,
             arrives,
+            ...(afterWait ? { afterWait: true as const } : {}),
           });
           navsAtZoom = navsCounted;
           zoomedClick = dragPlan === null;

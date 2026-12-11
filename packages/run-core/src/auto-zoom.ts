@@ -193,6 +193,9 @@ export function zoomsForClicks(
   intentOf?: ZoomIntentOf,
   // What the take's stills back (`zoomDefaultFor`); absent: the camera's default.
   backing?: StillBacking,
+  // A known wait came since the last zoom, as the walk recorded it: the gap
+  // rule asks that click as a first zoom. Absent: none did.
+  afterWait?: (action: SceneDocument["actions"][number]) => boolean,
 ): ClickZooms {
   const { leadInMs } = CAMERA_DEFAULTS;
   const backed =
@@ -214,6 +217,7 @@ export function zoomsForClicks(
     // a zoom on its start alone would lose the drop.
     const box = action.kind === "drag" ? dragBox(action) : undefined;
     const intent = intentOf?.(action.id);
+    if (afterWait?.(action) === true) last = null;
     const decided = decideZoom(
       last,
       box === undefined ? action : { ...action, rect: box },

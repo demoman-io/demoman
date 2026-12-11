@@ -655,4 +655,11 @@ export interface ReplayResult {
  */
 export type ZoomDecision =
   | { unwaitedMs: number; scale: number }
-  | { designedMs: number; scale: number; arrives?: "hold" | "pan" | "return" };
+  | {
+      designedMs: number;
+      scale: number;
+      arrives?: "hold" | "pan" | "return";
+      /** A known wait came since the last zoom: the gap rule asked this
+       *  click as a first zoom (`cameraInputs` hands it to `cameraFor`). */
+      afterWait?: true;
+    };
