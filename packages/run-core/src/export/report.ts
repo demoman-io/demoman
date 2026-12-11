@@ -157,13 +157,14 @@ export function cameraUnrecordedNotes(
 }
 
 /** What a press is, as a pointer note names where it landed. */
-const PRESS_LANDED: Record<CursorOffPress["press"], string> = {
+type PressKind = Extract<CursorOffPress, { step: number }>["press"];
+const PRESS_LANDED: Record<PressKind, string> = {
   click: "the click landed",
   selectOpen: "the click landed",
   dragPress: "the drag pressed",
   dragRelease: "the drag let go",
 };
-const PRESS_NAME: Record<CursorOffPress["press"], string> = {
+const PRESS_NAME: Record<PressKind, string> = {
   click: "the click",
   selectOpen: "the click",
   dragPress: "the drag's press",
@@ -173,15 +174,22 @@ const PRESS_NAME: Record<CursorOffPress["press"], string> = {
 /**
  * Each press whose drawn pointer misses where it pressed, or that could
  * not be checked (`RenderResult.cursorOffPress`), as the export's warnings
- * and the Studio's notes say it. The export is not refused for either.
+ * and the Studio's notes say it: a reason that holds for every press once,
+ * with how many it covers. The export is not refused for either.
  */
 export function cursorOffPressNotes(
   presses: readonly CursorOffPress[],
 ): string[] {
   return presses.map((p) =>
-    "unchecked" in p
-      ? `At step ${p.step} the pointer could not be checked against ${PRESS_NAME[p.press]}: ${p.unchecked}.`
-      : `At step ${p.step} the pointer is drawn ${p.distancePx} px from where ${PRESS_LANDED[p.press]} (allowed ${p.boundPx}).`,
+    !("step" in p)
+      ? `The pointer could not be checked at ${
+          p.presses === null
+            ? "any press"
+            : `${p.presses} ${p.presses === 1 ? "press" : "presses"}`
+        }: ${p.unchecked}.`
+      : "unchecked" in p
+        ? `At step ${p.step} the pointer could not be checked against ${PRESS_NAME[p.press]}: ${p.unchecked}.`
+        : `At step ${p.step} the pointer is drawn ${p.distancePx} px from where ${PRESS_LANDED[p.press]} (allowed ${p.boundPx}).`,
   );
 }
 

@@ -1070,6 +1070,8 @@ describe("a pointer off its press", () => {
       press: "click",
       unchecked: "the run measured no box for its target",
     },
+    { presses: 4, unchecked: "no pointer position was kept" },
+    { presses: null, unchecked: "the check failed: boom" },
   ] as const;
 
   it("says each press, its distance and the bound, or why it was not checked", () => {
@@ -1077,6 +1079,8 @@ describe("a pointer off its press", () => {
       "At step 3 the pointer is drawn 3 px from where the click landed (allowed 2).",
       "At step 2 the pointer is drawn 2.5 px from where the drag let go (allowed 1.33).",
       "At step 5 the pointer could not be checked against the click: the run measured no box for its target.",
+      "The pointer could not be checked at 4 presses: no pointer position was kept.",
+      "The pointer could not be checked at any press: the check failed: boom.",
     ]);
     expect(cursorOffPressNotes([])).toEqual([]);
   });

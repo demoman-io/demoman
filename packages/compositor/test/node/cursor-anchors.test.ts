@@ -61,6 +61,19 @@ const AT_MS: Record<Press, number> = {
   selectOpen: 9600,
 };
 
+/** A phone: its video draws a fingertip at each tap, not a pointer. */
+const IPHONE = {
+  preset: "phone" as const,
+  width: 393,
+  height: 852,
+  mobile: true,
+  touch: true,
+  userAgent: "Mozilla/5.0 (iPhone; test)",
+};
+
+/** The presses the fixture draws: the drag's two, the click, the select. */
+const PRESSES = 4;
+
 interface Fixture {
   /** Screen px added to the pointer's sample at a press. */
   off?: Partial<Record<Press, Vec>>;
@@ -69,6 +82,7 @@ interface Fixture {
   source?: FrameBundle["source"];
   clickRect?: boolean;
   heldPresses?: boolean;
+  touch?: boolean;
 }
 
 function take(f: Fixture = {}): { scene: SceneDocument; bundle: FrameBundle } {
@@ -95,6 +109,14 @@ function take(f: Fixture = {}): { scene: SceneDocument; bundle: FrameBundle } {
   const base = readonlyScene();
   const scene: SceneDocument = {
     ...base,
+    ...(f.touch
+      ? {
+          meta: {
+            ...base.meta,
+            capture: { ...base.meta.capture, device: IPHONE },
+          },
+        }
+      : {}),
     actions: [
       base.actions[0] as SceneDocument["actions"][number],
       {
@@ -259,6 +281,15 @@ describe("the pointer drawn on every press", () => {
     expect(offBy("click", 1.2, {}, narrow).found).toEqual([]);
   });
 
+  it("never shows a miss as within its bound", () => {
+    // 1.334 px against 1.3333: a miss that rounds to the bound's 1.33.
+    const narrow = { ...LANDSCAPE_1080P, width: 1280, height: 720 };
+    expect(Math.round(1.334 * 100) / 100).toBe(1.33); // premise
+    expect(offBy("click", 1.334, {}, narrow).found).toEqual([
+      expect.objectContaining({ distancePx: 1.34, boundPx: 1.33 }),
+    ]);
+  });
+
   it("checks a drag's press and its release, and a select's open", () => {
     expect(offBy("dragPress", 3).found).toEqual([
       expect.objectContaining({
@@ -323,15 +354,62 @@ describe("the pointer drawn on every press", () => {
     ]);
   });
 
-  it("does not check a captured click against a point it never kept", () => {
-    const found = check({ source: "capture" }).found;
-    expect(found).toContainEqual(
-      expect.objectContaining({
-        actionId: "act-3",
+  it("keeps each per-press reason per press", () => {
+    const found = check({ clickRect: false, heldPresses: false }).found;
+    expect(found).toEqual([
+      expect.objectContaining({ step: 2, press: "dragRelease" }),
+      expect.objectContaining({ step: 3, press: "click" }),
+    ]);
+  });
+
+  it("says a captured video's reason once, for all its presses", () => {
+    const said = [
+      {
+        presses: PRESSES,
         unchecked: "a captured click keeps the box it hit, not the point in it",
+      },
+    ];
+    expect(check({ source: "capture" }).found).toEqual(said);
+    // A captured press with no box still names the capture, not the box.
+    expect(check({ source: "capture", clickRect: false }).found).toEqual(said);
+  });
+
+  it("says once that a phone video's taps are not checked", () => {
+    const { composed, found } = check({
+      touch: true,
+      off: { click: { x: 50, y: 0 } },
+    });
+    expect(composed.resolved.touch).toBe(true); // premise
+    expect(found).toEqual([
+      {
+        presses: PRESSES,
+        unchecked: "a phone video draws a fingertip at each tap, not a pointer",
+      },
+    ]);
+  });
+
+  it("says a check that throws as one entry, and does not throw", () => {
+    const { scene, bundle } = take();
+    const composed = composeForTarget({
+      plan: planScene(scene),
+      bundle,
+      scene,
+      target: LANDSCAPE_1080P,
+    });
+    const broken = { ...scene, actions: null } as unknown as SceneDocument;
+    expect(
+      cursorOffPress({
+        ...composed,
+        target: LANDSCAPE_1080P,
+        scene: broken,
+        bundle,
       }),
-    );
-    expect(found.some((f) => "distancePx" in f)).toBe(false);
+    ).toEqual([
+      {
+        presses: null,
+        unchecked: expect.stringMatching(/^the check failed: /),
+      },
+    ]);
   });
 
   it("says nothing for a pointer the video does not draw", () => {

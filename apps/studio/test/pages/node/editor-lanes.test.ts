@@ -359,10 +359,6 @@ describe("a zoom a cover crop narrowed", () => {
   });
 });
 
-// A zoom drawn as a return because the take records no pan or return for it
-// is a bug: `resolvePlan` records every missing one before it draws, so
-// only a draw that skipped that reaches here. Said under the timeline,
-// naming the step. Red if the lane drops `cameraUnrecorded`.
 // A press whose drawn pointer misses where it pressed is said under the
 // timeline as the export says it (`cursorOffPress`). The procedural
 // bundle's checkout click is given a rect; a pointer held at (640, 400) is
@@ -420,6 +416,10 @@ describe("a pointer drawn off its press", () => {
   });
 });
 
+// A zoom drawn as a return because the take records no pan or return for it
+// is a bug: `resolvePlan` records every missing one before it draws, so
+// only a draw that skipped that reaches here. Said under the timeline,
+// naming the step. Red if the lane drops `cameraUnrecorded`.
 describe("a zoom with no recorded pan or return", () => {
   const scene = {
     ...readonlyScene(),

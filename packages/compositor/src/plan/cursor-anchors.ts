@@ -27,13 +27,18 @@ export type PressKind = "click" | "dragPress" | "dragRelease" | "selectOpen";
  * A press whose drawn pointer is further than the bound from where it
  * pressed, or that could not be checked, and why. `step` counts the take's
  * actions from 1; `distancePx` and `boundPx` are output pixels at the width
- * the check was asked to speak at.
+ * the check was asked to speak at, rounded so a miss never reads as within
+ * its bound. An entry with no `step` is the whole take: a reason no press
+ * could be checked, said once, with how many presses it covers (null when
+ * the check itself failed before it could count them).
  */
-export type CursorOffPress = {
-  actionId: string;
-  step: number;
-  press: PressKind;
-} & ({ distancePx: number; boundPx: number } | { unchecked: string });
+export type CursorOffPress =
+  | ({
+      actionId: string;
+      step: number;
+      press: PressKind;
+    } & ({ distancePx: number; boundPx: number } | { unchecked: string }))
+  | { presses: number | null; unchecked: string };
 
 interface Press {
   press: PressKind;
@@ -102,6 +107,21 @@ function pressesOf(
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+/** Why none of a take's presses can be checked, or null when they can. */
+function takeReason(
+  resolved: ResolvedPlan,
+  bundle: FrameBundle,
+): string | null {
+  if (bundle.source === "capture")
+    return "a captured click keeps the box it hit, not the point in it";
+  // `renderFrame` draws a fingertip at each tap instead of a pointer, from
+  // `resolved.taps`, which this check does not read.
+  if (resolved.touch)
+    return "a phone video draws a fingertip at each tap, not a pointer";
+  if (resolved.cursor.length === 0) return "no pointer position was kept";
+  return null;
+}
+
 /**
  * The cursor anchor contract (spec camera-zones §B5), checked from the plan
  * on every video export: at each press, the drawn pointer's hotspot is
@@ -117,6 +137,9 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  * `dragPoints`), moved to the screen at the press, placed on the frame
  * image where `renderFrame` draws it (`frameImageRect`).
  *
+ * Never throws: the export it rides is already encoded, and a check that
+ * fails is said as one entry for the whole take, with why.
+ *
  * `saidAtWidth`: the width distances and the bound are said at, when
  * `target` is a preview of another size than the file (the Studio).
  */
@@ -128,12 +151,26 @@ export function cursorOffPress(args: {
   bundle: FrameBundle;
   saidAtWidth?: number;
 }): CursorOffPress[] {
+  try {
+    return checkPresses(args);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return [{ presses: null, unchecked: `the check failed: ${why}` }];
+  }
+}
+
+function checkPresses(
+  args: Parameters<typeof cursorOffPress>[0],
+): CursorOffPress[] {
   const { resolved, presentation, target, scene, bundle } = args;
   // No pointer is drawn, so none can be off.
   if (resolved.cursorLook.hidden) return [];
   const width = args.saidAtWidth ?? target.width;
   const toSaid = width / target.width;
   const bound = anchorPx(width);
+  // Floored, and a miss shown at least a hundredth above it: "1.33 px
+  // (allowed 1.33)" would read as within bounds.
+  const boundSaid = Math.floor(bound * 100) / 100;
   const viewport = resolved.plan.viewport;
   const transforms = bundle.viewportTransforms ?? [];
   const markerMs = new Map(
@@ -145,63 +182,66 @@ export function cursorOffPress(args: {
   const removed = new Set(resolved.plan.removedSteps ?? []);
   const { startMs, endMs } = resolved.range;
 
-  const out: CursorOffPress[] = [];
-  scene.actions.forEach((action, index) => {
+  // The presses the video draws, each with its step.
+  const presses = scene.actions.flatMap((action, index) => {
     const marker = markerMs.get(action.id);
     // Not in the video: never reached, or removed by an edit.
-    if (marker === undefined || removed.has(action.id)) return;
-    for (const p of pressesOf(action, marker, held.get(action.id))) {
-      const said = { actionId: action.id, step: index + 1, press: p.press };
-      if (p.sourceMs === null) {
-        out.push({
-          ...said,
-          unchecked: "the run kept no instant for the release",
-        });
-        continue;
-      }
-      const outputMs = toOutputMs(resolved.timeline, p.sourceMs);
+    if (marker === undefined || removed.has(action.id)) return [];
+    return pressesOf(action, marker, held.get(action.id)).flatMap((p) => {
+      const outputMs =
+        p.sourceMs === null ? null : toOutputMs(resolved.timeline, p.sourceMs);
       // Trimmed out: not drawn, as `planKeyMarks` draws no mark there.
-      if (outputMs < startMs || outputMs > endMs) continue;
-      if ("why" in p.point) {
-        out.push({ ...said, unchecked: p.point.why });
-        continue;
-      }
-      if (bundle.source === "capture") {
-        out.push({
-          ...said,
-          unchecked:
-            "a captured click keeps the box it hit, not the point in it",
-        });
-        continue;
-      }
-      const camera = sceneCameraAt(resolved, presentation, target, outputMs);
-      const pointer = pointerAt(
-        resolved,
-        camera,
-        presentation.frameRect,
-        viewport,
-        outputMs,
-      );
-      if (pointer === null) {
-        out.push({ ...said, unchecked: "no pointer position was kept" });
-        continue;
-      }
-      const page = frameImageRect(camera, presentation.frameRect, viewport);
-      const onScreen = pointInScreenSpace(p.point, transforms, p.sourceMs);
-      const pressed = {
-        x: page.x + (onScreen.x / viewport.width) * page.width,
-        y: page.y + (onScreen.y / viewport.height) * page.height,
-      };
-      const distance =
-        Math.hypot(pointer.at.x - pressed.x, pointer.at.y - pressed.y) * toSaid;
-      if (distance > bound) {
-        out.push({
-          ...said,
-          distancePx: round2(distance),
-          boundPx: round2(bound),
-        });
-      }
-    }
+      if (outputMs !== null && (outputMs < startMs || outputMs > endMs))
+        return [];
+      return [{ ...p, outputMs, actionId: action.id, step: index + 1 }];
+    });
   });
+  if (presses.length === 0) return [];
+  const whole = takeReason(resolved, bundle);
+  if (whole !== null) return [{ presses: presses.length, unchecked: whole }];
+
+  const out: CursorOffPress[] = [];
+  for (const p of presses) {
+    const said = { actionId: p.actionId, step: p.step, press: p.press };
+    if (p.sourceMs === null || p.outputMs === null) {
+      out.push({
+        ...said,
+        unchecked: "the run kept no instant for the release",
+      });
+      continue;
+    }
+    if ("why" in p.point) {
+      out.push({ ...said, unchecked: p.point.why });
+      continue;
+    }
+    const camera = sceneCameraAt(resolved, presentation, target, p.outputMs);
+    const pointer = pointerAt(
+      resolved,
+      camera,
+      presentation.frameRect,
+      viewport,
+      p.outputMs,
+    );
+    // Unreachable past `takeReason`'s empty-cursor answer; said, not assumed.
+    if (pointer === null) {
+      out.push({ ...said, unchecked: "no pointer position was kept" });
+      continue;
+    }
+    const page = frameImageRect(camera, presentation.frameRect, viewport);
+    const onScreen = pointInScreenSpace(p.point, transforms, p.sourceMs);
+    const pressed = {
+      x: page.x + (onScreen.x / viewport.width) * page.width,
+      y: page.y + (onScreen.y / viewport.height) * page.height,
+    };
+    const distance =
+      Math.hypot(pointer.at.x - pressed.x, pointer.at.y - pressed.y) * toSaid;
+    if (distance > bound) {
+      out.push({
+        ...said,
+        distancePx: round2(Math.max(distance, boundSaid + 0.01)),
+        boundPx: boundSaid,
+      });
+    }
+  }
   return out;
 }
