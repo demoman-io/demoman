@@ -20,8 +20,10 @@ import {
  * (`camera-legacy-imports.test.ts`).
  */
 
-/** `returnsBetween` for the move from `before` to `seed`, holds included. */
-function returnFits(
+/** `returnsBetween` for the move from `before` to `seed`, holds included.
+ *  Also what makes a pair adjacent for the zone rule in the Studio
+ *  (`decideZonesAgain`), which asks it as this rule does. */
+export function returnFits(
   seed: Seed,
   before: Seed,
   holds: readonly { startMs: number; endMs: number }[],

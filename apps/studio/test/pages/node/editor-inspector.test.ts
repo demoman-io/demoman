@@ -1,4 +1,5 @@
 import { planScene, resolvePlan } from "@demoman/compositor";
+import type { SceneDocument } from "@demoman/scene-schema";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   captureBundle,
@@ -297,6 +298,43 @@ describe("a step selected", () => {
 });
 
 describe("a zoom selected", () => {
+  // Carried from the hold's drawing: a hold is drawn at the zoom before's
+  // level, so its panel must not claim its own. Red if the lane drops
+  // `holds`, or the panel stops saying it.
+  it("says a hold shows the zoom before's level, and only on the hold", () => {
+    const zoom = (id: string, actionId: string, offsetMs: number) => ({
+      id,
+      kind: "zoom" as const,
+      point: { x: 320, y: 400 },
+      marker: { actionId, offsetMs },
+      scale: 1.8,
+      arrives: "hold" as const,
+    });
+    const scene: SceneDocument = {
+      ...readonlyScene(),
+      cameraRules: "zones",
+      arrivesFinal: true,
+      camera: [zoom("z-1", "act-1", 0), zoom("z-2", "act-2", -1000)],
+    };
+    const props = propsFor(scene, { kind: "zoom", id: "z-2" });
+    // Premise: both drawn, so the second has a zoom before it.
+    expect(props.model.zooms.map((z) => [z.id, z.holds])).toEqual([
+      ["z-1", false],
+      ["z-2", true],
+    ]);
+    renderInspector(root, props, handlers());
+    expect(root.querySelector("[data-zoom-holds]")?.textContent).toBe(
+      "The camera stays on the shot of the zoom before this one, so the video shows that zoom's level, not this one's.",
+    );
+    renderInspector(
+      root,
+      propsFor(scene, { kind: "zoom", id: "z-1" }),
+      handlers(),
+    );
+    expect(root.querySelector("[data-zoom-panel]")).not.toBeNull();
+    expect(root.querySelector("[data-zoom-holds]")).toBeNull();
+  });
+
   it("shows level, aim, times with an automatic end, and remove", () => {
     const scene = applyCommand(
       readonlyScene(),

@@ -984,7 +984,10 @@ function segmentNode(
     // what a drag on that end does, so the attribute stays.
     node.setAttribute("data-authored-end", String(z.endAuthored));
     node.setAttribute("data-clamped", String(z.clamped));
-    node.append(el("span", "seg-label", `${z.scale.toFixed(1)}x`));
+    // A hold draws the zoom before's level, so its own is not claimed.
+    node.append(
+      el("span", "seg-label", z.holds ? "holds" : `${z.scale.toFixed(1)}x`),
+    );
   } else {
     if (wholeTake) node.setAttribute("data-whole-take", "");
     node.append(

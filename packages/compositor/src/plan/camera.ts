@@ -330,6 +330,11 @@ export interface Seed extends CameraKey {
    * the pull-out before it (code review 2026-10-20, R2).
    */
   plannedTransitionMs: number;
+  /** What the zoom keeps whole: a drag's two ends (`CameraIntent.fit`),
+   *  else the rect or point it aims at. Its own, never the zoom before's
+   *  when it holds. What a rule that decides by where the target is reads
+   *  (`decideZonesAgain`); the keys never do. */
+  target: Rect;
 }
 
 /**
@@ -462,10 +467,7 @@ export function solveCamera(
       asked,
       clamp(intent.requestedScale ?? intent.scale, 1, CAMERA_DEFAULTS.maxScale),
     );
-    const scale =
-      fitWindow === null
-        ? asked
-        : clamp(fitScaleFor(intent.fit ?? rect, fitWindow), 1, asked);
+    const scale = drawnZoomScale(intent.fit ?? rect, intent.scale, fitWindow);
     let actEndMs = Number.NEGATIVE_INFINITY;
     for (const [actionId, endMs] of actEnds) {
       const at = markerSourceMs.get(actionId);
@@ -495,6 +497,7 @@ export function solveCamera(
       actionMs,
       sourceMs,
       plannedTransitionMs: timings.zoomInMs,
+      target: intent.fit ?? rect,
     };
     seeds.push(seed);
     actEndOf.set(seed, actEndMs);
@@ -561,6 +564,7 @@ export function solveCamera(
         actionMs: 0,
         sourceMs: 0,
         plannedTransitionMs: 0,
+        target: { x: neutral.x, y: neutral.y, width: 0, height: 0 },
       },
       ...seeds,
     ].sort((a, b) => a.outputTimeMs - b.outputTimeMs),
@@ -569,6 +573,26 @@ export function solveCamera(
     holds,
   );
   return { ...drawn, decided, edited: editedIds, unrecorded };
+}
+
+/**
+ * The scale a zoom asked for at `scale` is drawn at: within 1 and
+ * `maxScale`, and under a `cover` frame (`fitWindow`, its crop) no more
+ * than keeps `rect` whole in it (`fitScaleFor`). `solveCamera` draws by it,
+ * and the walk decides hold, pan or pull back in the window it gives
+ * (`room.ts` in `@demoman/run-core`), so the two cannot part. A `cover`
+ * frame's vertical cap is applied to `scale` before this, by the caller
+ * (`verticalCameraIntents`).
+ */
+export function drawnZoomScale(
+  rect: { width: number; height: number },
+  scale: number,
+  fitWindow: { width: number; height: number } | null,
+): number {
+  const asked = clamp(scale, 1, CAMERA_DEFAULTS.maxScale);
+  return fitWindow === null
+    ? asked
+    : clamp(fitScaleFor(rect, fitWindow), 1, asked);
 }
 
 /**

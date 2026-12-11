@@ -1,9 +1,12 @@
 import {
   CAMERA_DEFAULTS,
+  cameraRulesOf,
   decideCamera,
+  decideZonesAgain,
   type FrameBundle,
   type TimeSpan,
 } from "@demoman/compositor";
+import { drawnCover } from "@demoman/run-core";
 import type {
   SceneAspect,
   SceneCursor,
@@ -636,6 +639,13 @@ export function applyCommand(
   hints: TimeSpan[] = [],
 ): SceneDocument {
   const next = reduce(scene, command, newId);
+  // The take's own rule decides (spec 2026-12 camera zones, open question
+  // 6 A): an edit changes what it touches, and nothing else moves.
+  if (cameraRulesOf(scene, bundle) === "zones") {
+    return SceneDocumentSchema.parse(
+      decideZonesOn(scene, next, command, bundle, hints),
+    );
+  }
   const rule = cameraRuleOf(command, scene, next);
   return SceneDocumentSchema.parse(
     rule === "all"
@@ -664,6 +674,48 @@ export function cameraRuleOf(
   if (ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next))
     return "all";
   return BEAT_EDITS.has(command.kind) ? "pairs" : null;
+}
+
+/**
+ * A zones take's edit (spec 2026-12 camera zones, §B4): a zoom edit decides
+ * again the pairs either side of the zoom it changed (`decideZonesAgain`),
+ * a level included, since a zoom's level sizes the window the next is
+ * decided in; an aspect that changes the frame the camera is drawn in
+ * decides every pair, since every window changed; a beat or smoothness
+ * edit decides nothing, since it moves time, not targets (a return it
+ * leaves short draws squeezed). With no frames, an edit that has a pair to
+ * decide is refused, saying why, as on any take with records.
+ */
+function decideZonesOn(
+  scene: SceneDocument,
+  next: SceneDocument,
+  command: EditCommand,
+  bundle: FrameBundle | null,
+  hints: TimeSpan[],
+): SceneDocument {
+  const zoomEdit =
+    ZOOM_SET_EDITS.has(command.kind) || command.kind === "setZoomScale";
+  const cover = (take: SceneDocument) =>
+    drawnCover(
+      take.meta.capture.viewport,
+      { aspect: take.canvas.aspect, branding: take.branding },
+      bundle,
+    );
+  const frameMoved =
+    command.kind === "setAspect" &&
+    JSON.stringify(cover(scene)) !== JSON.stringify(cover(next));
+  if (!zoomEdit && !frameMoved) return next;
+  if (bundle === null) {
+    refuseWithoutFrames(next, true);
+    return next;
+  }
+  return decideZonesAgain(
+    next,
+    bundle,
+    frameMoved ? null : scene,
+    cover(next),
+    hints,
+  );
 }
 
 /**

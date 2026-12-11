@@ -169,6 +169,7 @@ describe("zooms", () => {
         drawnEndMs: seg?.endMs,
         endAuthored: false,
         scale: 1.8,
+        holds: false,
         target: { kind: "element", anchorId: "a-row" },
         aimFallback: null,
         timing: "rendered",

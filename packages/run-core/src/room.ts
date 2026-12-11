@@ -2,10 +2,11 @@ import {
   CAMERA_DEFAULTS,
   coverWindow,
   derivePresentation,
-  fitScaleFor,
+  drawnZoomScale,
   motionTimings,
   pullOutLandsAt,
   returnsBetween,
+  type StillSizes,
   zoneArrives,
   zoomWindow,
 } from "@demoman/compositor";
@@ -270,13 +271,41 @@ export function createRoomPolicy(
 }
 
 /**
+ * The window a take's camera is drawn in at its default export, at scale 1:
+ * a `cover` frame's crop (9:16, `coverWindow`), or null for `contain`,
+ * whose window is the viewport. Given the take's look (`aspect` and
+ * `branding`) and the stills its frames are (`stills`, null before there
+ * are any). The walk decides hold, pan or pull back in it (below), and the
+ * Studio asks again in it (`decideZonesAgain`), so the two decide in one
+ * frame.
+ */
+export function drawnCover(
+  viewport: { width: number; height: number },
+  look: Pick<DrawnLook, "branding" | "aspect">,
+  stills: StillSizes | null,
+): { width: number; height: number } | null {
+  const target = targetFor(
+    "mp4",
+    look.aspect,
+    stills,
+    { padding: look.branding.padding, viewport },
+    { quality: DEFAULT_EXPORT_QUALITY },
+  );
+  return coverWindow(
+    target,
+    derivePresentation(look.branding, target, viewport).frameRect,
+    viewport,
+  );
+}
+
+/**
  * What a take's camera is drawn in at its default export, known before the
- * walk: a `cover` frame's crop (9:16, `coverWindow`), null for `contain`,
- * whose window is the viewport; the default zoom, the one a held take's
+ * walk: its crop (`drawnCover`); the default zoom, the one a held take's
  * stills back (`zoomDefaultFor`, which `zoomsForClicks` applies at
  * assembly), from the scale every held frame is captured at; and the scale
- * a zoom fitted at `fitted` is drawn at, which under a crop is capped and
- * fitted to it as `solveCamera` draws it (`verticalCameraIntents`).
+ * a zoom fitted at `fitted` is drawn at, which under a crop is capped
+ * (`verticalCameraIntents`) and fitted to it as `solveCamera` draws it
+ * (`drawnZoomScale`).
  */
 function drawnFrame(
   viewport: { width: number; height: number },
@@ -293,7 +322,7 @@ function drawnFrame(
       drawnScale: (_, fitted) => fitted,
     };
   }
-  const { branding, aspect, stillScale } = look;
+  const { stillScale } = look;
   const stills =
     stillScale === null
       ? null
@@ -306,34 +335,23 @@ function drawnFrame(
             },
           ],
         };
-  const target = targetFor(
-    "mp4",
-    aspect,
-    stills,
-    { padding: branding.padding, viewport },
-    { quality: DEFAULT_EXPORT_QUALITY },
-  );
-  const cover = coverWindow(
-    target,
-    derivePresentation(branding, target, viewport).frameRect,
-    viewport,
-  );
+  const cover = drawnCover(viewport, look, stills);
   return {
     cover,
     defaultScale:
       stills === null
         ? CAMERA_DEFAULTS.defaultZoomScale
-        : zoomDefaultFor({ bundle: stills, branding, aspect }, viewport).scale,
+        : zoomDefaultFor(
+            { bundle: stills, branding: look.branding, aspect: look.aspect },
+            viewport,
+          ).scale,
     drawnScale: (box, fitted) =>
       cover === null
         ? fitted
-        : Math.max(
-            1,
-            Math.min(
-              fitScaleFor(box, cover),
-              fitted,
-              CAMERA_DEFAULTS.verticalMaxScale,
-            ),
+        : drawnZoomScale(
+            box,
+            Math.min(fitted, CAMERA_DEFAULTS.verticalMaxScale),
+            cover,
           ),
   };
 }
