@@ -175,6 +175,14 @@ describe("keys and clicks in a held take", () => {
       if (answer.outcome !== "saved" || answer.fileType === "stills") {
         throw new Error(JSON.stringify(answer));
       }
+      // Every press is drawn on its point (spec camera-zones §B8 test 5):
+      // the export checks the drawn pointer at each one and says each miss.
+      // Red when the pointer is drawn off where it pressed, by more than
+      // 2 px at 1920 wide.
+      expect(
+        answer.warnings.cursorOffPress,
+        JSON.stringify(answer.warnings),
+      ).toEqual([]);
 
       // The composition the export drew: the same target, the same plan.
       const library = createLibrary(home);
