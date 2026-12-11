@@ -103,6 +103,7 @@ import {
   type WaitSaw,
   type WalkSource,
   type WalkStep,
+  type ZoneBand,
 } from "./walk.js";
 
 /**
@@ -305,6 +306,9 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
     intentOf: ZoomIntentOf,
     /** What the camera will be drawn in, which the zone rule decides in. */
     drawn: DrawnLook,
+    /** The script step (0-based, pauses counted) an action was minted for:
+     *  the band matches a zoom to the flow's last take by it. */
+    stepOf: (actionId: string) => number | undefined,
   ): RoomPolicy;
   /**
    * Resolves an intent against the live page and captures a real anchor from
@@ -470,6 +474,13 @@ export interface AuthoredResult extends ReplayResult {
    *  at another size than the clock's. The frames still draw what the
    *  stills back. Absent when they agree, or with no room policy. */
   zoneScaleDiffers?: { walk: number; drawn: number };
+  /** The zooms on a line of the zone rule whose side is the rule's own,
+   *  and why (`ZoneBand.untold`), for the run report. Absent when none. */
+  zoneBands?: {
+    actionId: string;
+    line: ZoneBand["line"];
+    untold: NonNullable<ZoneBand["untold"]>;
+  }[];
 }
 
 /**
@@ -679,6 +690,8 @@ interface AuthoredRun {
   /** The script's zoom intent per action id. Filled when the action is
    *  minted, because the room asks about a click before it commits. */
   zoomIntentOf: ZoomIntentOf;
+  /** The script step an action was minted for, filled as `zoomIntentOf`. */
+  stepOf: (actionId: string) => number | undefined;
   /** Why the SOURCE stopped, or null. Not the walk's own reason. */
   stop(): ReplayStopReason | null;
   firstCursor: Vec;
@@ -727,6 +740,7 @@ export function createAuthoredRun(
   const anchors: SceneAnchor[] = [];
   const madeFrom: MadeFromStep[] = [];
   const zoomIntents = new Map<string, ZoomIntent>();
+  const stepIndices = new Map<string, number>();
   const timings = new Map<string, StepTiming>();
   let stop: ReplayStopReason | null = null;
   const touchDevice =
@@ -1245,6 +1259,7 @@ export function createAuthoredRun(
           step.zoom !== undefined
         )
           zoomIntents.set(action.id, step.zoom);
+        stepIndices.set(action.id, index);
 
         // Set by `onResolved`. Cast so the checker does not narrow it to the
         // `null` it starts as: it is written inside a callback it cannot see.
@@ -1412,6 +1427,7 @@ export function createAuthoredRun(
     anchors,
     madeFrom,
     zoomIntentOf: (actionId) => zoomIntents.get(actionId),
+    stepOf: (actionId) => stepIndices.get(actionId),
     stop: () => stop,
     firstCursor,
   };
@@ -2096,10 +2112,12 @@ export async function runAuthored(
     branding: script.look?.branding ?? deps.startingBranding,
     aspect: script.look?.canvas?.aspect ?? CANVAS_DEFAULTS.aspect,
   };
-  const room = deps.roomFor?.(viewport, run.zoomIntentOf, {
-    ...look,
-    stillScale: deps.held?.scale ?? null,
-  });
+  const room = deps.roomFor?.(
+    viewport,
+    run.zoomIntentOf,
+    { ...look, stillScale: deps.held?.scale ?? null },
+    run.stepOf,
+  );
   const walked = await runWalk(
     run.source,
     // The log these frames were made from, which for an authored run is what
@@ -2172,10 +2190,20 @@ export async function runAuthored(
     const d = walked.decided?.get(actionId);
     return d !== undefined && "arrives" in d ? d.arrives : undefined;
   };
+  // And whether it sat on a line of the zone rule, so the flow's next
+  // recording reads its side rather than deciding again.
   camera.camera = camera.camera.map((c) => {
     const arrives = arrivesOf(c.marker.actionId);
-    return c.kind === "zoom" && arrives !== undefined ? { ...c, arrives } : c;
+    if (c.kind !== "zoom" || arrives === undefined) return c;
+    return room?.banded?.has(c.marker.actionId) === true
+      ? { ...c, arrives, banded: true as const }
+      : { ...c, arrives };
   });
+  const zoneBands = [...(room?.banded ?? [])].flatMap(([actionId, band]) =>
+    band.untold === undefined
+      ? []
+      : [{ actionId, line: band.line, untold: band.untold }],
+  );
   const assembled = assembleAuthored(script, {
     sceneId: deps.sceneId,
     createdAt: deps.createdAt,
@@ -2250,6 +2278,7 @@ export async function runAuthored(
       ? {}
       : { returnsPanned: assembled.returnsPanned }),
     ...(zoneScaleDiffers === undefined ? {} : { zoneScaleDiffers }),
+    ...(zoneBands.length === 0 ? {} : { zoneBands }),
   };
 }
 

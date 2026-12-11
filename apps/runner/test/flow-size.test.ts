@@ -2,11 +2,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FLOWS_DIR, type KeptVideo, serializeKept } from "@demoman/run-core";
+import type { DemoScript } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import {
   flowRegionOf,
   flowScaleOf,
   flowSizeOf,
+  flowTakeOf,
 } from "../src/executor/flow-size.js";
 import type { Library } from "../src/executor/library.js";
 import type { VideoRecord, VideoStore } from "../src/executor/videos.js";
@@ -254,5 +256,100 @@ describe("flowRegionOf", () => {
     } finally {
       await pinned.done();
     }
+  });
+});
+
+describe("flowTakeOf", () => {
+  const script = {
+    scriptVersion: 8,
+    name: "Flow",
+    target: "https://app.example.com/",
+    steps: [
+      { do: "click", on: { stableId: "a" } },
+      { do: "pause", ms: 1000 },
+      { do: "click", on: { stableId: "b" } },
+    ],
+  } as DemoScript;
+  const acted = (actionId: string) => ({
+    do: "click",
+    actionId,
+    anchorDigest: null,
+    finishMs: null,
+    zoomOutMs: null,
+  });
+  const skeleton = {
+    kind: "ok",
+    skeleton: {
+      steps: [acted("ac-1"), { do: "pause", ms: 1000 }, acted("ac-2")],
+    },
+  };
+  const zoom = (actionId: string, more: object) => ({
+    kind: "zoom",
+    marker: { actionId, offsetMs: 0 },
+    ...more,
+  });
+  const scene = {
+    cameraRules: "zones",
+    camera: [
+      zoom("ac-1", { arrives: "return" }),
+      zoom("ac-2", { arrives: "pan", banded: true }),
+    ],
+  };
+  const flow = (
+    versions: ReturnType<typeof take>[],
+    read: { scene?: unknown; skeleton?: unknown },
+  ) => ({
+    store: { versions: async () => versions } as unknown as VideoStore,
+    library: {
+      getScene: async () => read.scene ?? null,
+      getSkeleton: async () => read.skeleton ?? { kind: "none" },
+      frameStore: () => ({ getBundle: async () => null }),
+    } as unknown as Library,
+  });
+
+  // Red if the zooms are not placed on their script steps (pauses counted),
+  // or the stamp is not read: the band would match no pair.
+  it("reads the latest video's zooms by script step, and its rules", async () => {
+    const { store, library } = flow([take("t")], { scene, skeleton });
+    expect(await flowTakeOf(store, library, video, script)).toEqual({
+      cameraRules: "zones",
+      sameScript: true,
+      zooms: new Map([
+        [0, { arrives: "return" }],
+        [2, { arrives: "pan", banded: true }],
+      ]),
+    });
+  });
+
+  // Red if a script whose steps changed reads as the same one.
+  it("tells another script from this one", async () => {
+    const { store, library } = flow([take("t")], { scene, skeleton });
+    const other = { ...script, steps: script.steps.slice(1) } as DemoScript;
+    const read = await flowTakeOf(store, library, video, other);
+    expect("sameScript" in read && read.sameScript).toBe(false);
+  });
+
+  // Report before you forgive: only a flow with no video is a first
+  // recording; every take that cannot be read says why.
+  it("says none only with no earlier video, and why it could not read one", async () => {
+    const empty = flow([], {});
+    expect(await flowTakeOf(empty.store, empty.library, video, script)).toEqual(
+      { none: true },
+    );
+    const kept = {
+      ...video,
+      kept: { root: "/repo", file: ".demoman/flows/flow.json" },
+    } as VideoRecord;
+    expect(await flowTakeOf(empty.store, empty.library, kept, script)).toEqual({
+      unread: expect.stringContaining(".demoman/flows/flow.json"),
+    });
+    const noScript = flow([take("t")], { scene });
+    expect(
+      await flowTakeOf(noScript.store, noScript.library, video, script),
+    ).toEqual({ unread: expect.stringContaining("keeps no script.json") });
+    const missing = flow([take("t")], { skeleton });
+    expect(
+      await flowTakeOf(missing.store, missing.library, video, script),
+    ).toEqual({ unread: "video t is missing" });
   });
 });

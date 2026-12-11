@@ -602,6 +602,23 @@ export interface RoomPolicy {
    *  the stills it got back (`AuthoredResult.zoneScaleDiffers`). Absent: a
    *  policy that decides nothing by window. */
   readonly defaultScale?: number;
+  /** The zooms whose hold, pan or pull back sat within the zone rule's
+   *  band, by action id, as `arrives` last answered them: each is recorded
+   *  `banded: true`. Absent: a policy that decides nothing by window. */
+  readonly banded?: ReadonlyMap<string, ZoneBand>;
+}
+
+/** A zoom on the line between two of the zone rule's sides
+ *  (`RoomPolicy.banded`). */
+export interface ZoneBand {
+  /** Which line: between holding and panning (`deadZone`), or between
+   *  panning and pulling back (`reach`). */
+  line: "deadZone" | "reach";
+  /** Why the side is the rule's own rather than the flow's last take's, for
+   *  the run report: `none`, no earlier recording of the flow said which;
+   *  `unread`, the earlier take could not be read. Absent: nothing to say
+   *  (the last take's side was taken, or that take had another script). */
+  untold?: { none: true } | { unread: string };
 }
 
 /**

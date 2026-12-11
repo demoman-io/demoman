@@ -95,6 +95,7 @@ export type PlayDeps = Pick<
   | "flowSizeUnread"
   | "flowScale"
   | "flowScaleUnread"
+  | "earlierTake"
   | "recordingFrameRate"
   | "motionBudgetBytes"
   | "protectionBypass"
@@ -715,12 +716,13 @@ export async function playOnStage(
       cameraFor: zoomsForClicks,
       // Spec 2026-10-19: the camera never sets off toward a zoom while an
       // earlier step is still acting; the replay waits for room instead.
-      roomFor: (vp, intentOf, drawn) =>
+      roomFor: (vp, intentOf, drawn, stepOf) =>
         createRoomPolicy(
           vp,
           script.look?.motion ?? MOTION_DEFAULTS,
           intentOf,
           drawn,
+          { earlier: deps.earlierTake ?? { none: true }, stepOf },
         ),
       // Spec 2026-11-13: a scripted run plans its pauses on a designed clock
       // instead of waiting the camera's room out live.

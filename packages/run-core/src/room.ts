@@ -13,12 +13,31 @@ import {
   type DrawnLook,
   type RoomPolicy,
   SETTLE_MS,
+  type ZoneBand,
 } from "@demoman/replay-engine";
 import type { SceneMotion, ZoomIntentOf } from "@demoman/scene-schema";
 import { decideZoom, type LastZoom, zoomDefaultFor } from "./auto-zoom.js";
 import { DEFAULT_EXPORT_QUALITY, targetFor } from "./export/target.js";
 
 type Box = { x: number; y: number; width: number; height: number };
+
+type Side = "hold" | "pan" | "return";
+
+/**
+ * What the flow's last take recorded of its camera (`flowTakeOf` in the
+ * runner, the one reader of it): `none` with no earlier take, a first
+ * recording; `unread` and why when it could not be read; else the rules
+ * that made its records (`cameraRulesOf`), whether it was made from this
+ * script, and its zooms by script step (0-based, pauses counted).
+ */
+export type EarlierTake =
+  | { none: true }
+  | { unread: string }
+  | {
+      cameraRules: "clock" | "beats" | "zones";
+      sameScript: boolean;
+      zooms: ReadonlyMap<number, { arrives?: Side; banded?: true }>;
+    };
 
 /**
  * How much nearer a return a click's gap must be before the walk paces it
@@ -60,6 +79,12 @@ export const PAN_MARGIN_MS = 300;
  * whole return's room when it is far. The window is the one the take is
  * drawn in (`drawn`: the default export's frame and, on a held take, the
  * default zoom its stills back), so the walk decides what the video shows.
+ *
+ * A pair within `ZONE_BAND` of a line takes the side the flow's last take
+ * recorded for the same pair of steps, when that take was made from this
+ * script by these rules (spec 2026-12 camera zones, §B3), so a few pixels
+ * of layout cannot flip the camera between two recordings. Either way the
+ * zoom records `banded: true` (`banded`), for the next recording to read.
  */
 export function createRoomPolicy(
   viewport: { width: number; height: number },
@@ -67,6 +92,12 @@ export function createRoomPolicy(
   intentOf?: ZoomIntentOf,
   /** Absent: drawn in the viewport at the camera's default zoom. */
   drawn?: DrawnLook,
+  /** The band's memory: the flow's last take, and the script step of each
+   *  action this run asks about. Absent: a first recording. */
+  band?: {
+    earlier: EarlierTake;
+    stepOf: (actionId: string) => number | undefined;
+  },
 ): RoomPolicy {
   let last: LastZoom | null = null;
   let clicks = 0;
@@ -79,8 +110,37 @@ export function createRoomPolicy(
   let current: {
     target: Box;
     window: Box;
-    arrives: "hold" | "pan" | "return" | null;
+    arrives: Side | null;
+    actionId: string;
+    /** Its script step, and the zoom before it's: the pair the band
+     *  matches in the flow's last take. */
+    step: number | undefined;
+    before: number | undefined;
   } | null = null;
+  const banded = new Map<string, ZoneBand>();
+  const earlier: EarlierTake = band?.earlier ?? { none: true };
+  /** The side the flow's last take recorded for this pair, or why there is
+   *  none to read (null: it had another script, so nothing is said). */
+  const earlierSide = (
+    before: number | undefined,
+    step: number | undefined,
+  ): { side: Side } | NonNullable<ZoneBand["untold"]> | null => {
+    if (!("zooms" in earlier)) return earlier;
+    if (!earlier.sameScript) return null;
+    if (step === undefined)
+      return {
+        unread: "this run did not say which script step the zoom is on",
+      };
+    // A side another rule decided (by time) is not this line's answer.
+    if (earlier.cameraRules !== "zones") return { none: true };
+    const side = earlier.zooms.get(step)?.arrives;
+    // The same pair: that take's zoom before this step was this one's too.
+    const prior = Math.max(
+      -1,
+      ...[...earlier.zooms.keys()].filter((k) => k < step),
+    );
+    return side !== undefined && prior === before ? { side } : { none: true };
+  };
   const timings = motionTimings(motion.smoothness);
   const pushIn =
     CAMERA_DEFAULTS.actSettleMs +
@@ -92,7 +152,13 @@ export function createRoomPolicy(
     2 * CAMERA_DEFAULTS.neutral.minPlateauMs +
     timings.zoomOutMs +
     timings.zoomInMs;
-  const decide: RoomPolicy["arrives"] = ({ heldUntilMs, clickMs }) => {
+  const decide = ({
+    heldUntilMs,
+    clickMs,
+  }: Parameters<RoomPolicy["arrives"]>[0]): {
+    arrives: Side;
+    band?: ZoneBand;
+  } => {
     if (
       heldUntilMs === null ||
       returnsBetween(
@@ -101,7 +167,7 @@ export function createRoomPolicy(
         timings,
       )
     ) {
-      return "return";
+      return { arrives: "return" };
     }
     // Adjacent. The walk asks after `zooms` for this click, and a held zoom
     // before it means one was decided, so both windows are known here.
@@ -111,18 +177,39 @@ export function createRoomPolicy(
       );
     }
     // The walk returns through a known wait itself and never asks this.
-    return zoneArrives(shown, current.target, { waited: false }).arrives;
+    const read = earlierSide(current.before, current.step);
+    const previous = read !== null && "side" in read ? read.side : null;
+    const zoned = zoneArrives(shown, current.target, {
+      waited: false,
+      previous,
+    });
+    if (!zoned.banded) return { arrives: zoned.arrives };
+    // Only the dead zone's band keeps a hold it is handed.
+    const line =
+      zoneArrives(shown, current.target, { waited: false, previous: "hold" })
+        .arrives === "hold"
+        ? "deadZone"
+        : "reach";
+    return {
+      arrives: zoned.arrives,
+      band: read === null || "side" in read ? { line } : { line, untold: read },
+    };
   };
   return {
     cameraRules: "zones",
     defaultScale: frame.defaultScale,
+    banded,
     arrives: (gap) => {
       const answer = decide(gap);
-      if (current !== null) current.arrives = answer;
-      return answer;
+      if (current !== null) {
+        current.arrives = answer.arrives;
+        if (answer.band === undefined) banded.delete(current.actionId);
+        else banded.set(current.actionId, answer.band);
+      }
+      return answer.arrives;
     },
     // Defined by `arrives`, so 0 exactly when the camera pans or holds.
-    neededMs: (gap) => (decide(gap) === "return" ? pushIn : 0),
+    neededMs: (gap) => (decide(gap).arrives === "return" ? pushIn : 0),
     returnShortMs: ({ heldUntilMs, clickMs }) =>
       heldUntilMs === null
         ? 0
@@ -164,6 +251,9 @@ export function createRoomPolicy(
           shown = current.window;
         }
         current = {
+          actionId,
+          step: band?.stepOf(actionId),
+          before: current?.step,
           target,
           window: zoomWindow(
             target,

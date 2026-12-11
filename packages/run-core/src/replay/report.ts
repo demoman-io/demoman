@@ -501,6 +501,11 @@ export interface RunReport {
    *  differ (`AuthoredResult.zoneScaleDiffers`), in a sentence. Absent when
    *  they agree. */
   zoneScale?: string;
+  /** One sentence per zoom on the line between two of the camera's sides
+   *  whose side no earlier recording of the flow decided: none said which,
+   *  or the one before could not be read (`AuthoredResult.zoneBands`).
+   *  Absent when there is none. */
+  zoneBand?: string[];
   /** Which rules made the take's zoom records (`SceneDocument.cameraRules`).
    *  Absent when there is no take. */
   cameraRules?: "clock" | "beats" | "zones";
@@ -572,6 +577,11 @@ export interface WalkResultLike {
   cameraUnchecked?: string;
   returnsPanned?: string[];
   zoneScaleDiffers?: { walk: number; drawn: number };
+  zoneBands?: {
+    actionId: string;
+    line: "deadZone" | "reach";
+    untold: { none: true } | { unread: string };
+  }[];
 }
 
 interface BuildArgsCommon {
@@ -1282,6 +1292,7 @@ export function buildRunReport(args: BuildArgs): RunReport {
           cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
         }),
     ...returnsPannedOf(args.walk, args.steps),
+    ...zoneBandOf(args.walk, args.steps, args.scene),
     ...(args.walk.zoneScaleDiffers === undefined
       ? {}
       : {
@@ -1315,6 +1326,46 @@ function returnsPannedOf(
             : `script step ${record.index + 1}: ${scriptStepLabel(record.step)}`,
         note: "the camera pans here from the zoom before instead of returning through full frame, because the video has no room for the return",
       };
+    }),
+  };
+}
+
+/**
+ * The zooms on a line of the zone rule that took the rule's own side with
+ * nothing earlier to read, each said with the side the take records for it
+ * (spec 2026-12 camera zones, "Copy"). Named by action id when this run has
+ * no record of its step, as `returnsPannedOf` does.
+ */
+function zoneBandOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+  scene: SceneDocument | null,
+): { zoneBand?: string[] } {
+  const bands = walk.zoneBands ?? [];
+  if (bands.length === 0) return {};
+  const words = { hold: "staying put", pan: "panning", return: "pulling back" };
+  const does = { hold: "stays put", pan: "pans", return: "pulls back" };
+  return {
+    zoneBand: bands.map(({ actionId, line, untold }) => {
+      const record = steps.find((s) => s.actionId === actionId);
+      const step =
+        record === undefined
+          ? `Action ${actionId}`
+          : `Step ${record.index + 1}`;
+      const [a, b] =
+        line === "deadZone"
+          ? (["hold", "pan"] as const)
+          : (["pan", "return"] as const);
+      const side = scene?.camera.find(
+        (c) => c.kind === "zoom" && c.marker.actionId === actionId,
+      )?.arrives;
+      const it =
+        side === undefined ? "it is drawn as recorded" : `it ${does[side]}`;
+      const why =
+        "none" in untold
+          ? "no earlier video of this flow said which"
+          : `the flow's earlier video could not be read to say which (${untold.unread})`;
+      return `${step}: this zoom sits on the line between ${words[a]} and ${words[b]}, and ${why}; ${it}, and the next video will do the same.`;
     }),
   };
 }

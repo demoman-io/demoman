@@ -22,7 +22,7 @@
  * tests do. They are kept, not withdrawn, until someone decides.
  */
 export { actEndOf } from "./act-end.js";
-export type { RoomPolicy, StepTiming, WaitSaw } from "./walk.js";
+export type { RoomPolicy, StepTiming, WaitSaw, ZoneBand } from "./walk.js";
 /**
  * The authored door. `runAuthored` is the entry point; the types beside it are
  * what a host has to satisfy and read (`apps/runner`'s executor, and the run

@@ -1921,6 +1921,48 @@ describe("RunReport opening, trim and zoom notes", () => {
     );
   });
 
+  // Red if `buildRunReport` drops `zoneBands`: a zoom on the line with no
+  // earlier take to read would go unsaid, as would a take that could not be
+  // read. The side named is the one the take records for the zoom.
+  it("a zoom on the line with nothing earlier to read says its side, and why", () => {
+    const built = opening({});
+    if (!("walk" in built) || built.scene === null)
+      throw new Error("walked, with a scene");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    const { actionId } = click;
+    // Premise: nothing on the line, nothing said.
+    expect(buildRunReport(built).zoneBand).toBeUndefined();
+    const camera = [
+      {
+        id: "z-1",
+        kind: "zoom" as const,
+        marker: { actionId, offsetMs: 0 },
+        arrives: "return" as const,
+        banded: true as const,
+      },
+    ];
+    const report = buildRunReport({
+      ...built,
+      scene: { ...built.scene, camera },
+      walk: {
+        ...built.walk,
+        zoneBands: [
+          { actionId, line: "reach", untold: { none: true } },
+          {
+            actionId,
+            line: "reach",
+            untold: { unread: "video t-1 is missing" },
+          },
+        ],
+      },
+    });
+    expect(report.zoneBand).toEqual([
+      "Step 3: this zoom sits on the line between panning and pulling back, and no earlier video of this flow said which; it pulls back, and the next video will do the same.",
+      "Step 3: this zoom sits on the line between panning and pulling back, and the flow's earlier video could not be read to say which (video t-1 is missing); it pulls back, and the next video will do the same.",
+    ]);
+  });
+
   // Red if `buildRunReport` drops `returnsPanned`, or names the zoom by
   // anything but its script step: a return the video draws as a pan would
   // go unsaid, as the renderer's conversion did.

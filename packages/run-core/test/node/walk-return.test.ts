@@ -43,7 +43,11 @@ import {
   restBefore,
   tailMs,
 } from "../../src/beats.js";
-import { createRoomPolicy, PAN_MARGIN_MS } from "../../src/room.js";
+import {
+  createRoomPolicy,
+  type EarlierTake,
+  PAN_MARGIN_MS,
+} from "../../src/room.js";
 
 // Final review, Important 1: a zoomed click, a pause, and a zoomed click
 // whose gap lies within `PAN_MARGIN_MS` short of a return. The walk records
@@ -148,7 +152,8 @@ type Box = { x: number; y: number; width: number; height: number };
  *  real room policy. `held`: on a held page clock, the default capture.
  *  `boxes`: where the page lays out a target, by stable id; any other is
  *  the fake page's one box. `stillsAt`: the scale a held clock's frames come
- *  back at; the clock says 2. */
+ *  back at; the clock says 2. `earlier`: the flow's last take, as the
+ *  runner's reader hands it to the band. */
 async function walk(
   steps: DemoScript["steps"],
   navigates = false,
@@ -156,6 +161,7 @@ async function walk(
   held = false,
   boxes: Record<string, Box> = {},
   stillsAt = 2,
+  earlier: EarlierTake = { none: true },
 ) {
   const cdp = createCdpFake();
   let clock = 0;
@@ -273,8 +279,13 @@ async function walk(
     viewport: PAGE_,
     startingBranding: BRANDING_DEFAULTS,
     cameraFor: zoomsForClicks,
-    roomFor: (vp, intentOf, drawn) =>
-      room(createRoomPolicy(vp, MOTION_DEFAULTS, intentOf, drawn)),
+    roomFor: (vp, intentOf, drawn, stepOf) =>
+      room(
+        createRoomPolicy(vp, MOTION_DEFAULTS, intentOf, drawn, {
+          earlier,
+          stepOf,
+        }),
+      ),
     beats: {
       restBefore: rest,
       afterScroll,
@@ -759,6 +770,7 @@ describe("the walk decides by where the target is", () => {
     room?: (policy: RoomPolicy) => RoomPolicy,
     held = false,
     stillsAt = 2,
+    earlier?: EarlierTake,
   ) {
     const { result, asked } = await walk(
       steps,
@@ -767,6 +779,7 @@ describe("the walk decides by where the target is", () => {
       held,
       BOXES,
       stillsAt,
+      earlier,
     );
     const pauseMs = steps.reduce(
       (n, s) => n + (s.do === "pause" ? s.ms : 0),
@@ -975,6 +988,137 @@ describe("the walk decides by where the target is", () => {
     expect(result.zoneScaleDiffers, evidence).toEqual({
       walk: backs(2),
       drawn: backs(4),
+    });
+  });
+
+  // The band's memory (§B3): one pair, on the line between panning and
+  // pulling back, recorded with nothing before it, after a take that
+  // panned, after one that cannot be read, and after another script's.
+  describe("a pair on the line", () => {
+    // 0.76 windows right of the first's centre: past the 0.75 reach, and
+    // inside its band.
+    BOXES.edge = at(1180, 400);
+    const steps = [click("first"), ADJACENT, click("edge")];
+    const panned = (sameScript = true): EarlierTake => ({
+      cameraRules: "zones",
+      sameScript,
+      // The script's steps: the first click, the pause, the edge.
+      zooms: new Map([
+        [0, { arrives: "return" as const }],
+        [2, { arrives: "pan" as const, banded: true as const }],
+      ]),
+    });
+    // Premise: in the first's window the rule pulls back, in the band, and
+    // a take that panned is kept.
+    it("sits in the band, on the pull back's side of it", () => {
+      const window = zoomWindow(
+        BOXES.first as Box,
+        CAMERA_DEFAULTS.defaultZoomScale,
+        PAGE_,
+        PAGE_,
+      );
+      const target = BOXES.edge as Box;
+      expect(zoneArrives(window, target, { waited: false })).toEqual({
+        arrives: "return",
+        banded: true,
+      });
+      expect(
+        zoneArrives(window, target, { waited: false, previous: "pan" }),
+      ).toEqual({ arrives: "pan", banded: true });
+    });
+
+    const banding = (document: SceneDocument) =>
+      document.camera.map((c) => c.banded ?? null);
+
+    // Red if a first recording in the band is not recorded `banded`, or not
+    // handed on for the run report's sentence.
+    it("with no earlier take, takes the rule's side, records it banded, and says so", async () => {
+      const { result, document, arrives, clockReturns, evidence } =
+        await recorded(steps);
+      expect(clockReturns, evidence).toBe(false); // premise: adjacent
+      expect(arrives, evidence).toEqual(["return", "return"]);
+      expect(banding(document), evidence).toEqual([null, true]);
+      expect(result.zoneBands, evidence).toEqual([
+        {
+          actionId: document.camera[1]?.marker.actionId,
+          line: "reach",
+          untold: { none: true },
+        },
+      ]);
+    });
+
+    // Red if the walk ignores the flow's last take (`previous`), or plans a
+    // pull back's room for the pan it took.
+    it("takes the side the flow's last take recorded for the pair", async () => {
+      const { result, document, arrives, second, evidence } = await recorded(
+        steps,
+        undefined,
+        false,
+        2,
+        panned(),
+      );
+      expect(arrives, evidence).toEqual(["return", "pan"]);
+      expect(second?.roomMs, evidence).toBe(0);
+      expect(banding(document), evidence).toEqual([null, true]);
+      expect(result.zoneBands, evidence).toBeUndefined();
+    });
+
+    // Red if a take that could not be read is read as a first recording,
+    // or as nothing to say.
+    it("with an earlier take it cannot read, takes the rule's side and says why", async () => {
+      const { result, document, arrives, evidence } = await recorded(
+        steps,
+        undefined,
+        false,
+        2,
+        { unread: "video t-1 is missing" },
+      );
+      expect(arrives, evidence).toEqual(["return", "return"]);
+      expect(banding(document), evidence).toEqual([null, true]);
+      expect(result.zoneBands, evidence).toEqual([
+        {
+          actionId: document.camera[1]?.marker.actionId,
+          line: "reach",
+          untold: { unread: "video t-1 is missing" },
+        },
+      ]);
+    });
+
+    // Red if a side is read off another pair (that take's zoom before the
+    // step was not this one's) or off rules that decided it by time.
+    it("reads no side for another pair, or one the clock decided", async () => {
+      const otherPair: EarlierTake = {
+        cameraRules: "zones",
+        sameScript: true,
+        zooms: new Map([[2, { arrives: "pan" as const }]]),
+      };
+      const byClock: EarlierTake = { ...panned(), cameraRules: "beats" };
+      for (const earlier of [otherPair, byClock]) {
+        const { result, arrives, evidence } = await recorded(
+          steps,
+          undefined,
+          false,
+          2,
+          earlier,
+        );
+        expect(arrives, evidence).toEqual(["return", "return"]);
+        expect(result.zoneBands?.[0]?.untold, evidence).toEqual({ none: true });
+      }
+    });
+
+    // A new script is a new flow: the rule's side, and nothing said. Red if
+    // another script's side is taken.
+    it("after another script's take, takes the rule's side and says nothing", async () => {
+      const { result, document, arrives, evidence } = await recorded(
+        steps,
+        undefined,
+        false,
+        2,
+        panned(false),
+      );
+      expect(arrives, evidence).toEqual(["return", "return"]);
+      expect(banding(document), evidence).toEqual([null, true]);
+      expect(result.zoneBands, evidence).toBeUndefined();
     });
   });
 });
