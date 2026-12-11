@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
+import { StudioError } from "../../../pages/src/platform/http";
 import { createMemoryPlatform } from "../helpers/memory-platform";
 
 // The in-memory `Platform` the page tests boot the editor, library and
@@ -80,5 +81,50 @@ describe("the memory platform", () => {
       bundle: null,
       replay: null,
     });
+  });
+});
+
+/**
+ * The memory platform's second-writer half, which the editor session tests
+ * lean on: if `writeAsOther` stops moving the revision or ringing the
+ * folder listeners, or a stale put stops being refused, these go red first.
+ */
+describe("memory platform: a second writer", () => {
+  it("writeAsOther moves the revision, rings the folder and names its writer", async () => {
+    const scene = readonlyScene();
+    const memory = createMemoryPlatform({ scenes: [scene] });
+    const rang = vi.fn();
+    memory.folder.onChange(rang);
+    const before = await memory.scenes.get(scene.meta.id);
+    expect(before?.writtenBy).toBeNull();
+
+    memory.writeAsOther(scene, { page: "library" });
+
+    const after = await memory.scenes.get(scene.meta.id);
+    expect(after?.revision).not.toBe(before?.revision);
+    expect(after?.writtenBy).toEqual({ page: "library" });
+    expect(rang).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a put over a stale revision as changedElsewhere 409, and takes a current one", async () => {
+    const scene = readonlyScene();
+    const memory = createMemoryPlatform({ scenes: [scene] });
+    const read = await memory.scenes.get(scene.meta.id);
+    memory.writeAsOther(scene, null);
+
+    const error = await memory.scenes
+      .put(scene, read?.revision ?? null)
+      .then(() => "resolved")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(StudioError);
+    expect((error as StudioError).status).toBe(409);
+    expect((error as StudioError).reason).toBe("changedElsewhere");
+
+    const current = await memory.scenes.get(scene.meta.id);
+    const saved = await memory.scenes.put(scene, current?.revision ?? null);
+    expect(saved.revision).not.toBe(current?.revision);
+    expect((await memory.scenes.get(scene.meta.id))?.writtenBy).toEqual(
+      memory.scenes.self,
+    );
   });
 });

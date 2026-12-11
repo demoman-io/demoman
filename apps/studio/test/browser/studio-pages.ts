@@ -163,6 +163,70 @@ export async function joinVideo(home: string): Promise<string> {
   return made.video.id;
 }
 
+const SEEDED_MADE = {
+  repo: { none: "seeded" },
+  agent: { none: "seeded" },
+  by: { none: "seeded" },
+  door: "mcp",
+} as const;
+
+/** Makes a flow of `takeId` alone: complete, then joined as its version 1,
+ *  in the order a run writes them (`run.ts`). Returns the flow's id. */
+export async function joinAsFirstVersion(
+  home: string,
+  takeId: string,
+): Promise<string> {
+  const library = createLibrary(home);
+  const store = createVideoStore(home, library);
+  const made = await store.create({
+    name: "Checkout with a zoom",
+    repo: { none: "seeded" },
+    startPage: "https://app.example.com/",
+  });
+  if (!made.ok) throw new Error("the flow could not be made");
+  await library.putJson(takeId, "status.json", { outcome: "complete" });
+  const read = await library.getSceneRead(takeId);
+  if (read === null) throw new Error(`${takeId} was not seeded`);
+  await store.join(takeId, {
+    videoId: made.video.id,
+    made: SEEDED_MADE,
+    recordedRevision: read.revision,
+  });
+  return made.video.id;
+}
+
+/** A re-record of `takeId` lands as `videoId`'s next version, `newId`, in
+ *  the order a run writes it (`run.ts`): its scene (created now, so it
+ *  sorts after every seeded take), its `status.json` as complete, and then
+ *  the join, which writes `takes/<newId>/video.json`. `beforeJoin` runs
+ *  between the status and the join: a run's join can come after the watch
+ *  has settled on its status. */
+export async function landNewerVersion(
+  home: string,
+  takeId: string,
+  videoId: string,
+  newId: string,
+  beforeJoin: () => Promise<void> = async () => {},
+): Promise<void> {
+  const library = createLibrary(home);
+  const store = createVideoStore(home, library);
+  const scene = await library.getScene(takeId);
+  if (scene === null) throw new Error(`${takeId} was not seeded`);
+  await library.putScene({
+    ...scene,
+    meta: { ...scene.meta, id: newId, createdAt: new Date().toISOString() },
+  });
+  await library.putJson(newId, "status.json", { outcome: "complete" });
+  await beforeJoin();
+  const read = await library.getSceneRead(newId);
+  if (read === null) throw new Error(`${newId} did not save`);
+  await store.join(newId, {
+    videoId,
+    made: SEEDED_MADE,
+    recordedRevision: read.revision,
+  });
+}
+
 /** The library, the take the editor opens, and the kits. */
 export async function seedHome(
   home: string,

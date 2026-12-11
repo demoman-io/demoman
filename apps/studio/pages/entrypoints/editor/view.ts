@@ -235,6 +235,14 @@ export function renderFailure(
      *  (Back, or after a delete) or the Flows page. `page` names it in the
      *  headline. */
     navigationError?: { page: string; reason: string } | null;
+    /** Why a change made elsewhere will not show until the next edit (the
+     *  takes watch is down). A warning, not an error: `data-warn` keeps it
+     *  out of `ERROR_CARDS`, so it neither reddens the Notes button nor
+     *  opens the panel. */
+    unwatched?: string | null;
+    /** Why the listing that says whether a newer video of this flow
+     *  exists could not be read, said whole. A warning, as `unwatched`. */
+    newerCheck?: string | null;
     /**
      * This take's route to Runs, drawn under `replaySentence`: that sentence
      * is about a re-shoot, and a re-shoot happens only on the run page, so
@@ -354,7 +362,104 @@ export function renderFailure(
     parts.push(box);
   }
 
+  if (failure.unwatched != null) {
+    const box = el("div", "notice", failure.unwatched);
+    box.setAttribute("data-unwatched", "");
+    box.setAttribute("data-warn", "");
+    parts.push(box);
+  }
+
+  if (failure.newerCheck != null) {
+    const box = el("div", "notice", failure.newerCheck);
+    box.setAttribute("data-newer-check", "");
+    box.setAttribute("data-warn", "");
+    parts.push(box);
+  }
+
   root.replaceChildren(...parts);
+}
+
+/**
+ * What another writer did to the take, as one pill on the picture (the
+ * author's pick D, 2026-12-09): inside `#stage`, so it is the same element
+ * with the picture full screen, where only `#stage` paints. One line per
+ * sentence, so a second (a newer video of this flow) joins the first
+ * rather than stacking a second pill. Removed when there is nothing to say.
+ *
+ * Built once and kept while there is something to say: only the lines are
+ * replaced, and only when their words change. A kept element keeps keyboard
+ * focus on its dismiss.
+ *
+ * `said` is the live region a screen reader announces the words from:
+ * `#update-notice-said`, an empty `role="status"` in `#stage` from boot.
+ * Not the pill: a live region made with its first words in it is not
+ * announced, and the pill is made when the first sentence arrives. Its
+ * words change with the lines, and it empties with the pill.
+ */
+export function renderUpdateNotice(
+  stage: HTMLElement,
+  said: HTMLElement,
+  state: {
+    lines: readonly string[];
+    /** A newer video of this flow, and how to open it: a line of its
+     *  own, after the others, with an Open it action. */
+    newer: { takeId: string; onOpen(): void } | null;
+    onDismiss(): void;
+  },
+): void {
+  let pill = stage.querySelector<HTMLElement>(":scope > [data-update-notice]");
+  if (state.lines.length === 0 && state.newer === null) {
+    pill?.remove();
+    said.replaceChildren();
+    return;
+  }
+  if (pill === null) {
+    pill = el("div");
+    pill.setAttribute("data-update-notice", "");
+    const dismiss = el("button", "btn btn-icon update-notice-dismiss");
+    dismiss.type = "button";
+    dismiss.setAttribute("data-update-notice-dismiss", "");
+    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.title = "Dismiss";
+    dismiss.append(icon("close"));
+    pill.append(icon("refresh"), el("div", "update-notice-lines"), dismiss);
+    stage.append(pill);
+  }
+  const words = [...state.lines, state.newer?.takeId ?? ""].join("\n");
+  const lines = pill.querySelector<HTMLElement>(".update-notice-lines");
+  if (lines !== null && pill.dataset.said !== words) {
+    pill.dataset.said = words;
+    const spans = state.lines.map((line) => el("span", undefined, line));
+    if (state.newer !== null) {
+      const line = el(
+        "span",
+        "update-notice-newer",
+        "There is a newer video of this flow.",
+      );
+      line.setAttribute("data-newer-take", state.newer.takeId);
+      const open = el("button", "btn btn-quiet update-notice-open", "Open it");
+      open.type = "button";
+      open.setAttribute("data-newer-open", "");
+      line.append(open);
+      spans.push(line);
+    }
+    lines.replaceChildren(...spans);
+    said.replaceChildren(
+      ...[
+        ...state.lines,
+        ...(state.newer === null
+          ? []
+          : ["There is a newer video of this flow."]),
+      ].map((line) => el("p", undefined, line)),
+    );
+  }
+  const open = pill.querySelector<HTMLButtonElement>("[data-newer-open]");
+  const newer = state.newer;
+  if (open !== null && newer !== null) open.onclick = () => newer.onOpen();
+  const dismiss = pill.querySelector<HTMLButtonElement>(
+    "[data-update-notice-dismiss]",
+  );
+  if (dismiss !== null) dismiss.onclick = () => state.onDismiss();
 }
 
 /**
@@ -2294,13 +2399,13 @@ export function renderHeaderIcons(root: ParentNode = document): void {
   }
 }
 
-/** How bad the worst card in `#notes` is: `error` for anything in `#failure`,
- *  `warn` for any other card but the re-home report, `info` for the report
- *  alone. */
+/** How bad the worst card in `#notes` is: `error` for a card in `#failure`
+ *  that is not marked `data-warn`, `warn` for any other card (a `data-warn`
+ *  card in `#failure` included). */
 export type NotesLevel = "error" | "warn";
 
 /** The cards in `#notes` that say something broke. */
-const ERROR_CARDS = "#failure > .notice";
+const ERROR_CARDS = "#failure > .notice:not([data-warn])";
 
 /**
  * The header button that opens `#notes`, drawn from what `#notes` holds.

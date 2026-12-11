@@ -81,7 +81,7 @@ const root = document.querySelector("#root") as HTMLElement;
 const noticeEl = document.querySelector("#notice") as HTMLElement;
 // Everything outside the page — the stores, the background's commands, the
 // other pages' URLs — comes through the platform.
-const platform = createPlatform();
+const platform = createPlatform({ writer: "library" });
 const scenes = platform.scenes;
 // The studio: the server asked this window to show a take (a second
 // `npx demoman studio <take>` while this one is open). The library owes no

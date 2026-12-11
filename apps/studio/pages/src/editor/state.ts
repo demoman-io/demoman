@@ -1,7 +1,19 @@
 import type { FrameBundle, TimeSpan } from "@demoman/compositor";
 import type { SceneDocument } from "@demoman/scene-schema";
 import { sameBranding } from "./branding";
-import { applyCommand, type EditCommand } from "./commands";
+import {
+  applyCommand,
+  cameraRuleOf,
+  type EditCommand,
+  labelOf,
+} from "./commands";
+import {
+  type Applied,
+  changesBetween,
+  redoEntry,
+  type UndoEntry,
+  undoEntry,
+} from "./history";
 import type { HoverReport } from "./hover-report";
 import type { IdSource } from "./ports";
 
@@ -10,16 +22,17 @@ export const UNDO_LIMIT = 50;
 
 export interface EditorState {
   scene: SceneDocument;
-  past: SceneDocument[];
-  future: SceneDocument[];
-  /** A rejected command's message. Rejection is a bug in the caller, not in the document. */
+  past: UndoEntry[];
+  future: UndoEntry[];
+  /** A rejected command's message, or why an undo or redo no longer applied
+   *  (another writer changed what it would restore). */
   error: string | null;
   /** Whether the scene differs from what is in the store. */
   dirty: boolean;
   /**
    * The develop-time pixel check's finding, or null before it has run. Advisory
    * only: nothing here edits the scene, because a wrong `still` would delete a
-   * real hover and undo history resets on every scene re-read.
+   * real hover.
    */
   hoverReport: HoverReport | null;
 }
@@ -36,10 +49,10 @@ export function initEditor(scene: SceneDocument): EditorState {
 }
 
 /**
- * Undo is a stack of whole documents rather than a stack of inverse
- * commands. They are small JSON and there is no diffing machinery to get
- * wrong; an editor without undo is a trap, and this is the cheap version of
- * not being one.
+ * Each command pushes an entry holding the changes it made
+ * (`changesBetween`), not a whole document: an undo after another writer's
+ * edit moves only what this command changed, and leaves the other writer's
+ * values where they are (`history.ts`).
  */
 export function runCommand(
   state: EditorState,
@@ -50,15 +63,26 @@ export function runCommand(
   /** The keyframe-diff motion the preview draws those frames with. */
   hints: TimeSpan[] = [],
 ): EditorState {
-  let next: SceneDocument;
   try {
-    next = applyCommand(state.scene, command, newId, bundle, hints);
+    return commandOn(state, command, newId, bundle, hints);
   } catch (error) {
     return {
       ...state,
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/** `runCommand` without its catch: a refusal throws, so the session can read
+ *  a `GoneError`'s `what` when a re-run command no longer applies. */
+export function commandOn(
+  state: EditorState,
+  command: EditCommand,
+  newId: IdSource,
+  bundle: FrameBundle | null = null,
+  hints: TimeSpan[] = [],
+): EditorState {
+  const next = applyCommand(state.scene, command, newId, bundle, hints);
   // A branding edit that changes nothing — "#1B2A4A" typed over the stored
   // "#1b2a4a", Reset to a kit the demo already matches — is not an edit:
   // it used to push an undo entry that undid nothing, and mark the scene
@@ -69,9 +93,21 @@ export function runCommand(
   ) {
     return { ...state, error: null };
   }
+  // Read off `next`, already decided: of it the rule reads only the
+  // smoothness, which deciding does not move.
+  const decided = cameraRuleOf(command, state.scene, next);
   return {
     scene: next,
-    past: [...state.past, state.scene].slice(-UNDO_LIMIT),
+    past: [
+      ...state.past,
+      {
+        label: labelOf(command),
+        changes: changesBetween(state.scene, next),
+        before: state.scene,
+        after: next,
+        ...(decided === null ? {} : { decided }),
+      },
+    ].slice(-UNDO_LIMIT),
     future: [],
     error: null,
     dirty: true,
@@ -86,37 +122,82 @@ export function runCommand(
   };
 }
 
-export function undo(state: EditorState): EditorState {
-  const previous = state.past[state.past.length - 1];
-  if (!previous) return state;
+/** The editor's words when an entry no longer applies (spec, Copy). */
+export const undoRefused = (label: string): string =>
+  `Couldn't undo ${label}: it was changed elsewhere since. Undo again for the step before.`;
+export const redoRefused = (label: string): string =>
+  `Couldn't redo ${label}: it was changed elsewhere since.`;
+
+/**
+ * An applied entry moves to the other stack. One that no longer applies is
+ * taken off its own and says why: taking it off is what keeps the next press
+ * from being refused for the same reason.
+ */
+function step(
+  state: EditorState,
+  applied: Applied,
+  moved: Pick<EditorState, "past" | "future">,
+  dropped: Pick<EditorState, "past" | "future">,
+  said: { verb: "undo" | "redo"; label: string; refusal: string },
+): EditorState {
+  if ("failed" in applied)
+    return {
+      ...state,
+      error: `Couldn't ${said.verb} ${said.label}: ${applied.failed}`,
+    };
+  if ("refused" in applied) {
+    // The sentence is the author's; the path that moved is said here.
+    console.info(
+      `demoman editor: ${said.verb} refused: ${said.label}: ${applied.refused}`,
+    );
+    return { ...state, ...dropped, error: said.refusal };
+  }
   return {
     ...state,
-    scene: previous,
-    past: state.past.slice(0, -1),
-    future: [state.scene, ...state.future],
+    ...moved,
+    scene: applied.scene,
     error: null,
     dirty: true,
-    // Undo/redo swap in an entirely different, previously-recorded
-    // document, which may hold other steps in the video than the one the
-    // report was made against. Unconditional, like `error` above.
+    // The entry may change which steps are in the video the report was made
+    // against. Unconditional, like `error` above.
     hoverReport: null,
   };
 }
 
-export function redo(state: EditorState): EditorState {
-  const [next, ...rest] = state.future;
-  if (!next) return state;
-  return {
-    ...state,
-    scene: next,
-    past: [...state.past, state.scene].slice(-UNDO_LIMIT),
-    future: rest,
-    error: null,
-    dirty: true,
-    // See `undo`'s comment: the same swap-in-a-different-document reasoning
-    // applies symmetrically here.
-    hoverReport: null,
-  };
+/** `bundle` and `hints` are the take's frames and motion, which a camera
+ *  whose decided returns cannot come back is decided again on, as after a
+ *  zoom edit. */
+export function undo(
+  state: EditorState,
+  bundle: FrameBundle | null = null,
+  hints: TimeSpan[] = [],
+): EditorState {
+  const entry = state.past[state.past.length - 1];
+  if (!entry) return state;
+  const past = state.past.slice(0, -1);
+  return step(
+    state,
+    undoEntry(state.scene, entry, bundle, hints),
+    { past, future: [entry, ...state.future] },
+    { past, future: state.future },
+    { verb: "undo", label: entry.label, refusal: undoRefused(entry.label) },
+  );
+}
+
+export function redo(
+  state: EditorState,
+  bundle: FrameBundle | null = null,
+  hints: TimeSpan[] = [],
+): EditorState {
+  const [entry, ...future] = state.future;
+  if (!entry) return state;
+  return step(
+    state,
+    redoEntry(state.scene, entry, bundle, hints),
+    { past: [...state.past, entry].slice(-UNDO_LIMIT), future },
+    { past: state.past, future },
+    { verb: "redo", label: entry.label, refusal: redoRefused(entry.label) },
+  );
 }
 
 export function markSaved(state: EditorState): EditorState {

@@ -87,9 +87,78 @@ export type EditCommand =
   | { kind: "setGap"; afterActionId: string; durationMs: number }
   | { kind: "clearGap"; afterActionId: string };
 
+/**
+ * A command that names something the scene no longer holds. `what` is the
+ * kind of thing, so a caller can say "that zoom is gone" in the author's
+ * words; the message, with its id, stays for the log and the tests.
+ */
+export class GoneError extends Error {
+  constructor(
+    readonly what: "step" | "zoom" | "mask" | "piece" | "anchor",
+    message: string,
+  ) {
+    super(message);
+    this.name = "GoneError";
+  }
+}
+
+/**
+ * Each command's words, lower-case, for "Couldn't undo the zoom change: …"
+ * (spec 2026-11-28 second writer, Copy). The mask panel is headed "Mask", so
+ * masks are called that here too. No default: a new kind does not compile
+ * until it has words.
+ */
+export function labelOf(command: EditCommand): string {
+  switch (command.kind) {
+    case "rename":
+      return "the rename";
+    case "setTrim":
+      return "the trim";
+    case "addZoom":
+      return "the new zoom";
+    case "setZoomRange":
+    case "setZoomScale":
+    case "setZoomTarget":
+      return "the zoom change";
+    case "removeZoom":
+      return "removing the zoom";
+    case "addMask":
+      return "the new mask";
+    case "setMaskRange":
+    case "moveMask":
+    case "setMaskNote":
+      return "the mask change";
+    case "removeMask":
+      return "removing the mask";
+    case "setCursor":
+      return "the pointer change";
+    case "setMotion":
+      return "the camera change";
+    case "setAspect":
+      return "the frame shape";
+    case "setBranding":
+      return "the background change";
+    case "split":
+      return "the split";
+    case "removePiece":
+      return "removing that piece";
+    case "restorePiece":
+      return "restoring that piece";
+    case "setRemovedEdge":
+      return "moving that cut";
+    case "setGap":
+    case "clearGap":
+      return "the pause";
+    default: {
+      const unnamed: never = command;
+      return unnamed;
+    }
+  }
+}
+
 function indexOfAction(scene: SceneDocument, actionId: string): number {
   const index = scene.actions.findIndex((a) => a.id === actionId);
-  if (index === -1) throw new Error(`unknown action "${actionId}"`);
+  if (index === -1) throw new GoneError("step", `unknown action "${actionId}"`);
   return index;
 }
 
@@ -98,8 +167,14 @@ function zoomById(
   id: string,
 ): SceneDocument["camera"][number] {
   const zoom = scene.camera.find((c) => c.id === id);
-  if (!zoom) throw new Error(`unknown zoom "${id}"`);
+  if (!zoom) throw new GoneError("zoom", `unknown zoom "${id}"`);
   return zoom;
+}
+
+function maskExists(scene: SceneDocument, id: string): void {
+  if (!scene.edits.masks.some((m) => m.id === id)) {
+    throw new GoneError("mask", `unknown mask "${id}"`);
+  }
 }
 
 /** The smallest side a mask may be dragged to, in capture CSS pixels.
@@ -150,7 +225,7 @@ function reduce(
         target.kind === "element" &&
         !scene.anchors.some((a) => a.id === target.anchorId)
       ) {
-        throw new Error(`unknown anchor "${target.anchorId}"`);
+        throw new GoneError("anchor", `unknown anchor "${target.anchorId}"`);
       }
       // On a tick (offset 0) an element zoom gets the default lead-in — the
       // value the old per-step toggle wrote — so the push-in arrives before
@@ -304,9 +379,7 @@ function reduce(
     case "setMaskRange": {
       indexOfAction(scene, command.start.actionId);
       indexOfAction(scene, command.end.actionId);
-      if (!scene.edits.masks.some((m) => m.id === command.id)) {
-        throw new Error(`unknown mask "${command.id}"`);
-      }
+      maskExists(scene, command.id);
       return {
         ...scene,
         edits: {
@@ -321,9 +394,7 @@ function reduce(
     }
 
     case "moveMask": {
-      if (!scene.edits.masks.some((m) => m.id === command.id)) {
-        throw new Error(`unknown mask "${command.id}"`);
-      }
+      maskExists(scene, command.id);
       // `canvasRectToCss` clamps a drag to the capture viewport, so a box
       // carried clean off an edge comes back with a zero side — which the
       // schema accepts (`nonnegative`), the lane still lists, and
@@ -351,7 +422,9 @@ function reduce(
       };
     }
 
+    // Refused when the mask is gone, rather than a note that lands nowhere.
     case "setMaskNote":
+      maskExists(scene, command.id);
       return {
         ...scene,
         edits: {
@@ -441,7 +514,10 @@ function reduce(
     case "restorePiece": {
       const removed = scene.edits.removed ?? [];
       if (!removed.some((r) => r.id === command.id)) {
-        throw new Error(`there is no removed piece "${command.id}" to restore`);
+        throw new GoneError(
+          "piece",
+          `there is no removed piece "${command.id}" to restore`,
+        );
       }
       return {
         ...scene,
@@ -456,7 +532,10 @@ function reduce(
       const removed = scene.edits.removed ?? [];
       const range = removed.find((r) => r.id === command.id);
       if (range === undefined) {
-        throw new Error(`there is no removed piece "${command.id}" to move`);
+        throw new GoneError(
+          "piece",
+          `there is no removed piece "${command.id}" to move`,
+        );
       }
       if (command.start) indexOfAction(scene, command.start.actionId);
       if (command.end) indexOfAction(scene, command.end.actionId);
@@ -557,13 +636,34 @@ export function applyCommand(
   hints: TimeSpan[] = [],
 ): SceneDocument {
   const next = reduce(scene, command, newId);
+  const rule = cameraRuleOf(command, scene, next);
   return SceneDocumentSchema.parse(
-    ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next)
+    rule === "all"
       ? decideCameraAgain(next, bundle, hints)
-      : BEAT_EDITS.has(command.kind)
+      : rule === "pairs"
         ? decidePairsAgain(scene, next, bundle, hints)
         : next,
   );
+}
+
+/** Every pan or return decided again (`decideCameraAgain`), or only the
+ *  pairs whose beats moved (`decidePairsAgain`). */
+export type CameraRule = "all" | "pairs";
+
+/**
+ * Which rule `applyCommand` decides the camera by when `command` takes
+ * `scene` to `next` (before any decision), or null for none. Recorded on
+ * the command's undo entry, so an undo that cannot bring the records back
+ * decides them again by the same rule (`history.ts`).
+ */
+export function cameraRuleOf(
+  command: EditCommand,
+  scene: SceneDocument,
+  next: SceneDocument,
+): CameraRule | null {
+  if (ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next))
+    return "all";
+  return BEAT_EDITS.has(command.kind) ? "pairs" : null;
 }
 
 /**
@@ -676,7 +776,7 @@ function refuseWithoutFrames(next: SceneDocument, atStake: boolean): void {
  * refused, saying why: dropping them would turn the walk's pans elsewhere
  * into the clock's returns.
  */
-function decidePairsAgain(
+export function decidePairsAgain(
   before: SceneDocument,
   next: SceneDocument,
   bundle: FrameBundle | null,

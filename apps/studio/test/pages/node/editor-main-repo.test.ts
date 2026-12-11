@@ -110,7 +110,13 @@ vi.mock("#platform", async (importOriginal) => {
       },
     },
     scenes: {
-      get: async () => ({ scene: scene(), revision: "r1", notes: [] }),
+      self: { page: "unknown" },
+      get: async () => ({
+        scene: scene(),
+        revision: "r1",
+        notes: [],
+        writtenBy: null,
+      }),
       put: async () => ({ revision: "r2" }),
       list: async () => [],
       remove: async () => ({ ok: true }),

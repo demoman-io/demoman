@@ -40,10 +40,13 @@ import {
   type RouteId,
   type SceneAnswer,
   type ScenePutAnswer,
+  type SceneWriter,
   type SetupPrWire,
   STUDIO_HEADER,
   type StudioEvent,
   type TakesAnswer,
+  WRITER_HEADER,
+  writerHeaderOf,
 } from "@demoman/studio-protocol";
 import {
   type BrandKitStore,
@@ -248,11 +251,21 @@ export function createPlatform(
     kitLock?: KitLock;
     /** Tests: `location.reload()` otherwise. */
     reload?: () => void;
+    /** Which page this is, so a save names it (`X-Demoman-Writer`); none
+     *  sends no header and the studio records `unknown`. */
+    writer?: "editor" | "library";
   } = {},
 ): Platform {
   /** Set while the page is navigating away: a stream or request cut short
    *  by that is the page leaving, not the studio stopping. */
   let leaving = false;
+  const self: SceneWriter =
+    o.writer === "editor"
+      ? { page: "editor", window: crypto.randomUUID() }
+      : o.writer === "library"
+        ? { page: "library" }
+        : { page: "unknown" };
+  const writerHeader = writerHeaderOf(self);
   let goneKind: GoneKind | null = null;
   const repoListeners = new Map<string, (e: RepoEvent) => void>();
   const repoHeld = new Map<string, RepoEvent[]>();
@@ -770,6 +783,7 @@ export function createPlatform(
 
   return {
     scenes: {
+      self,
       async get(id) {
         try {
           const got = await answer<SceneAnswer>(
@@ -779,7 +793,12 @@ export function createPlatform(
           else videoOfTake.set(id, got.videoId);
           if (got.videoError === null) videoErrorOfTake.delete(id);
           else videoErrorOfTake.set(id, got.videoError);
-          return { scene: got.scene, revision: got.revision, notes: got.notes };
+          return {
+            scene: got.scene,
+            revision: got.revision,
+            notes: got.notes,
+            writtenBy: got.writtenBy,
+          };
         } catch (error) {
           // Not stored is the null this member promises; anything else is
           // the read failing, and rejects with why.
@@ -796,7 +815,12 @@ export function createPlatform(
           await request("scenePut", {
             params: { id: doc.meta.id },
             json: doc,
-            headers: revision === null ? {} : { "If-Match": revision },
+            headers: {
+              ...(revision === null ? {} : { "If-Match": revision }),
+              ...(writerHeader === null
+                ? {}
+                : { [WRITER_HEADER]: writerHeader }),
+            },
           }),
         );
         return { revision: done.revision };

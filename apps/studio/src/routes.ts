@@ -54,12 +54,15 @@ import {
   type PingAnswer,
   type PullRequestsAnswer,
   type PullRequestsChoice,
+  parseWriterHeader,
   type RepoFoldersAnswer,
   type SceneAnswer,
   type ScenePutAnswer,
+  type SceneWriter,
   type TakesAnswer,
   type UnreadableTake,
   type VideoSummary as VideoListing,
+  WRITER_HEADER,
 } from "@demoman/studio-protocol";
 import { saveLogo, saveWallpaper, sweepAssets } from "./assets.js";
 import type { EventHub } from "./events.js";
@@ -80,10 +83,11 @@ import { folderBytes } from "./sizes.js";
 import type { createThumbs } from "./thumbs.js";
 import type { HomeFeeds } from "./watch.js";
 
-/** The Global Constraints sentence for a lost save race, with what to do
- *  (ruling R19): the page keeps refusing until it is reopened. */
+/** The sentence for a lost save race. The editor rebases on a lost race
+ *  (this design, 2026-11-28 ruling), so it is not what an editor shows; the
+ *  Flows page shows it on a lost race. */
 export const CHANGED_ELSEWHERE =
-  "This video changed in another window. Reopen it to keep editing.";
+  "This video changed in another window, so this change was not saved.";
 /** The Global Constraints sentences for a delete during an export. */
 export const TAKE_BUSY = {
   agent: "This video is being exported by an agent.",
@@ -239,6 +243,12 @@ export function createRoutes(o: {
         ),
       ));
   const sceneWrites = createChains();
+  // Who wrote each take's current revision; an answer only counts while the
+  // file still has that revision.
+  const sceneWriters = new Map<
+    string,
+    { revision: string; writer: SceneWriter }
+  >();
   const kits = createKitsFile(home);
   const videos = createVideoStore(home, library, { log });
 
@@ -650,7 +660,10 @@ export function createRoutes(o: {
         videoError = messageOf(error);
         log(`studio: take ${id}'s video: ${videoError}`);
       }
-      const answer: SceneAnswer = { ...read, videoId, videoError };
+      const recorded = sceneWriters.get(id);
+      const writtenBy =
+        recorded?.revision === read.revision ? recorded.writer : null;
+      const answer: SceneAnswer = { ...read, videoId, videoError, writtenBy };
       return json(200, answer);
     },
 
@@ -693,6 +706,13 @@ export function createRoutes(o: {
       return sceneWrites(id, async () => {
         const put = await library.putSceneIf(doc, ifMatch);
         if (put.ok) {
+          const header = req.headers[WRITER_HEADER.toLowerCase()];
+          sceneWriters.set(id, {
+            revision: put.revision,
+            writer: parseWriterHeader(
+              Array.isArray(header) ? header[0] : header,
+            ),
+          });
           const answer: ScenePutAnswer = { revision: put.revision };
           return json(200, answer);
         }
@@ -732,6 +752,7 @@ export function createRoutes(o: {
             if ("missing" in done) return noTake(library, id);
             return busy(done.holders);
           }
+          sceneWriters.delete(id);
           const parts = noteParts(done);
           if (unread !== null) {
             parts.push(

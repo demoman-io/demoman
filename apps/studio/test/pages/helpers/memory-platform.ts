@@ -5,9 +5,14 @@ import type { SceneDocument } from "@demoman/scene-schema";
 import {
   DEFAULT_LIBRARY_VIEW,
   type LibraryViewChoice,
+  type SceneWriter,
 } from "@demoman/studio-protocol";
 import { createBrandKitStore } from "../../../pages/src/adapters/brand-kit-store";
-import { REFILM_NO_VIDEO, refilmLine } from "../../../pages/src/platform/http";
+import {
+  REFILM_NO_VIDEO,
+  refilmLine,
+  StudioError,
+} from "../../../pages/src/platform/http";
 import type {
   ExportEvent,
   FolderListing,
@@ -94,6 +99,11 @@ export interface MemoryPlatform extends Platform {
   emitExport(e: ExportEvent): void;
   /** Rings the folder's change listeners, as the studio's `takes` event. */
   emitTakes(): void;
+  /** Another writer saves the take: it is stored under a new revision, the
+   *  folder's change listeners ring (as the watch does), and the next read
+   *  answers `writtenBy` = `writer`. A save made through `scenes.put` names
+   *  `scenes.self`. */
+  writeAsOther(scene: SceneDocument, writer: SceneWriter | null): void;
   /** The kits' storage: what is held (`data`), the next read or write to
    *  refuse (`refuse`), and its recorded `get`/`set` (`area`). */
   readonly kitStorage: ReturnType<typeof fakeStorageArea>;
@@ -105,14 +115,21 @@ export interface MemoryPlatform extends Platform {
 export function createMemoryPlatform(seed: MemorySeed = {}): MemoryPlatform {
   const calls: PlatformCall[] = [];
   const answers = new Map<string, Impl>();
-  const scenes = new Map<string, { scene: SceneDocument; revision: string }>();
+  const scenes = new Map<
+    string,
+    { scene: SceneDocument; revision: string; writtenBy: SceneWriter | null }
+  >();
   let revisions = 0;
   const nextRevision = (): string => {
     revisions += 1;
     return `r${revisions}`;
   };
   for (const scene of seed.scenes ?? []) {
-    scenes.set(scene.meta.id, { scene, revision: nextRevision() });
+    scenes.set(scene.meta.id, {
+      scene,
+      revision: nextRevision(),
+      writtenBy: null,
+    });
   }
   const exportListeners = new Set<(e: ExportEvent) => void>();
   const takesListeners = new Set<() => void>();
@@ -168,8 +185,10 @@ export function createMemoryPlatform(seed: MemorySeed = {}): MemoryPlatform {
     unwatched: null,
   });
 
+  const self: SceneWriter = { page: "editor", window: "memory-window" };
   const platform: Platform = {
     scenes: {
+      self,
       get: member("scenes", "get", async (id: string) => {
         const held = scenes.get(id);
         return held === undefined
@@ -178,14 +197,34 @@ export function createMemoryPlatform(seed: MemorySeed = {}): MemoryPlatform {
               scene: structuredClone(held.scene),
               revision: held.revision,
               notes: [],
+              writtenBy: held.writtenBy,
             };
       }),
       put: member(
         "scenes",
         "put",
-        async (doc: SceneDocument, _revision: string | null) => {
+        async (doc: SceneDocument, ifMatch: string | null) => {
+          // As the studio refuses a save over a revision it no longer holds.
+          // A null revision still saves (the studio's 428 is not mirrored:
+          // tests that never read a take put without one).
+          const held = scenes.get(doc.meta.id);
+          if (
+            ifMatch !== null &&
+            held !== undefined &&
+            held.revision !== ifMatch
+          ) {
+            throw new StudioError(
+              "changedElsewhere",
+              "This video changed in another window, so this change was not saved.",
+              409,
+            );
+          }
           const revision = nextRevision();
-          scenes.set(doc.meta.id, { scene: structuredClone(doc), revision });
+          scenes.set(doc.meta.id, {
+            scene: structuredClone(doc),
+            revision,
+            writtenBy: self,
+          });
           return { revision };
         },
       ),
@@ -423,7 +462,7 @@ export function createMemoryPlatform(seed: MemorySeed = {}): MemoryPlatform {
         const doc = scene();
         return doc === null
           ? null
-          : { scene: structuredClone(doc), revision, notes };
+          : { scene: structuredClone(doc), revision, notes, writtenBy: null };
       }) as Impl);
     },
     serveBundle(
@@ -440,6 +479,14 @@ export function createMemoryPlatform(seed: MemorySeed = {}): MemoryPlatform {
       for (const fn of exportListeners) fn(e);
     },
     emitTakes() {
+      for (const fn of takesListeners) fn();
+    },
+    writeAsOther(scene: SceneDocument, writer: SceneWriter | null) {
+      scenes.set(scene.meta.id, {
+        scene: structuredClone(scene),
+        revision: nextRevision(),
+        writtenBy: writer,
+      });
       for (const fn of takesListeners) fn();
     },
     kitStorage,

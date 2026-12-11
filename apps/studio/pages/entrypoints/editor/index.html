@@ -814,6 +814,65 @@
         max-height: 4.5em;
         overflow: auto;
       }
+      /* The update notice: what another writer did to the take, as one
+         pill on the picture, top centre (the author's pick D, 2026-12-09).
+         In `#stage`, so it is the same element with the picture full
+         screen, where only `#stage` paints; absolute against it, as
+         `#stage-bar` is, so it stays put while the picture pans at 100%.
+         `--bar-drop` is the gap between the stage's top edge and the
+         picture's, published by `main.ts` beside `--bar-lift`. The 12px is
+         `#stage-bar`'s inset, for the reason that rule gives: flush against
+         a frame's edge reads as clipped. Its look is the row's over the
+         picture: a fixed dark scrim and white ink (see `#stage-bar .chip`
+         for why this corner does not theme), a hairline ring, and the
+         glyph in ink, never the accent. */
+      #stage [data-update-notice] {
+        position: absolute;
+        top: calc(var(--bar-drop, 0px) + 12px);
+        left: 50%;
+        transform: translateX(-50%);
+        /* Its own width, not the half of the stage an absolute box at
+           `left: 50%` shrinks to: a sentence and its action stay on one
+           line wherever the stage has room. */
+        width: max-content;
+        max-width: calc(100% - 24px);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 6px 4px 10px;
+        border-radius: 999px;
+        background-color: rgb(0 0 0 / 0.55);
+        backdrop-filter: blur(6px);
+        box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+        color: #fff;
+        font-size: 12px;
+      }
+      #stage [data-update-notice] > svg { flex: none; width: 14px; height: 14px; }
+      /* The pill's words for a screen reader, unseen: the pill shows them. */
+      #update-notice-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .update-notice-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      /* The newer-video line carries its action beside its words. The
+         action is the house quiet button in the pill's own over-the-picture
+         ink: a translucent white ground, not `--control`, which is themed
+         for the page and not for an arbitrary frame. */
+      .update-notice-newer { display: flex; align-items: center; gap: 8px; }
+      #stage [data-update-notice] .update-notice-open {
+        flex: none;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: rgb(255 255 255 / 0.16);
+        color: inherit;
+        font-size: 12px;
+      }
+      #stage [data-update-notice] .update-notice-open:hover { background: rgb(255 255 255 / 0.26); }
+      .update-notice-dismiss {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        color: inherit;
+        background: transparent;
+      }
+      .update-notice-dismiss svg { width: 14px; height: 14px; }
       /* Below the shell's own floor the columns stopped fitting and simply
          overflowed: `body.scrollWidth` pinned at the breakpoint and the
          inspector ran off the right edge of the window.
@@ -2671,6 +2730,10 @@
           </div>
         </div>
         <div id="stage-bar"></div>
+        <!-- The update notice's words for a screen reader (`renderUpdateNotice`):
+             a live region here from boot, empty until there is something to
+             say, because one made with its first words is not announced. -->
+        <div id="update-notice-said" role="status"></div>
       </div>
     </main>
     <!-- The timeline's card. `#dock` exists because `renderTimeline` calls

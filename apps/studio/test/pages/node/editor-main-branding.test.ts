@@ -82,6 +82,16 @@ const button = (sel: string) =>
     return node;
   });
 
+/** Undo, once the edit before it has landed: a put is recorded before its
+ *  answer, and the button is enabled only by the render after it. */
+async function clickUndo(): Promise<void> {
+  const undo = document.getElementById("undo") as HTMLButtonElement;
+  await vi.waitFor(() => {
+    if (undo.disabled) throw new Error("nothing to undo yet");
+  });
+  undo.click();
+}
+
 /** The last scene the editor saved. */
 function lastPut(memory: MemoryPlatform) {
   const puts = memory.putCalls();
@@ -119,7 +129,7 @@ describe("editor main — the brand kit", () => {
         throw new Error("padding not saved yet");
       }
     });
-    (document.getElementById("undo") as HTMLButtonElement).click();
+    await clickUndo();
     await vi.waitFor(() => {
       if (lastPut(memory)?.branding.padding !== 0.08) {
         throw new Error("not undone yet");
@@ -203,7 +213,7 @@ describe("editor main — the brand kit", () => {
         throw new Error("kit padding not applied yet");
       }
     });
-    (document.getElementById("undo") as HTMLButtonElement).click();
+    await clickUndo();
     await vi.waitFor(() => {
       if (lastPut(memory)?.branding.padding !== 0.08) {
         throw new Error("not undone yet");
@@ -231,7 +241,7 @@ describe("editor main — the brand kit", () => {
       }
     });
     await pickerReads("Light", false);
-    (document.getElementById("undo") as HTMLButtonElement).click();
+    await clickUndo();
     await vi.waitFor(() => {
       if (
         JSON.stringify(lastPut(memory)?.branding) !== JSON.stringify(before)
@@ -385,7 +395,7 @@ describe("editor main — the brand kit", () => {
       (update as unknown as HTMLButtonElement).disabled,
       "premise: Update is offered",
     ).toBe(false);
-    (document.getElementById("undo") as HTMLButtonElement).click();
+    await clickUndo();
     await pickerReads("Dark", false);
     update.click();
     await vi.waitFor(() => {

@@ -18,7 +18,11 @@ import {
   serializeKept,
 } from "@demoman/run-core";
 import { createLibrary, createVideoStore } from "@demoman/runner/studio";
-import { NEUTRAL_BACKGROUND, WALLPAPERS } from "@demoman/scene-schema";
+import {
+  NEUTRAL_BACKGROUND,
+  type SceneDocument,
+  WALLPAPERS,
+} from "@demoman/scene-schema";
 import {
   type CiPlannedWire,
   type CiUpdateWire,
@@ -49,6 +53,7 @@ import {
   api,
   pageEvidence,
   type Studio,
+  settled,
   sizeWindow,
   startStudio,
   watchConsole,
@@ -56,6 +61,7 @@ import {
 import {
   GRID_VIEW,
   joinVideo,
+  landNewerVersion,
   ONE_VERSION_EXPORT,
   openPage,
   PAINT_MS,
@@ -425,6 +431,126 @@ async function phonePage(browser: Browser, studio: Studio): Promise<Page> {
 }
 
 type Box = { x: number; y: number; width: number; height: number };
+
+/** A notice as painted against the editor: its box, the picture's
+ *  (`#stage-frame`), the timeline card's top, the stage's box and its
+ *  control row's top, whether it is inside the viewport, and whether the
+ *  point at its middle is its own. */
+function cardGeometry(page: Page, selector: string) {
+  return page.evaluate((sel) => {
+    const rect = (id: string) =>
+      document.getElementById(id)?.getBoundingClientRect() ?? null;
+    const e = document.querySelector<HTMLElement>(sel);
+    if (e === null) throw new Error(`nothing at ${sel}`);
+    const r = e.getBoundingClientRect();
+    const box = { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    const frame = rect("stage-frame");
+    const stage = rect("stage");
+    const hit = document.elementFromPoint(
+      r.left + r.width / 2,
+      r.top + r.height / 2,
+    );
+    return {
+      box,
+      picture: { top: frame?.top ?? Number.NaN },
+      dockTop: rect("dock")?.top ?? Number.NaN,
+      stageBarTop: rect("stage-bar")?.top ?? Number.NaN,
+      insideStage:
+        stage !== null &&
+        r.top >= stage.top &&
+        r.bottom <= stage.bottom &&
+        r.left >= stage.left &&
+        r.right <= stage.right,
+      inViewport:
+        r.width > 0 &&
+        r.top >= 0 &&
+        r.left >= 0 &&
+        r.bottom <= innerHeight &&
+        r.right <= innerWidth,
+      onTop: hit !== null && e.contains(hit),
+      hit: hit?.outerHTML.slice(0, 80) ?? null,
+    };
+  }, selector);
+}
+
+/**
+ * How many points of `region`'s box read differently with `hide` hidden
+ * (`painted`): a 48 x 6 grid over the box, read shown, then hidden twice.
+ * With `hide` the words themselves, it says their glyphs painted on their
+ * ground; with `hide` the whole notice, that the notice painted over what
+ * is under it. `hidden` is how many points the two hidden reads differ in:
+ * the comparison's own premise, that what is under the box held still
+ * between reads (a playing picture would not).
+ */
+async function differsHidden(
+  page: Page,
+  region: string,
+  hide: string,
+): Promise<{ painted: number; hidden: number }> {
+  const r = await page.evaluate((sel) => {
+    const box = document.querySelector(sel)?.getBoundingClientRect();
+    return box === undefined
+      ? null
+      : { x: box.left, y: box.top, width: box.width, height: box.height };
+  }, region);
+  if (r === null || r.width === 0) return { painted: 0, hidden: 0 };
+  const grid: [number, number][] = [];
+  for (let i = 0; i < 48; i += 1)
+    for (let j = 0; j < 6; j += 1)
+      grid.push([
+        r.x + ((i + 0.5) * r.width) / 48,
+        r.y + ((j + 0.5) * r.height) / 6,
+      ]);
+  const shown = await pixelsAt(page, grid);
+  const hidden = (on: boolean) =>
+    page.evaluate(
+      ([sel, h]) => {
+        const e = document.querySelector<HTMLElement>(sel as string);
+        if (h) e?.style.setProperty("visibility", "hidden");
+        else e?.style.removeProperty("visibility");
+      },
+      [hide, on] as const,
+    );
+  await hidden(true);
+  const under = await pixelsAt(page, grid);
+  const again = await pixelsAt(page, grid);
+  await hidden(false);
+  const differ = (a: Rgb[], b: Rgb[]) =>
+    a.filter((c, i) => distance(c, b[i] as Rgb) > 40).length;
+  return { painted: differ(shown, under), hidden: differ(under, again) };
+}
+
+/** The least `painted` each probe must reach: half the smallest count
+ *  measured (2026-12-09, M-series Mac, at 1440x900, 900x800 and full
+ *  screen): the pill over the picture 266-276 of 288, its words 49 at all
+ *  three, the undo card's words 40 at both sizes. Half leaves room for
+ *  another machine's glyphs while an unpainted text (0) stays far below. */
+const PILL_OVER_PICTURE = 133;
+const PILL_WORDS = 24;
+const CARD_WORDS = 20;
+/** The pill with both lines (2026-12-09, same machine and sizes): its
+ *  words 24-28 (the 48 x 6 grid over a box twice as tall lands on fewer
+ *  glyphs), the newer line's own words 35-38, its Open it 38-43. Half the
+ *  smallest, as above. */
+const PILL_TWO_LINES_WORDS = 12;
+const NEWER_LINE = 17;
+const OPEN_IT = 19;
+/** How many points two hidden reads may differ in: measured 0 in every
+ *  shot; 2 allows a stray antialiased edge, not a moving picture. */
+const HIDDEN_NOISE = 2;
+
+/** `differsHidden`'s answer against its floor, and its premise first. */
+function expectPainted(
+  got: { painted: number; hidden: number },
+  floor: number,
+  said: string,
+): void {
+  const why = `${said}: ${JSON.stringify(got)} of 288 points`;
+  expect(got.hidden, `${why}: the ground held still`).toBeLessThanOrEqual(
+    HIDDEN_NOISE,
+  );
+  expect(got.painted, `${why}: painted`).toBeGreaterThanOrEqual(floor);
+}
 
 /**
  * `selector`'s box once it reads the same twice running. Every render
@@ -1116,6 +1242,373 @@ describe("the Studio's screenshot set", () => {
       expect(await studio.stop(), studio.logs.join("\n")).toBe(0);
       console.info(
         `studio shots lane: seeding ${seeded - started} ms, shots ${Date.now() - seeded} ms; opens (ms) ${opens.join(", ")}; wrote ${shots.join(", ")}`,
+      );
+    },
+    LANE_MS,
+  );
+
+  // A second writer, beside `editor-900x800-dark.png` (editor second
+  // writer spec, "How the editor's chrome is checked"): the update notice,
+  // one pill on the picture (the author's pick D, 2026-12-09), at
+  // 1440x900, stacked at 900x800 and with the picture full screen; and an
+  // undo refused, an error card in Notes, at both sizes. The same page
+  // with no second write first, as the positive control: no card.
+  it.runIf(process.platform === "darwin")(
+    "shoots the update notice at two sizes and full screen, and an undo refused at two sizes, each asserted on its paint",
+    async () => {
+      const home = await mkdtemp(join(tmpdir(), "studio-shots-writer-"));
+      homes.push(home);
+      const { editorTake } = await seedHome(home);
+      await mkdir(SHOTS, { recursive: true });
+      const library = createLibrary(home);
+      const studio = await startStudio(home, join(home, "out"));
+      running = studio;
+      const opened = await api(studio, "/api/window", {
+        method: "POST",
+        body: {},
+      });
+      expect(opened.status, `${opened.text}\n${studio.logs.join("\n")}`).toBe(
+        200,
+      );
+      const context = studio.context();
+      const page = context.pages()[0] as Page;
+      const console_ = watchConsole(page);
+      await sizeWindow(context, page, 1440, 900);
+      await openPage(page, studio, "editor", editorTake, new Set());
+
+      /** Another writer's change, straight to the take's file: the watch
+       *  hears it, and the page reloads. */
+      const writeElsewhere = async (
+        change: (scene: SceneDocument) => SceneDocument,
+      ) => {
+        const scene = await library.getScene(editorTake);
+        if (scene === null) throw new Error("the seeded take did not read");
+        await library.putScene(change(scene));
+      };
+
+      // 0. The positive control: no second write, no pill and no card.
+      const control = await page.evaluate(() => ({
+        pill: document.querySelectorAll("[data-update-notice]").length,
+        cards: document.querySelectorAll("#failure .notice").length,
+      }));
+      expect(control, "no second write: nothing to say").toEqual({
+        pill: 0,
+        cards: 0,
+      });
+      await page.screenshot({
+        path: join(SHOTS, "editor-no-second-write-1440x900-dark.png"),
+      });
+
+      // 1. The update notice.
+      await writeElsewhere((scene) => ({
+        ...scene,
+        cursor: { ...scene.cursor, scale: 1.5 },
+      }));
+      await page.locator("#stage [data-update-notice]").waitFor({
+        timeout: PAINT_MS,
+      });
+      expect(
+        await page.locator("#stage [data-update-notice]").innerText(),
+      ).toBe("Updated by something outside the Studio.");
+
+      /** Each size's inset with the pill flush (the control) and as built. */
+      const insets: string[] = [];
+      /** Each shot's `differsHidden` counts, for the closing line. */
+      const paints: string[] = [];
+      /** The pill, saying `kind`, shot and asserted at 1440x900, at 900x800
+       *  and with the picture full screen; back out of full screen after. */
+      const shootPill = async (kind: "update-notice" | "newer-take") => {
+        for (const at of ["1440x900", "900x800", "fullscreen"] as const) {
+          if (at === "900x800") await sizeWindow(context, page, 900, 800);
+          if (at === "fullscreen") {
+            await sizeWindow(context, page, 1440, 900);
+            // The page's own button, by the real mouse: a user gesture, so
+            // `requestFullscreen` is granted, as for the author.
+            await page.locator("#stage-tools [data-stage-fullscreen]").click();
+            await page.waitForFunction(
+              () =>
+                document.fullscreenElement?.id === "stage" &&
+                document
+                  .getElementById("stage")
+                  ?.hasAttribute("data-fullscreen"),
+              undefined,
+              { timeout: PAINT_MS },
+            );
+          }
+          // Two frames past the resize, then nothing moving: `--bar-drop`
+          // is published by a ResizeObserver, which reports in the frame
+          // after the layout it measured.
+          await settled(page);
+          await settle(page, `${kind} ${at}`);
+          const said = `${kind} ${at}`;
+          // The inset's control: the pill set flush (inset 0) measures under
+          // 12, so the measure below can fail.
+          const flush = await page.evaluate(() => {
+            const pill = document.querySelector<HTMLElement>(
+              "#stage [data-update-notice]",
+            ) as HTMLElement;
+            const prior = pill.style.top;
+            pill.style.top = "var(--bar-drop, 0px)";
+            const inset =
+              pill.getBoundingClientRect().top -
+              (
+                document.getElementById("stage-frame") as HTMLElement
+              ).getBoundingClientRect().top;
+            pill.style.top = prior;
+            return inset;
+          });
+          expect(flush, `${said}: the control, inset 0`).toBeLessThan(12);
+          const file = join(
+            SHOTS,
+            at === "fullscreen"
+              ? `editor-${kind}-fullscreen-1440x900-dark.png`
+              : `editor-${kind}-${at}-dark.png`,
+          );
+          await page.screenshot({ path: file });
+          const geo = await cardGeometry(page, "#stage [data-update-notice]");
+          const geoSaid = `${said}: ${JSON.stringify(geo)}`;
+          expect(geo.inViewport, `${geoSaid}: in the viewport`).toBe(true);
+          expect(geo.onTop, `${geoSaid}: not covered`).toBe(true);
+          insets.push(
+            `${at} control ${flush.toFixed(1)}, built ${(geo.box.top - geo.picture.top).toFixed(1)}`,
+          );
+          expect(
+            geo.box.top - geo.picture.top,
+            `${geoSaid}: 12px into the picture`,
+          ).toBeGreaterThanOrEqual(12);
+          const pill = "#stage [data-update-notice]";
+          const words = `${pill} .update-notice-lines`;
+          // The pill over the picture, and its words over the pill.
+          const overPicture = await differsHidden(page, pill, pill);
+          const wordsPaint = await differsHidden(page, words, words);
+          paints.push(
+            `${kind} ${at} pill ${JSON.stringify(overPicture)} words ${JSON.stringify(wordsPaint)}`,
+          );
+          expectPainted(overPicture, PILL_OVER_PICTURE, `${said}: the pill`);
+          expectPainted(
+            wordsPaint,
+            kind === "newer-take" ? PILL_TWO_LINES_WORDS : PILL_WORDS,
+            `${said}: the pill's words`,
+          );
+          if (kind === "newer-take") {
+            // The newer line's own words, then its Open it, each over the
+            // pill: the line is painted, and so is its action.
+            const line = `${pill} [data-newer-take]`;
+            const open = `${line} [data-newer-open]`;
+            const lineWords = await differsHidden(page, line, line);
+            const openPaint = await differsHidden(page, open, open);
+            paints.push(
+              `${kind} ${at} line ${JSON.stringify(lineWords)} open ${JSON.stringify(openPaint)}`,
+            );
+            expectPainted(lineWords, NEWER_LINE, `${said}: the newer line`);
+            expectPainted(openPaint, OPEN_IT, `${said}: Open it`);
+          }
+          if (at === "fullscreen") {
+            // Only `#stage` paints: the pill sits inside it, clear of the
+            // control row on the picture's floor.
+            expect(geo.insideStage, `${geoSaid}: inside the stage`).toBe(true);
+            expect(
+              geo.box.bottom,
+              `${geoSaid}: above the row`,
+            ).toBeLessThanOrEqual(geo.stageBarTop);
+          } else {
+            expect(
+              geo.box.bottom,
+              `${geoSaid}: above the timeline`,
+            ).toBeLessThanOrEqual(geo.dockTop);
+            const p = await painted(page);
+            expect(
+              p.dockBand?.every((h) => h.endsWith(": dock")),
+              `${said}: the band across the dock's top edge is the dock's: ${JSON.stringify(p.dockBand)}`,
+            ).toBe(true);
+          }
+        }
+        await page.locator("#stage-bar [data-stage-fullscreen]").click();
+        await page.waitForFunction(
+          () => document.fullscreenElement === null,
+          undefined,
+          {
+            timeout: PAINT_MS,
+          },
+        );
+      };
+      await shootPill("update-notice");
+
+      // 2. A warning alone leaves Notes shut; an undo refused opens it. The
+      // listing says the watch cannot hear (the unwatched card, a warning).
+      await page.route(`${studio.origin}/api/takes`, async (route) => {
+        const real = await route.fetch();
+        const json = (await real.json()) as TakesAnswer;
+        await route.fulfill({
+          response: real,
+          json: { ...json, unwatched: "The folder watch stopped." },
+        });
+      });
+      await openPage(page, studio, "editor", editorTake, new Set());
+      // Attached, not visible: Notes is shut, which is the point.
+      await page.locator("#failure [data-unwatched]").waitFor({
+        state: "attached",
+        timeout: PAINT_MS,
+      });
+      await settle(page, "the unwatched card");
+      const warned = await page.evaluate(() => ({
+        cards: [...document.querySelectorAll("#failure .notice")].map((n) =>
+          n.hasAttribute("data-warn") ? "warn" : "error",
+        ),
+        open: document.getElementById("notes")?.matches(":popover-open"),
+      }));
+      expect(warned, "a warning alone: Notes stays shut").toEqual({
+        cards: ["warn"],
+        open: false,
+      });
+      // The author's zoom change, saved.
+      const zoomId = "cam-search";
+      await page.locator('[data-track="zoom"] [data-segment]').first().click();
+      const scale = page.locator(`[data-zoom-scale="${zoomId}"]`);
+      await scale.focus();
+      await page.keyboard.press("ArrowRight");
+      await vi.waitFor(
+        async () => {
+          const now = await library.getScene(editorTake);
+          const z = now?.camera.find((c) => c.id === zoomId);
+          if (z?.scale !== 2.25)
+            throw new Error(
+              `the scale is ${z?.scale}: ${await pageEvidence(page)}`,
+            );
+        },
+        { timeout: PAINT_MS, interval: 50 },
+      );
+      // Another writer changes that same zoom's scale (inside the slider's
+      // 2.5x top, so the panel can show it), and the page reads it.
+      await writeElsewhere((scene) => ({
+        ...scene,
+        camera: scene.camera.map((c) =>
+          c.id === zoomId ? { ...c, scale: 2.4 } : c,
+        ),
+      }));
+      await vi.waitFor(
+        async () => {
+          const v = await page
+            .locator(`[data-zoom-scale="${zoomId}"]`)
+            .inputValue();
+          if (v !== "2.4") throw new Error(`the panel shows ${v}`);
+        },
+        { timeout: PAINT_MS, interval: 50 },
+      );
+      await page.locator("#undo").click();
+      const refused = page.locator("#failure [data-action-error]");
+      await refused.waitFor({ timeout: PAINT_MS });
+      expect(await refused.innerText()).toMatch(
+        /Couldn't undo .+: it was changed elsewhere since\. Undo again for the step before\./,
+      );
+      await vi.waitFor(
+        async () => {
+          const open = await page.evaluate(() =>
+            document.getElementById("notes")?.matches(":popover-open"),
+          );
+          if (!open) throw new Error("Notes did not open for the error");
+        },
+        { timeout: PAINT_MS, interval: 50 },
+      );
+      expect(
+        (await library.getScene(editorTake))?.camera.find(
+          (c) => c.id === zoomId,
+        )?.scale,
+        "the refused undo wrote nothing",
+      ).toBe(2.4);
+      for (const size of [
+        { width: 1440, height: 900 },
+        { width: 900, height: 800 },
+      ]) {
+        await sizeWindow(context, page, size.width, size.height);
+        await settled(page);
+        await settle(page, "undo refused");
+        const said = `undo refused ${size.width}x${size.height}`;
+        await page.screenshot({
+          path: join(
+            SHOTS,
+            `editor-undo-refused-${size.width}x${size.height}-dark.png`,
+          ),
+        });
+        expect(
+          await page.locator("[data-newer-take]").count(),
+          `${said}: the refused card alone, no newer line`,
+        ).toBe(0);
+        const geo = await cardGeometry(page, "#failure [data-action-error]");
+        const geoSaid = `${said}: ${JSON.stringify(geo)}`;
+        expect(geo.inViewport, `${geoSaid}: in the viewport`).toBe(true);
+        expect(geo.onTop, `${geoSaid}: not covered`).toBe(true);
+        const cardWords = await differsHidden(
+          page,
+          "#failure [data-action-error] > div",
+          "#failure [data-action-error] > div",
+        );
+        paints.push(`${said} words ${JSON.stringify(cardWords)}`);
+        expectPainted(cardWords, CARD_WORDS, `${said}: the card's words`);
+        expect(
+          geo.box.bottom,
+          `${geoSaid}: above the timeline`,
+        ).toBeLessThanOrEqual(geo.dockTop);
+      }
+
+      // 3. A newer video of this take's flow (spec §9): the pill's second
+      // line, under the update line. Last, so the shots above carry none of
+      // it. The listing is the server's own again, the page is reopened
+      // and another writer changes the take, for the update line. The
+      // studio joined every seeded take to a flow of its own as it
+      // started; this take is its flow's only version, so the same page
+      // has no newer line: the control.
+      await page.unroute(`${studio.origin}/api/takes`);
+      await sizeWindow(context, page, 1440, 900);
+      await openPage(page, studio, "editor", editorTake, new Set());
+      await writeElsewhere((scene) => ({
+        ...scene,
+        cursor: { ...scene.cursor, scale: 1.2 },
+      }));
+      await page.locator("#stage [data-update-notice]").waitFor({
+        timeout: PAINT_MS,
+      });
+      const seeded = (
+        await api(studio, pathFor("takes"))
+      ).json() as TakesAnswer;
+      const own = seeded.videoOf[editorTake];
+      const videoId = own?.videoId ?? "";
+      expect(
+        {
+          version: own?.version,
+          versions: seeded.videos.find((v) => v.id === videoId)?.versions,
+        },
+        "the premise: this take is its flow's version 1, and its only one",
+      ).toEqual({ version: 1, versions: 1 });
+      await settle(page, "no newer video");
+      const line = "#stage [data-update-notice] [data-newer-take]";
+      expect(
+        await page.locator(line).count(),
+        "this take is its flow's newest: no newer line",
+      ).toBe(0);
+      await page.screenshot({
+        path: join(SHOTS, "editor-no-newer-take-1440x900-dark.png"),
+      });
+      await landNewerVersion(home, editorTake, videoId, "newer-take");
+      await page.locator(line).waitFor({ timeout: PAINT_MS });
+      const newerAnswer = (
+        await api(studio, pathFor("takes"))
+      ).json() as TakesAnswer;
+      expect(
+        newerAnswer.videos.find((v) => v.id === videoId)?.current?.takeId,
+        "the premise: the server's newest is the newer take",
+      ).toBe("newer-take");
+      expect(await page.locator(line).innerText()).toContain(
+        "There is a newer video of this flow.",
+      );
+      await shootPill("newer-take");
+
+      expect(console_.faults(), console_.lines.join("\n")).toEqual([]);
+      running = null;
+      expect(await studio.stop(), studio.logs.join("\n")).toBe(0);
+      console.info(`studio shots: the pill's inset (px) ${insets.join("; ")}`);
+      console.info(
+        `studio shots: points of 288 that change when hidden ${paints.join("; ")}`,
       );
     },
     LANE_MS,
@@ -6681,30 +7174,39 @@ describe("the Studio's screenshot set", () => {
           "",
         );
         await read;
-        // The premise: the render that read leads to reached the timeline
-        // while the pointer is down, held (`data-render-held`) or, without
-        // the hold, drawn (a rebuild).
-        const arrived = await vi
-          .waitFor(
-            async () => {
-              const got = await page.evaluate(() => ({
-                held: document
-                  .querySelector("#timeline")
-                  ?.hasAttribute("data-render-held"),
-                rebuilds: (window as unknown as { __rebuilds: number })
-                  .__rebuilds,
-              }));
-              if (got.held !== true && got.rebuilds === 0)
-                throw new Error(JSON.stringify(got));
-              return got;
-            },
-            { timeout: PAINT_MS, interval: 50 },
-          )
-          .catch((error: unknown) => {
-            throw new Error(
-              `no render reached the timeline mid-drag: ${String(error)}`,
+        // The premise: the folder was read again while the pointer is down,
+        // and the render that read asks for waits for the release
+        // (`renderUnlessHeld`, main.ts, says so on the body).
+        await vi.waitFor(
+          async () => {
+            const owed = await page.evaluate(() =>
+              document.body.hasAttribute("data-render-owed"),
             );
-          });
+            if (!owed)
+              throw new Error(
+                `no render owed after the folder read mid-drag: ${JSON.stringify(await held())}`,
+              );
+          },
+          { timeout: PAINT_MS, interval: 50 },
+        );
+        // So the timeline is not rebuilt under the pointer; one that came
+        // anyway would be held by the timeline (`data-render-held`). Two
+        // frames for a render to land.
+        const arrived = await page.evaluate(async () => {
+          await new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          );
+          return {
+            held: document
+              .querySelector("#timeline")
+              ?.hasAttribute("data-render-held"),
+            rebuilds: (window as unknown as { __rebuilds: number }).__rebuilds,
+          };
+        });
+        expect(
+          arrived.rebuilds,
+          `the timeline was rebuilt mid-drag: ${JSON.stringify(arrived)}`,
+        ).toBe(0);
         await page.mouse.move(grab.x - 80, grab.y, { steps: 6 });
         const midDrag = { ...(await held()), arrived };
         await page.mouse.up();
@@ -6722,7 +7224,7 @@ describe("the Studio's screenshot set", () => {
             const after = await held();
             const n = await page.locator(".piece-wrap").count();
             const waits = await page
-              .locator("#timeline[data-render-held]")
+              .locator("#timeline[data-render-held], body[data-render-owed]")
               .count();
             if (after.rebuilds === 0 || n !== 3 || waits !== 0)
               throw new Error(
