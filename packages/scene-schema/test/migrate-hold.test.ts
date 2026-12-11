@@ -28,7 +28,10 @@ describe("v18 -> v19: a zoom can hold the shot before it", () => {
 
   it("parses a hold, banded, and the zones rules stamp", () => {
     const doc = fixture();
-    const zoom = (doc.camera as Record<string, unknown>[])[0] as Record<string, unknown>;
+    const zoom = (doc.camera as Record<string, unknown>[])[0] as Record<
+      string,
+      unknown
+    >;
     zoom.arrives = "hold";
     zoom.banded = true;
     doc.cameraRules = "zones";
