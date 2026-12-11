@@ -36,11 +36,18 @@ import {
 // hands back a stub and a renderFrame that is stubbed out. What is under test
 // here is the *schedule*: how many frames, at what timestamps, in what order,
 // and how many source frames are alive at once.
-vi.mock("../../src/render/compose", () => ({
-  renderFrame: vi.fn(async () => undefined),
-  cssToOutput: vi.fn(),
-  cssRectToOutput: vi.fn(),
-}));
+vi.mock("../../src/render/compose", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../src/render/compose")>();
+  return {
+    renderFrame: vi.fn(async () => undefined),
+    cssToOutput: vi.fn(),
+    cssRectToOutput: vi.fn(),
+    // Pure geometry the render's pointer check reads (`cursorOffPress`).
+    frameImageRect: real.frameImageRect,
+    pointerAt: real.pointerAt,
+  };
+});
 // `derivePresentation` is deliberately NOT mocked. It is pure geometry with
 // no canvas in it, and the detail clamp now measures against the frame rect
 // it computes — a stub frame width here would measure the clamp against a
@@ -250,6 +257,40 @@ describe("renderScene", () => {
       },
     });
     expect(result.unavailableSpans).toEqual(unavailable);
+  });
+
+  // The pointer check rides the render's result (`cursorOffPress`): the
+  // stationary pointer above sits at (640, 400), far from the checkout
+  // click's centre (1060, 642), so a click given that rect is said, and the
+  // same click with the pointer on it is not.
+  it("says a press whose drawn pointer is off, and still renders", async () => {
+    const clicked = {
+      ...scene,
+      actions: scene.actions.map((a) =>
+        a.id === "act-3"
+          ? { ...a, rect: { x: 980, y: 620, width: 160, height: 44 } }
+          : a,
+      ),
+    };
+    const run = (samples: { sourceTimeMs: number; x: number; y: number }[]) =>
+      renderScene({
+        plan: planScene(clicked),
+        bundle: { ...bundle, cursorSamples: samples },
+        scene: clicked,
+        target: LANDSCAPE_1080P,
+        ports: {
+          frames: countingFrameSource(),
+          surface: stubSurface,
+          video: createRecordingVideoSink(),
+        },
+      });
+    const off = await run(bundle.cursorSamples);
+    expect(bundle.cursorSamples).toEqual([{ sourceTimeMs: 0, x: 640, y: 400 }]);
+    expect(off.cursorOffPress).toEqual([
+      expect.objectContaining({ actionId: "act-3", press: "click" }),
+    ]);
+    const on = await run([{ sourceTimeMs: 0, x: 1060, y: 642 }]);
+    expect(on.cursorOffPress).toEqual([]);
   });
 
   it("reports no violations when the source can back the requested zoom", async () => {

@@ -1,4 +1,5 @@
 import type {
+  CursorOffPress,
   DetailViolation,
   LoweredZoom,
   Screens,
@@ -155,6 +156,35 @@ export function cameraUnrecordedNotes(
   });
 }
 
+/** What a press is, as a pointer note names where it landed. */
+const PRESS_LANDED: Record<CursorOffPress["press"], string> = {
+  click: "the click landed",
+  selectOpen: "the click landed",
+  dragPress: "the drag pressed",
+  dragRelease: "the drag let go",
+};
+const PRESS_NAME: Record<CursorOffPress["press"], string> = {
+  click: "the click",
+  selectOpen: "the click",
+  dragPress: "the drag's press",
+  dragRelease: "the drag's release",
+};
+
+/**
+ * Each press whose drawn pointer misses where it pressed, or that could
+ * not be checked (`RenderResult.cursorOffPress`), as the export's warnings
+ * and the Studio's notes say it. The export is not refused for either.
+ */
+export function cursorOffPressNotes(
+  presses: readonly CursorOffPress[],
+): string[] {
+  return presses.map((p) =>
+    "unchecked" in p
+      ? `At step ${p.step} the pointer could not be checked against ${PRESS_NAME[p.press]}: ${p.unchecked}.`
+      : `At step ${p.step} the pointer is drawn ${p.distancePx} px from where ${PRESS_LANDED[p.press]} (allowed ${p.boundPx}).`,
+  );
+}
+
 /**
  * Where a rendered file was saved, as the CLI's folder save
  * (`apps/runner/src/executor/save.ts`) says. `downloadId` was the retired
@@ -205,6 +235,11 @@ export interface ExportWarnings {
    *  Absent: this door does not report them; empty: every zoom drew its
    *  record, or the take predates final records. */
   cameraUnrecorded?: string[];
+  /** Presses whose drawn pointer is off the press point by more than the
+   *  bound, or that could not be checked (`cursorOffPressNotes`), one
+   *  sentence each. Absent: this door does not check (stills); empty:
+   *  every press was drawn on its point. */
+  cursorOffPress?: string[];
   /** Steps a stills export made no file for (`UnplacedStill`). Present on
    *  a stills report only. */
   unplacedStills?: UnplacedStill[];
@@ -446,6 +481,8 @@ export function reportForSave(args: {
   zooms?: ZoomWarning[];
   /** See `warnings.cameraUnrecorded`. */
   cameraUnrecorded?: string[];
+  /** See `warnings.cursorOffPress`. */
+  cursorOffPress?: string[];
   /** See `warnings.migration`. */
   migration?: string[];
   /** See `warnings.editedSinceRecorded`. */
@@ -536,6 +573,7 @@ function warningsOf(
   args: {
     zooms?: ZoomWarning[];
     cameraUnrecorded?: string[];
+    cursorOffPress?: string[];
     migration?: string[];
     editedSinceRecorded?: EditedStep[];
     targetCheck?: TargetCheck;
@@ -559,6 +597,9 @@ function warningsOf(
     ...(args.cameraUnrecorded === undefined
       ? {}
       : { cameraUnrecorded: args.cameraUnrecorded }),
+    ...(args.cursorOffPress === undefined
+      ? {}
+      : { cursorOffPress: args.cursorOffPress }),
     ...(facts.unplacedStills === undefined
       ? {}
       : { unplacedStills: facts.unplacedStills }),

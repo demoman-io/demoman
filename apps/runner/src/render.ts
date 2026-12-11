@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import {
   type ClampedRange,
   COMPOSITOR_VERSION,
+  type CursorOffPress,
   type DetailViolation,
   type FrameBundle,
   type LoweredZoom,
@@ -258,6 +259,9 @@ export interface Rendered {
   /** Zooms with no record, decided by the clock as before; see
    *  `cameraUnrecordedNotes`. */
   cameraUnrecorded: string[];
+  /** Presses the drawn pointer misses, or that were not checked; see
+   *  `cursorOffPressNotes`. Absent for stills, which are not checked. */
+  cursorOffPress?: CursorOffPress[];
   /** The size the file was rendered at: the target, or wider for a GIF
    *  with a budget. */
   rendered: { width: number; height: number; fps: number };
@@ -434,6 +438,9 @@ export async function renderToFiles(input: {
       wallpaperWarning: facts.wallpaperWarning,
       clampedRanges: facts.clampedRanges,
       cameraUnrecorded: facts.cameraUnrecorded,
+      ...(facts.cursorOffPress === undefined
+        ? {}
+        : { cursorOffPress: facts.cursorOffPress }),
       rendered: facts.rendered,
       ...(facts.gifBudget === undefined ? {} : { gifBudget: facts.gifBudget }),
       ...(facts.videoCap === undefined ? {} : { videoCap: facts.videoCap }),

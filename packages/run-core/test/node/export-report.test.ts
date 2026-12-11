@@ -11,6 +11,7 @@ import { proceduralBundle } from "../../../replay-engine/test/helpers/bundles";
 import {
   CLICK_NAME_MAX,
   cameraUnrecordedNotes,
+  cursorOffPressNotes,
   type ExportReport,
   exportVerdict,
   fileSize,
@@ -1046,6 +1047,62 @@ describe("a zoom with no recorded pan or return", () => {
     expect(report).toMatchObject({
       outcome: "saved",
       warnings: { detailViolations: [], cameraUnrecorded: notes },
+    });
+  });
+});
+
+// A press whose drawn pointer misses where it pressed, or that could not be
+// checked, in the copy the spec gives (camera-zones, "Copy"), and carried
+// in the saved report's warnings: the export is not refused.
+describe("a pointer off its press", () => {
+  const presses = [
+    { actionId: "a3", step: 3, press: "click", distancePx: 3, boundPx: 2 },
+    {
+      actionId: "a2",
+      step: 2,
+      press: "dragRelease",
+      distancePx: 2.5,
+      boundPx: 1.33,
+    },
+    {
+      actionId: "a5",
+      step: 5,
+      press: "click",
+      unchecked: "the run measured no box for its target",
+    },
+  ] as const;
+
+  it("says each press, its distance and the bound, or why it was not checked", () => {
+    expect(cursorOffPressNotes(presses)).toEqual([
+      "At step 3 the pointer is drawn 3 px from where the click landed (allowed 2).",
+      "At step 2 the pointer is drawn 2.5 px from where the drag let go (allowed 1.33).",
+      "At step 5 the pointer could not be checked against the click: the run measured no box for its target.",
+    ]);
+    expect(cursorOffPressNotes([])).toEqual([]);
+  });
+
+  // Red if `warningsOf` drops it: a pointer off its button would read as a
+  // clean export.
+  it("rides a saved export's warnings", () => {
+    const notes = cursorOffPressNotes(presses);
+    const report = reportForSave({
+      screens: NO_SCREENS,
+      fileType: "mp4",
+      takeId: "t1",
+      file: { ...FILE, ref: "t1:a.mp4", name: "a.mp4" },
+      saved: {
+        kind: "saved",
+        downloadId: null,
+        savedAs: "a.mp4",
+        path: "/x/a.mp4",
+      },
+      aspect: "16:9",
+      target: TARGET,
+      cursorOffPress: notes,
+    });
+    expect(report).toMatchObject({
+      outcome: "saved",
+      warnings: { cursorOffPress: notes },
     });
   });
 });

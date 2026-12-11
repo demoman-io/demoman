@@ -6,6 +6,7 @@
 import {
   blurWallpaper,
   type ClampedRange,
+  type CursorOffPress,
   composeForTarget,
   createGifSink,
   createImageFrameSource,
@@ -148,6 +149,10 @@ export interface RenderFacts {
   /** Zooms with no recorded pan or return, decided by the clock as before
    *  (`RenderResult.cameraUnrecorded`), by id. */
   cameraUnrecorded: string[];
+  /** Presses whose drawn pointer misses the press point, or that could not
+   *  be checked (`RenderResult.cursorOffPress`). Absent: stills, which are
+   *  not checked. */
+  cursorOffPress?: CursorOffPress[];
   /** The size the file was rendered at. The target, except for a GIF with
    *  a budget, which may render wider (`gifBudget`), and an MP4 with a
    *  cap, which may be the frame rate and frame of a later step
@@ -737,6 +742,7 @@ export async function renderOutput(input: {
       wallpaperWarning: wallpaperSaid,
       clampedRanges: result.clampedRanges,
       cameraUnrecorded: result.cameraUnrecorded,
+      cursorOffPress: result.cursorOffPress,
       rendered: { width: at.width, height: at.height, fps: at.fps },
       ...(budget === undefined
         ? {}

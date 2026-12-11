@@ -13,11 +13,18 @@ import { sceneWithZoomOnClick } from "../fixtures/scene";
 // The node lane has no canvas. `renderFrame` is stubbed so the test can read
 // the resolved plan the loop actually draws with; motion detection needs
 // pixels and is stubbed to find nothing, same as render-loop.test.ts.
-vi.mock("../../src/render/compose", () => ({
-  renderFrame: vi.fn(async () => undefined),
-  cssToOutput: vi.fn(),
-  cssRectToOutput: vi.fn(),
-}));
+vi.mock("../../src/render/compose", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../src/render/compose")>();
+  return {
+    renderFrame: vi.fn(async () => undefined),
+    cssToOutput: vi.fn(),
+    cssRectToOutput: vi.fn(),
+    // Pure geometry the render's pointer check reads (`cursorOffPress`).
+    frameImageRect: real.frameImageRect,
+    pointerAt: real.pointerAt,
+  };
+});
 vi.mock("../../src/render/motion-detect", () => ({
   detectKeyframeMotion: vi.fn(async () => []),
 }));

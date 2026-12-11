@@ -93,6 +93,47 @@ export function cssRectToOutput(
 }
 
 /**
+ * Where the whole frame image is drawn, in output pixels: the viewport
+ * through the camera, whatever the image's own pixel size. `renderFrame`
+ * draws the page here, and the anchor check (`plan/cursor-anchors.ts`)
+ * places each press point on the page by it.
+ */
+export function frameImageRect(
+  camera: Camera,
+  frameRect: Rect,
+  viewport: { width: number; height: number },
+): Rect {
+  return cssRectToOutput(
+    { x: 0, y: 0, ...viewport },
+    camera,
+    frameRect,
+    viewport,
+  );
+}
+
+/**
+ * The pointer `renderFrame` draws at `outputTimeMs`: the sample it reads,
+ * in CSS px, and its hotspot in output pixels. Shared with the anchor check
+ * (`plan/cursor-anchors.ts`), so the check measures the pointer the video
+ * draws. Null when the take has no pointer positions at all.
+ */
+export function pointerAt(
+  resolved: Pick<ResolvedPlan, "cursor" | "timeline">,
+  camera: Camera,
+  frameRect: Rect,
+  viewport: { width: number; height: number },
+  outputTimeMs: number,
+): { css: Vec; at: Vec } | null {
+  const css = sampleCursor(
+    resolved.cursor,
+    toSourceMs(resolved.timeline, outputTimeMs),
+  );
+  return css === null
+    ? null
+    : { css, at: cssToOutput(css, camera, frameRect, viewport) };
+}
+
+/**
  * Where the pointer was across one frame's exposure, oldest first, in CSS
  * viewport coordinates. Empty is the ordinary answer: a blur of zero and a
  * frame earlier than the take's first sample both produce it.
@@ -242,17 +283,17 @@ export async function renderFrame(args: {
   // Draw the whole frame image through the camera transform. The source may
   // be a DPR-3 keyframe or a surface-capped motion frame; scaling from the
   // frame's own pixel dimensions makes the upscale automatic and invisible.
-  const topLeft = cssToOutput({ x: 0, y: 0 }, camera, frameRect, viewport);
+  const pageRect = frameImageRect(camera, frameRect, viewport);
   const k = base * camera.scale;
   stage("frame", () => {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(
       frame.image,
-      topLeft.x,
-      topLeft.y,
-      viewport.width * k,
-      viewport.height * k,
+      pageRect.x,
+      pageRect.y,
+      pageRect.width,
+      pageRect.height,
     );
   });
 
@@ -278,12 +319,6 @@ export async function renderFrame(args: {
   const cards = resolved.dialogCards.filter(showing);
   const selects = resolved.selectCards.filter(showing);
   if (cards.length + selects.length > 0) {
-    const pageRect = cssRectToOutput(
-      { x: 0, y: 0, ...viewport },
-      camera,
-      frameRect,
-      viewport,
-    );
     stage("dialogs", () => {
       for (const c of cards) {
         drawDialogCard(
@@ -338,10 +373,11 @@ export async function renderFrame(args: {
   const look = resolved.cursorLook;
   // A touch take has no pointer between taps (spec 2026-10-10 §5): its
   // fingertips are drawn below, and only at the taps.
-  const cursorCss =
+  const pointer =
     look.hidden || resolved.touch
       ? null
-      : sampleCursor(resolved.cursor, sourceMs);
+      : pointerAt(resolved, camera, frameRect, viewport, outputTimeMs);
+  const cursorCss = pointer?.css ?? null;
 
   // With its hotspot on the page, the pointer is not clipped to the window:
   // an arrow, trail or pulse at the page's edge hangs over the background,
@@ -361,8 +397,8 @@ export async function renderFrame(args: {
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-  if (cursorCss) {
-    const at = cssToOutput(cursorCss, camera, frameRect, viewport);
+  if (pointer) {
+    const { at } = pointer;
     // Cursor and pulse are part of the scene the camera zooms: they scale
     // with output resolution and with the camera, so the pointer grows with
     // the page under it. The author's own multiplier

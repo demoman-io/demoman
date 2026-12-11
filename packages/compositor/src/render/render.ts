@@ -1,6 +1,7 @@
 import type { SceneDocument } from "@demoman/scene-schema";
 import type { FrameBundle, MarkerEntry } from "../bundle.js";
 import { type CameraKey, sampleCamera } from "../plan/camera.js";
+import { type CursorOffPress, cursorOffPress } from "../plan/cursor-anchors.js";
 import { type Screens, screenMoments } from "../plan/moments.js";
 import type { ClampedRange } from "../plan/ranges.js";
 import type { LoweredZoom } from "../plan/resolve.js";
@@ -42,6 +43,10 @@ export interface RenderResult {
   /** Zooms of a stamped take with no recorded pan or return, decided by
    *  the clock as before (`ResolvedPlan.cameraUnrecorded`), by id. */
   cameraUnrecorded: string[];
+  /** Presses whose drawn pointer misses the press point by more than the
+   *  bound, or that could not be checked (`cursorOffPress`). The check
+   *  changes no frame. No scene, no presses: empty. */
+  cursorOffPress: CursorOffPress[];
   /** The still screens this render stops on (`screenMoments`), decided
    *  from the composition it walked. No scene, no steps: none. */
   screens: Screens;
@@ -231,6 +236,16 @@ export async function renderScene(args: {
     loweredZooms: composed.loweredZooms,
     clampedRanges: composed.clampedRanges,
     cameraUnrecorded: composed.cameraUnrecorded,
+    cursorOffPress:
+      scene === undefined
+        ? []
+        : cursorOffPress({
+            resolved: composed,
+            presentation,
+            target,
+            scene,
+            bundle,
+          }),
     screens,
     deepestScale: composed.cameraKeys.reduce((m, k) => Math.max(m, k.scale), 1),
   };

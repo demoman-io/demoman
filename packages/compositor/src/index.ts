@@ -67,6 +67,13 @@ export {
   segmentDurationMs,
 } from "./plan/cursor.js";
 export {
+  ANCHOR_PX_AT_1920,
+  anchorPx,
+  type CursorOffPress,
+  cursorOffPress,
+  type PressKind,
+} from "./plan/cursor-anchors.js";
+export {
   DIALOG_BEAT_MS,
   DIALOG_PRESS_MS,
   type PlannedDialogHold,

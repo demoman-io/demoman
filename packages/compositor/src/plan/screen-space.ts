@@ -30,6 +30,17 @@ const point = (p: Point, t: ViewportTransform): Point => ({
   y: (p.y - t.offsetY) * t.scale,
 });
 
+/** A page point (layout px) on the screen the frames show, by the record
+ *  in force at `sourceTimeMs`; unchanged with no record. */
+export function pointInScreenSpace(
+  p: Point,
+  transforms: readonly ViewportTransform[],
+  sourceTimeMs: number,
+): Point {
+  const t = transformAt(transforms, sourceTimeMs);
+  return t === null ? p : point(p, t);
+}
+
 const rect = <R extends Rect>(r: R, t: ViewportTransform): R => ({
   ...r,
   ...point(r, t),

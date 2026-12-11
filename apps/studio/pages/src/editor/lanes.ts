@@ -1,6 +1,8 @@
 import {
+  cursorOffPress,
   type FrameBundle,
   motionTimings,
+  type Presentation,
   type Rect,
   type ResolvedPlan,
   type TimeSpan,
@@ -8,6 +10,7 @@ import {
 } from "@demoman/compositor";
 import {
   cameraUnrecordedNotes,
+  cursorOffPressNotes,
   zoomDefaultMs,
   zoomSkippedNote,
 } from "@demoman/run-core";
@@ -213,6 +216,14 @@ export interface LaneModelArgs {
   /** The platform's re-film line (`nav.rerun`): every notice below that
    *  advises filming the take again says it whole (ruling R18). */
   rerunLine: string;
+  /** What the pointer check needs beside `resolved` (`cursorOffPress`):
+   *  the composition's presentation and target, and the file's width,
+   *  which its distances are said at. Absent: no pointer notes. */
+  pointerCheck?: {
+    presentation: Presentation;
+    target: { width: number; height: number };
+    saidAtWidth: number;
+  } | null;
 }
 
 /**
@@ -336,6 +347,15 @@ export function buildLaneModel(args: LaneModelArgs): LaneModel {
   notices.push(
     ...cameraUnrecordedNotes(scene, resolved?.cameraUnrecorded ?? []),
   );
+  // A press whose drawn pointer misses where it pressed, or that could not
+  // be checked: said here as the export says it.
+  if (resolved !== null && bundle !== null && args.pointerCheck) {
+    notices.push(
+      ...cursorOffPressNotes(
+        cursorOffPress({ resolved, scene, bundle, ...args.pointerCheck }),
+      ),
+    );
+  }
 
   const segmentOf = new Map(
     (resolved?.cameraSegments ?? []).map((s) => [s.id, s] as const),

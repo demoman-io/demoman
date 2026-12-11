@@ -11,6 +11,7 @@ import {
 import {
   cameraUnrecordedNotes,
   contentTypeFor,
+  cursorOffPressNotes,
   DEFAULT_EXPORT_QUALITY,
   type ExportAnswer,
   type ExportQuality,
@@ -778,6 +779,11 @@ async function exportLeased(a: {
     // A stamped take's zoom with no record, decided by the clock as before:
     // said, since the take should have recorded it.
     cameraUnrecorded: cameraUnrecordedNotes(scene, rendered.cameraUnrecorded),
+    // A press whose drawn pointer misses where it pressed, or that could
+    // not be checked: said, and the file is kept (the check moves nothing).
+    ...(rendered.cursorOffPress === undefined
+      ? {}
+      : { cursorOffPress: cursorOffPressNotes(rendered.cursorOffPress) }),
     // What reading the take took away from it (schema 12: text overlays),
     // or may have moved (schema 13: a mask drawn before 0.7.3).
     migration: notes,

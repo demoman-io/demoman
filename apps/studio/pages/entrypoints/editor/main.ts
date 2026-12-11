@@ -2564,6 +2564,16 @@ function render(snapshot: SessionSnapshot): void {
     resolved,
     hoverReport: snapshot.hoverReport,
     rerunLine: runsRouteOf(snapshot).rerun,
+    // The preview's own composition, its distances said at the file's
+    // width: the pointer is drawn as the export draws it.
+    pointerCheck:
+      presentation === null
+        ? null
+        : {
+            presentation,
+            target,
+            saidAtWidth: deliverable(snapshot.bundle).width,
+          },
   });
   // Read by the scrubber's `draw`, which has no render pass of its own to
   // build one from.

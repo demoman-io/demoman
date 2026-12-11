@@ -1,5 +1,7 @@
 import {
   CAMERA_DEFAULTS,
+  composeForTarget,
+  LANDSCAPE_1080P,
   planScene,
   resolvePlan,
   toOutputMs,
@@ -361,6 +363,63 @@ describe("a zoom a cover crop narrowed", () => {
 // is a bug: `resolvePlan` records every missing one before it draws, so
 // only a draw that skipped that reaches here. Said under the timeline,
 // naming the step. Red if the lane drops `cameraUnrecorded`.
+// A press whose drawn pointer misses where it pressed is said under the
+// timeline as the export says it (`cursorOffPress`). The procedural
+// bundle's checkout click is given a rect; a pointer held at (640, 400) is
+// far from its centre (1060, 642), and one held on it is not.
+describe("a pointer drawn off its press", () => {
+  const said =
+    /^At step 3 the pointer is drawn [\d.]+ px from where the click landed \(allowed 2\)\.$/;
+  const notices = (at: { x: number; y: number }, check = true) => {
+    const base = readonlyScene();
+    const scene = {
+      ...base,
+      actions: base.actions.map((a) =>
+        a.id === "act-3"
+          ? { ...a, rect: { x: 980, y: 620, width: 160, height: 44 } }
+          : a,
+      ),
+    };
+    const bundle = proceduralBundle({
+      cursorSamples: [{ sourceTimeMs: 0, ...at }],
+    });
+    expect(scene.actions[2]?.kind).toBe("click"); // premise: step 3 clicks
+    const composed = composeForTarget({
+      plan: planScene(scene),
+      bundle,
+      scene,
+      target: LANDSCAPE_1080P,
+    });
+    const view = buildTimelineView({
+      scene,
+      bundle,
+      resolved: composed.resolved,
+    });
+    return buildLaneModel({
+      rerunLine: "re-film it",
+      scene,
+      view,
+      bundle,
+      resolved: composed.resolved,
+      hoverReport: null,
+      pointerCheck: check
+        ? {
+            presentation: composed.presentation,
+            target: LANDSCAPE_1080P,
+            saidAtWidth: LANDSCAPE_1080P.width,
+          }
+        : null,
+    }).notices.filter((n) => said.test(n));
+  };
+
+  it("is said in the notices, naming the step", () => {
+    expect(notices({ x: 640, y: 400 })).toHaveLength(1);
+    expect(notices({ x: 1060, y: 642 })).toEqual([]);
+    // Without the composition to check against, nothing is said.
+    expect(notices({ x: 640, y: 400 }, false)).toEqual([]);
+  });
+});
+
 describe("a zoom with no recorded pan or return", () => {
   const scene = {
     ...readonlyScene(),
