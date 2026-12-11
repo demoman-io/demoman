@@ -162,6 +162,35 @@ describe("the receipt", () => {
     expect(back.receipt.screens).not.toHaveProperty("frameRate");
   });
 
+  // Red if the receipt drops the camera record, or its `banded` mark: a
+  // refresh would have no earlier side to keep.
+  it("keeps the camera's sides through a round trip, and an older receipt reads back without", () => {
+    const camera = {
+      cameraRules: "zones" as const,
+      zooms: [
+        { step: 0, arrives: "return" as const },
+        { step: 2, arrives: "pan" as const, banded: true as const },
+      ],
+    };
+    const text = serializeReceipt({ ...receipt, camera });
+    // Premise: the written text carries the record, banded mark and all.
+    expect(JSON.parse(text).camera.zooms[1].banded).toBe(true);
+    expect(parseReceipt(text, "r.json")).toEqual({
+      ok: true,
+      receipt: { ...receipt, camera },
+    });
+    const plain = parseReceipt(serializeReceipt(receipt), "r.json");
+    if (!plain.ok) throw new Error(plain.detail);
+    expect(plain.receipt).not.toHaveProperty("camera");
+    expect(
+      refusal(
+        withChange({
+          camera: { ...camera, zooms: [{ step: 0, arrives: "whip" }] },
+        }),
+      ),
+    ).toContain('camera.zooms[0].arrives must be "hold", "pan" or "return"');
+  });
+
   it("keeps a real-time clock through a round trip", () => {
     const real = { ...receipt, screens: { ...receipt.screens, clock: "real" } };
     const text = serializeReceipt(real as never);

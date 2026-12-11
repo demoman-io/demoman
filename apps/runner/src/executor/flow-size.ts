@@ -1,5 +1,10 @@
 import { cameraRulesOf, type FrameBundle } from "@demoman/compositor";
-import type { EarlierTake } from "@demoman/run-core";
+import {
+  type EarlierTake,
+  type KeptReceipt,
+  type ReceiptCamera,
+  scriptDigest,
+} from "@demoman/run-core";
 import type { DemoScript } from "@demoman/scene-schema";
 import { messageOf } from "../report.js";
 import { findKept } from "./kept-flows.js";
@@ -114,15 +119,17 @@ export async function flowScaleOf(
 /**
  * The flow's last take as its camera recorded it (`EarlierTake`), read for
  * the zone rule's band (`createRoomPolicy`) and for saying the rules that
- * frame the camera changed: the one reader of it. The take is the flow's
- * latest (`latestOf`), the one a re-record builds from, and its zooms are
- * placed on script steps through its `script.json` and checked against this
- * run's script as a re-record's merge reads them (`mergeSkeleton`).
+ * frame the camera changed: the one reader of it.
+ *
+ * From the repo's receipt when the caller hands one (refresh, which records
+ * into a library of its own: the receipt says what the committed video
+ * shows, `camera`), its script the same when the receipt's `scriptDigest`
+ * is this script's. Otherwise from the flow's latest take (`latestOf`), the
+ * one a re-record builds from (`takeCameraOf`), its script the same when
+ * its steps are.
  *
  * `none` only with no earlier take: a first recording. Every other gap is
- * `unread`, with why: a refresh, which records into a library of its own,
- * finds none of the flow's takes in it, so it says so rather than call its
- * recording a first.
+ * `unread`, with why.
  */
 export async function flowTakeOf(
   store: VideoStore,
@@ -130,53 +137,97 @@ export async function flowTakeOf(
   video: VideoRecord,
   script: DemoScript,
   known?: Promise<LatestVideo>,
+  /** Refresh's: the receipt beside the committed files (null: there is
+   *  none), and its path, for the words. */
+  receipt?: { receipt: KeptReceipt | null; at: string },
 ): Promise<EarlierTake> {
+  if (receipt !== undefined) {
+    const r = receipt.receipt;
+    if (r === null) return { unread: `${receipt.at} is missing` };
+    if (r.camera === undefined)
+      return {
+        unread: `${receipt.at} keeps no record of the camera's sides (it was written before receipts kept them, or its video's could not be read)`,
+      };
+    return {
+      cameraRules: r.camera.cameraRules,
+      sameScript:
+        r.scriptDigest === undefined || r.scriptDigest === scriptDigest(script),
+      zooms: zoomsBy(r.camera),
+    };
+  }
   try {
     const latest = await (known ?? latestOf(store, video));
     if (latest === undefined) {
       return video.kept === undefined
         ? { none: true }
         : {
-            unread: `this library holds none of the flow's videos (the repo keeps it in ${video.kept.file}, without its camera's records)`,
+            unread: `this library holds none of the flow's videos (the repo keeps it in ${video.kept.file})`,
           };
     }
-    const id = latest.takeId;
-    const scene = await library.getScene(id);
-    if (scene === null) return { unread: `video ${id} is missing` };
-    const read = await library.getSkeleton(id);
-    if (read.kind !== "ok") {
-      return {
-        unread:
-          read.kind === "none"
-            ? `video ${id} keeps no script.json, which places its zooms on script steps`
-            : read.error,
-      };
-    }
-    const { steps } = read.skeleton;
+    const read = await takeCameraOf(library, latest.takeId);
+    if ("unread" in read) return read;
     // shortcut: the same verbs and pauses step for step read as the same
     // script, though a step may aim at another target; the band only picks
     // between two sides both near the line. Compare targets if that matters.
     const sameScript =
-      steps.length === script.steps.length &&
-      steps.every((s, i) => s.do === script.steps[i]?.do);
-    const stepOf = new Map(
-      steps.flatMap((s, i) =>
-        "actionId" in s && s.actionId !== null ? [[s.actionId, i]] : [],
-      ),
-    );
-    const zooms = new Map<
-      number,
-      { arrives?: "hold" | "pan" | "return"; banded?: true }
-    >();
-    for (const c of scene.camera) {
-      const i = stepOf.get(c.marker.actionId);
-      if (c.kind !== "zoom" || i === undefined) continue;
-      zooms.set(i, {
-        ...(c.arrives === undefined ? {} : { arrives: c.arrives }),
-        ...(c.banded === undefined ? {} : { banded: c.banded }),
-      });
-    }
+      read.steps.length === script.steps.length &&
+      read.steps.every((verb, i) => verb === script.steps[i]?.do);
     return {
+      cameraRules: read.camera.cameraRules,
+      sameScript,
+      zooms: zoomsBy(read.camera),
+    };
+  } catch (error) {
+    return {
+      unread: `the flow's latest video could not be read (${messageOf(error)})`,
+    };
+  }
+}
+
+const zoomsBy = (camera: ReceiptCamera) =>
+  new Map(camera.zooms.map(({ step, ...side }) => [step, side] as const));
+
+/**
+ * A take's camera as a receipt keeps it (`ReceiptCamera`): the rules that
+ * made its records (`cameraRulesOf`) and each zoom's side by script step,
+ * placed through its `script.json` as a re-record's merge reads it; with
+ * the script's verbs, step by step. Or why it cannot be read.
+ */
+export async function takeCameraOf(
+  library: Library,
+  id: string,
+): Promise<{ camera: ReceiptCamera; steps: string[] } | { unread: string }> {
+  const scene = await library.getScene(id);
+  if (scene === null) return { unread: `video ${id} is missing` };
+  const read = await library.getSkeleton(id);
+  if (read.kind !== "ok") {
+    return {
+      unread:
+        read.kind === "none"
+          ? `video ${id} keeps no script.json, which places its zooms on script steps`
+          : read.error,
+    };
+  }
+  const { steps } = read.skeleton;
+  const stepOf = new Map(
+    steps.flatMap((s, i) =>
+      "actionId" in s && s.actionId !== null ? [[s.actionId, i]] : [],
+    ),
+  );
+  const zooms: ReceiptCamera["zooms"] = [];
+  for (const c of scene.camera) {
+    const step = stepOf.get(c.marker.actionId);
+    // A zoom with no side recorded has none to remember.
+    if (c.kind !== "zoom" || step === undefined || c.arrives === undefined)
+      continue;
+    zooms.push({
+      step,
+      arrives: c.arrives,
+      ...(c.banded === undefined ? {} : { banded: c.banded }),
+    });
+  }
+  return {
+    camera: {
       // The bundle says only whether an unstamped take was held.
       cameraRules: cameraRulesOf(
         scene,
@@ -184,14 +235,10 @@ export async function flowTakeOf(
           ? await library.frameStore(id).getBundle(id)
           : null,
       ),
-      sameScript,
       zooms,
-    };
-  } catch (error) {
-    return {
-      unread: `the flow's latest video could not be read (${messageOf(error)})`,
-    };
-  }
+    },
+    steps: steps.map((s) => s.do),
+  };
 }
 
 /**

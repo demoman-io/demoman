@@ -36,7 +36,51 @@ export type KeptReceipt = {
   /** The instant the video was recorded at, when the repo pinned one
    *  (`now` in app.json); absent when it was not pinned. */
   pinnedNow?: string;
+  /** What the delivered video's camera recorded: the rules that made its
+   *  zoom records, and each zoom's side by script step (0-based, pauses
+   *  counted), which refresh's zone band reads as the flow's last take.
+   *  Absent from a receipt written before it was kept. An optional field,
+   *  not a version: an older build's parser ignores it, where a new version
+   *  would make it refuse the receipt. */
+  camera?: ReceiptCamera;
 };
+
+export type ReceiptCamera = {
+  cameraRules: "clock" | "beats" | "zones";
+  zooms: { step: number; arrives: "hold" | "pan" | "return"; banded?: true }[];
+};
+
+/** The one check of a receipt's camera record. */
+function parseCamera(c: unknown): ReceiptCamera | string {
+  if (!isObj(c)) return "camera is not an object";
+  const { cameraRules } = c;
+  if (
+    cameraRules !== "clock" &&
+    cameraRules !== "beats" &&
+    cameraRules !== "zones"
+  )
+    return 'camera.cameraRules must be "clock", "beats" or "zones"';
+  if (!Array.isArray(c.zooms)) return "camera.zooms must be a list";
+  const zooms: ReceiptCamera["zooms"] = [];
+  for (const [i, z] of c.zooms.entries()) {
+    const at = `camera.zooms[${i}]`;
+    if (!isObj(z)) return `${at} is not an object`;
+    if (!Number.isInteger(z.step) || (z.step as number) < 0)
+      return `${at}.step must be a whole step number`;
+    if (zooms.some((o) => o.step === z.step))
+      return `${at}.step ${z.step} is named by an earlier zoom`;
+    if (z.arrives !== "hold" && z.arrives !== "pan" && z.arrives !== "return")
+      return `${at}.arrives must be "hold", "pan" or "return"`;
+    if (z.banded !== undefined && z.banded !== true)
+      return `${at}.banded must be true when present`;
+    zooms.push({
+      step: z.step as number,
+      arrives: z.arrives,
+      ...(z.banded === true ? { banded: true as const } : {}),
+    });
+  }
+  return { cameraRules, zooms };
+}
 
 /** The folder a receipt's screen images live in, beside it: `order.json`
  *  names `order.screens`. */
@@ -172,6 +216,8 @@ export function parseReceipt(text: string, file: string): Parsed {
     (typeof pinned !== "string" || !isInstant(pinned))
   )
     return bad("pinnedNow must be an ISO 8601 instant with a zone");
+  const camera = raw.camera === undefined ? undefined : parseCamera(raw.camera);
+  if (typeof camera === "string") return bad(camera);
   return {
     ok: true,
     receipt: {
@@ -185,6 +231,7 @@ export function parseReceipt(text: string, file: string): Parsed {
       screensDir,
       ...(digest === undefined ? {} : { scriptDigest: digest }),
       ...(pinned === undefined ? {} : { pinnedNow: pinned }),
+      ...(camera === undefined ? {} : { camera }),
     },
   };
 }
@@ -205,6 +252,7 @@ export function serializeReceipt(r: KeptReceipt): string {
     recordedRevision: r.recordedRevision,
     ...(r.scriptDigest === undefined ? {} : { scriptDigest: r.scriptDigest }),
     ...(r.pinnedNow === undefined ? {} : { pinnedNow: r.pinnedNow }),
+    ...(r.camera === undefined ? {} : { camera: r.camera }),
     screensDir: r.screensDir,
     // `unsettled` and `look` only when recorded.
     screens: {

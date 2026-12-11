@@ -1,8 +1,16 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FLOWS_DIR, type KeptVideo, serializeKept } from "@demoman/run-core";
+import {
+  createRoomPolicy,
+  FLOWS_DIR,
+  type KeptReceipt,
+  type KeptVideo,
+  scriptDigest,
+  serializeKept,
+} from "@demoman/run-core";
 import type { DemoScript } from "@demoman/scene-schema";
+import { MOTION_DEFAULTS } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import {
   flowRegionOf,
@@ -351,5 +359,102 @@ describe("flowTakeOf", () => {
     expect(
       await flowTakeOf(missing.store, missing.library, video, script),
     ).toEqual({ unread: "video t is missing" });
+  });
+
+  // Refresh records into a library of its own: the repo's receipt is the
+  // flow's last take. The pair is the band's own case: the first click in
+  // the middle, the second 0.76 windows right of it, past the 0.75 reach
+  // and inside its band, so the rule pulls back and a recorded pan is kept.
+  describe("on refresh, from the receipt", () => {
+    const receipt = (camera?: KeptReceipt["camera"]) =>
+      ({
+        scriptDigest: scriptDigest(script),
+        ...(camera === undefined ? {} : { camera }),
+      }) as KeptReceipt;
+    const panned = {
+      cameraRules: "zones" as const,
+      zooms: [
+        { step: 0, arrives: "return" as const },
+        { step: 2, arrives: "pan" as const, banded: true as const },
+      ],
+    };
+    const at = ".demoman/receipts/flow.json";
+    /** The second click's side, and what the band says of it. */
+    const ask = async (r: KeptReceipt | null) => {
+      const { store, library } = flow([], {});
+      const earlier = await flowTakeOf(
+        store,
+        library,
+        video,
+        script,
+        undefined,
+        {
+          receipt: r,
+          at,
+        },
+      );
+      const steps = new Map([
+        ["a0", 0],
+        ["a2", 2],
+      ]);
+      const policy = createRoomPolicy(
+        { width: 1280, height: 800 },
+        MOTION_DEFAULTS,
+        undefined,
+        undefined,
+        { earlier, stepOf: (id) => steps.get(id) },
+      );
+      const sides: string[] = [];
+      for (const [id, cx, ms, heldUntilMs] of [
+        ["a0", 640, 1000, null],
+        ["a2", 1180, 2200, 650],
+      ] as const) {
+        expect(
+          policy.zooms({
+            actionId: id,
+            anchorId: `n-${id}`,
+            rect: { x: cx - 50, y: 380, width: 100, height: 40 },
+            unwaitedMs: ms,
+            scale: 1,
+          }),
+        ).toBe(true);
+        sides.push(policy.arrives({ heldUntilMs, clickMs: ms }));
+      }
+      return { earlier, sides, band: policy.banded?.get("a2") };
+    };
+
+    // Red if refresh's receipt is not read as the earlier take (the control:
+    // without it the rule pulls back).
+    it("takes the side the committed video recorded", async () => {
+      const read = await ask(receipt(panned));
+      expect(read.earlier).toMatchObject({
+        cameraRules: "zones",
+        sameScript: true,
+      });
+      expect(read.sides).toEqual(["return", "pan"]);
+      expect(read.band).toEqual({ line: "reach" });
+    });
+
+    // Premise of the case above: with no side to keep, the rule pulls back.
+    it("pulls back where another script's receipt recorded a pan", async () => {
+      const other = { ...receipt(panned), scriptDigest: "other" };
+      const read = await ask(other);
+      expect(read.sides).toEqual(["return", "return"]);
+      expect(read.band).toEqual({ line: "reach" });
+    });
+
+    // Report before you forgive: a receipt from before the record, or none,
+    // is no earlier take to read, said in words of its own.
+    it("says why when the receipt keeps no camera record, or is missing", async () => {
+      const older = await ask(receipt());
+      expect(older.sides).toEqual(["return", "return"]);
+      expect(older.band).toEqual({
+        line: "reach",
+        untold: {
+          unread: `${at} keeps no record of the camera's sides (it was written before receipts kept them, or its video's could not be read)`,
+        },
+      });
+      expect((await ask(null)).earlier).toEqual({ unread: `${at} is missing` });
+    });
   });
 });

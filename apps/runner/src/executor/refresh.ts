@@ -48,6 +48,7 @@ import type { ResetOutcome } from "./app-start.js";
 import { codeClause, codeSpanText, prLine } from "./attach.js";
 import type { BrowserSession } from "./browser.js";
 import type { ScreensAnswer } from "./export.js";
+import { takeCameraOf } from "./flow-size.js";
 import {
   filmedAtOf,
   filmedCodeIn,
@@ -854,6 +855,9 @@ type Filmed = {
   /** The stored report's dates on its last screen (not served); [] when
    *  none or the report is not had. */
   datesOnScreen: string[];
+  /** The take's camera as its receipt keeps it, read while its library is
+   *  still there; or why it cannot be read. */
+  camera: Awaited<ReturnType<typeof takeCameraOf>>;
   /** Wall-clock per stage, said once the video is delivered. */
   times: StageTimes;
 };
@@ -900,6 +904,8 @@ async function filmOne(
       ...(deps.pinnedNow === undefined ? {} : { pinnedNow: deps.pinnedNow }),
       // Refresh is the one reader of the last screen's dates.
       readDates: true,
+      // What the committed video's camera recorded, for the zone band.
+      earlierReceipt: { receipt: job.previous, at: job.receiptFile },
     });
     const answered: Record<string, unknown> = out.ok
       ? (out.value as Record<string, unknown>)
@@ -939,6 +945,7 @@ async function filmOne(
           not: `video ${takeId}'s run report ${"missing" in read ? "is missing" : `could not be read (${read.unreadable})`}`,
         };
   if ("not" in stored) deps.log(`refresh: "${kept.name}": ${stored.not}`);
+  const camera = await takeCameraOf(createLibrary(home), takeId);
   // Not served, so from the stored report; lost with it, and said above.
   const datesOnScreen =
     "value" in read ? ((read.value as RunReport).datesOnScreen ?? []) : [];
@@ -1033,6 +1040,7 @@ async function filmOne(
     said,
     stored,
     datesOnScreen,
+    camera,
     times,
   });
   // A receipt with no settled screen is one no later refresh can compare,
@@ -1142,6 +1150,7 @@ async function deliverOne(
     said,
     stored,
     datesOnScreen,
+    camera,
     times,
   }: Filmed,
   deps: RefreshDeps,
@@ -1244,6 +1253,13 @@ async function deliverOne(
       const temp = await placeFolder(join(to, screensAt), shots.dir, deps.log);
       deps.log(`refresh: renamed ${relative(to, temp)} over ${screensAt}`);
       written.push(screensAt);
+      // The video's camera, for the next refresh's zone band; one that
+      // cannot be read leaves the receipt without it, said here and by the
+      // refresh that finds it missing.
+      if ("unread" in camera)
+        deps.log(
+          `refresh: ${receiptFile} keeps no camera record, so the next refresh decides the camera's band afresh: ${camera.unread}`,
+        );
       // Last: the receipt says what the committed video now shows.
       await put(
         receiptFile,
@@ -1263,6 +1279,7 @@ async function deliverOne(
           screensDir,
           // The committed files now show this script, whichever take made them.
           scriptDigest: scriptDigest(kept.script),
+          ...("unread" in camera ? {} : { camera: camera.camera }),
         }),
       );
     }

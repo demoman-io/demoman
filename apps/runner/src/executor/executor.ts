@@ -1141,7 +1141,18 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       const earlierTake =
         into === null
           ? undefined
-          : await flowTakeOf(videos, library, into, script, latest);
+          : await flowTakeOf(
+              videos,
+              library,
+              into,
+              script,
+              latest,
+              // Refresh's own run only, never an MCP argument: the receipt
+              // beside the committed files, which its library has no take of.
+              args.earlierReceipt as
+                | Parameters<typeof flowTakeOf>[5]
+                | undefined,
+            );
       if (earlierTake !== undefined && "unread" in earlierTake && into)
         log(
           `flow "${into.name}": the camera's band has no earlier video to read: ${earlierTake.unread}`,

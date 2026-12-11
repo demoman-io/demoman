@@ -381,6 +381,34 @@ describe("a refresh against the receipt", () => {
     expect(compared).toEqual([{ committed: OLD, fresh: NEW }]);
   });
 
+  // The band's memory on refresh: the run is handed the committed
+  // receipt, and a take whose camera cannot be read is written without a
+  // record and said. Red if refresh stops handing it on, or writes the
+  // receipt silently without one.
+  it("hands the run its receipt, and says when the new one keeps no camera record", async () => {
+    await writeV2();
+    same = false;
+    const v = await one();
+    expect(v.outcome, JSON.stringify(v)).toBe("changed");
+    const handed = runs[0]?.earlierReceipt as
+      | { receipt: KeptReceipt | null; at: string }
+      | undefined;
+    expect(handed?.at).toBe(RECEIPT);
+    expect(handed?.receipt?.video).toBe(receipt().video);
+    const r = parseReceipt(
+      await readFile(join(repo, RECEIPT), "utf8"),
+      RECEIPT,
+    );
+    if (!r.ok) throw new Error(r.detail);
+    // Premise: the fake take has no scene.json to read a camera from.
+    expect(r.receipt).not.toHaveProperty("camera");
+    expect(logged).toContainEqual(
+      expect.stringMatching(
+        /keeps no camera record, so the next refresh decides the camera's band afresh: video t-new/,
+      ),
+    );
+  });
+
   it("films the kept flow by its id", async () => {
     await writeV2();
     await one();
