@@ -12,7 +12,7 @@ below is the same format your agent passes to the `run` tool.
 
 | Field | Description |
 | --- | --- |
-| `keptVersion` | The file format, `2` |
+| `keptVersion` | The file format: `2`, or `3` when an output has reduced motion |
 | `flow` | The flow's id, shared by every clone of the repo |
 | `name` | The flow's name, and the file's |
 | `script` | What a run plays: the [script fields](#script-fields) below |
@@ -21,7 +21,7 @@ below is the same format your agent passes to the `run` tool.
 | `logo` | A logo's path in the repo (`.demoman/flows/logos/`), or `null` |
 | `wallpaper` | An uploaded background image's path in the repo, or `null` for a built-in one or a colour |
 | `deliver` | `commit` (exports are committed) or `files` (exports go to refresh's `--out-dir`) |
-| `outputs` | The exports a refresh writes: each `{ path, fileType, aspect, quality }`. A path is in the repo for `commit`, a plain file name for `files` |
+| `outputs` | The exports a refresh writes: each `{ path, fileType, aspect, quality }`, with `motion: "reduced"` on an export whose camera cuts instead of moving. A path is in the repo for `commit`, a plain file name for `files` |
 | `report` | Where to write the run report, or `null` |
 
 ## Targets

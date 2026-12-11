@@ -170,6 +170,7 @@ export async function exportTake(
       | "invalidFileType"
       | "invalidStillsOptions"
       | "invalidQuality"
+      | "invalidMotion"
       | "invalidMaxMB"
       | "versionExpired",
     detail: string,
@@ -227,8 +228,16 @@ export async function exportTake(
       `export's motion is "full" or "reduced", not ${JSON.stringify(args.motion)}`,
     );
   }
-  // Stills have no motion to reduce.
-  const reduced = args.motion === "reduced" && asked !== "stills";
+  // Refused, as the Studio's route refuses it and as a quality on a GIF is
+  // refused: a stills folder saved without a word would read as the
+  // reduced export that was asked for.
+  if (args.motion === "reduced" && asked === "stills") {
+    return refused(
+      "invalidMotion",
+      'stills have no motion to reduce — ask for an mp4 or a gif with motion "reduced", or for stills without it',
+    );
+  }
+  const reduced = args.motion === "reduced";
   const maxBytes = maxBytesOf(args.maxMB, asked);
   if (maxBytes !== null && typeof maxBytes === "object") {
     return refused("invalidMaxMB", maxBytes.refusal);

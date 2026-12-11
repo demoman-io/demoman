@@ -223,6 +223,8 @@ export type ExportRefusal =
   | "invalidFileType"
   | "invalidStillsOptions"
   | "invalidQuality"
+  /** Motion was asked of stills, which have no motion to reduce. */
+  | "invalidMotion"
   | "invalidMaxMB"
   | "fileTypeUnsupported"
   /** The take's frames expired (local video library §5): re-record it. */

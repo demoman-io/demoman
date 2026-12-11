@@ -238,6 +238,10 @@ export const MOVES: Readonly<Record<string, string>> = {
     "invalidMaxMB",
   ),
   ...move(
+    '`motion: "reduced"` was given for stills, which have no motion. Drop it, or ask for an MP4 or a GIF.',
+    "invalidMotion",
+  ),
+  ...move(
     "No video id was given, or it has no frames to render. Pass the `videoId` a run answered.",
     "noVideoId",
     "noFrames",

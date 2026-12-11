@@ -52,14 +52,35 @@ describe("sampleCamera's cut", () => {
       t,
       at: sampleCamera(keys, t),
     }));
-  const isKey = (at: { center: { x: number }; scale: number }, k: CameraKey) =>
-    at.scale === k.scale && at.center.x === k.center.x;
+  const isKey = (
+    at: { center: { x: number; y: number }; scale: number },
+    k: CameraKey,
+  ) =>
+    at.scale === k.scale &&
+    at.center.x === k.center.x &&
+    at.center.y === k.center.y;
 
   it("takes only the two keys' values, switching at the middle of the move", () => {
     const to = key(2000, 300, 2, 600, true);
     for (const { t, at } of samples([from, to])) {
       expect(isKey(at, t < 1700 ? from : to), `at ${t}ms`).toBe(true);
     }
+  });
+
+  // A pan: both keys at one scale, so only the centre can tell a cut from
+  // an ease. Red if the cut or this check reads the scale alone.
+  it("cuts a pan between two keys of one scale too, and the same pan eased does not", () => {
+    const zoomed = key(1000, 640, 2, 0);
+    const cutTo = key(2000, 300, 2, 600, true);
+    for (const { t, at } of samples([zoomed, cutTo])) {
+      expect(isKey(at, t < 1700 ? zoomed : cutTo), `at ${t}ms`).toBe(true);
+    }
+    const eased = samples([zoomed, key(2000, 300, 2, 600)]).filter(
+      ({ at }) => !isKey(at, zoomed) && !isKey(at, cutTo),
+    );
+    // Premise: the eased pan keeps the scale and moves the centre between.
+    expect(eased.length).toBeGreaterThan(500);
+    expect(eased.every(({ at }) => at.scale === 2)).toBe(true);
   });
 
   it("control: the same keys without the cut ease through values between them", () => {
@@ -123,12 +144,17 @@ describe("a reduced-motion render", () => {
       full.drawn.map((d) => d.outputTimeMs),
     );
 
-    const scales = new Set(keys.map((k) => k.scale));
+    // A key's framing is its centre and its scale together: a pan between
+    // two keys of one scale is told apart by the centre alone.
+    const framings = new Set(
+      keys.map((k) => `${k.center.x},${k.center.y}@${k.scale}`),
+    );
     const off = (drawn: Drawn[]) =>
-      drawn.filter(
-        (d) => !scales.has(sampleTrack(d.resolved, d.outputTimeMs).scale),
-      );
-    // Control: the full render eases through scales no key holds.
+      drawn.filter((d) => {
+        const at = sampleTrack(d.resolved, d.outputTimeMs);
+        return !framings.has(`${at.center.x},${at.center.y}@${at.scale}`);
+      });
+    // Control: the full render eases through framings no key holds.
     expect(off(full.drawn).length).toBeGreaterThan(0);
     expect(off(reduced.drawn)).toEqual([]);
   });
