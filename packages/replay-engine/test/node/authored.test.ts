@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  CAMERA_DEFAULTS,
   cursorEntryPoint,
   isHeld,
   madeFromOf,
+  motionTimings,
   sourceDurationOf,
 } from "@demoman/compositor";
 import type { AnchorIntent } from "@demoman/resolver";
@@ -2071,6 +2073,78 @@ describe("a held take's camera check at assembly", () => {
     expect(zones(walkedStub())).toBe("clock");
   });
 
+  // Spec 2026-12 camera zones, §B4 and open question 11 A: a zones take's
+  // records are final as made. Red if assembly records the short return
+  // as a pan (the legacy rule), or stops saying it.
+  it("keeps a zones take's return 40 ms short of room, and says it squeezed", async () => {
+    const two = script([
+      { do: "click", on: { role: "button", name: "One" } },
+      { do: "click", on: { role: "button", name: "Two" } },
+    ]);
+    const driven = await drive(two);
+    const [first, second] = driven.run.steps.map((s) => s.actionId);
+    if (first == null || second == null)
+      throw new Error("the script drove no two steps");
+    const { leadInMs } = CAMERA_DEFAULTS;
+    const { minPlateauMs } = CAMERA_DEFAULTS.neutral;
+    const { zoomInMs, zoomOutMs } = motionTimings(MOTION_DEFAULTS.smoothness);
+    // z1 is held until it lands; z2 lands 40 ms before a whole return fits.
+    const fits = 400 + leadInMs + 2 * minPlateauMs + zoomOutMs + zoomInMs;
+    const assembleAt = (secondAt: number, roomRules?: "zones") =>
+      assembleAuthored(two, {
+        sceneId: driven.deps.sceneId,
+        createdAt: driven.deps.createdAt,
+        viewport: VIEWPORT,
+        actions: driven.run.actions,
+        anchors: driven.run.anchors,
+        walked: walkedStub({
+          bundle: {
+            ...proceduralBundle({
+              markers: [
+                { actionId: first, sourceTimeMs: 400 },
+                { actionId: second, sourceTimeMs: secondAt - leadInMs },
+              ],
+            }),
+            clock: "held" as const,
+          },
+        }),
+        startingBranding: driven.deps.startingBranding,
+        camera: {
+          camera: [first, second].map((actionId, i) => ({
+            id: `z${i + 1}`,
+            kind: "zoom" as const,
+            point: { x: 640, y: 400 },
+            marker: { actionId, offsetMs: leadInMs },
+            scale: 1.8,
+            arrives: "return" as const,
+          })),
+          zoomsSkipped: [],
+        },
+        steps: driven.run.steps,
+        ...(roomRules === undefined ? {} : { roomRules }),
+      });
+    const arrives = (placed: ReturnType<typeof assembleAt>) =>
+      placed.document?.camera.map((c) => c.arrives);
+    const zones = assembleAt(fits - 40, "zones");
+    const beats = assembleAt(fits - 40);
+    const evidence = JSON.stringify({ zones, beats });
+    // Premise: 40 ms short, so the legacy rule records the pan and says it,
+    // and 40 ms later it fits.
+    expect(beats.document?.cameraRules, evidence).toBe("beats");
+    expect(arrives(beats), evidence).toEqual(["return", "pan"]);
+    expect(beats.returnsPanned, evidence).toEqual([second]);
+    expect(arrives(assembleAt(fits)), evidence).toEqual(["return", "return"]);
+    // The zones take keeps the return, stamped, and says it squeezed.
+    expect(zones.document?.cameraRules, evidence).toBe("zones");
+    expect(zones.document?.arrivesFinal, evidence).toBe(true);
+    expect(arrives(zones), evidence).toEqual(["return", "return"]);
+    expect(zones.returnsSqueezed, evidence).toEqual([second]);
+    expect(zones.returnsPanned, evidence).toBeUndefined();
+    expect(beats.returnsSqueezed, evidence).toBeUndefined();
+    // Where it fits, nothing is squeezed.
+    expect(assembleAt(fits, "zones").returnsSqueezed, evidence).toBeUndefined();
+  });
+
   // Red if the held path's `catch` stops writing `cameraUnchecked`, or the
   // stamp is written whether or not the check ran.
   it("is kept unstamped, and says why", async () => {
@@ -2139,11 +2213,16 @@ describe("a held take's camera check at assembly", () => {
     expect(decideCameraCalls, evidence).toHaveLength(1);
     const [call] = decideCameraCalls;
     expect(call?.bundle).toBe(bundle);
-    const { arrivesFinal: _, cameraRules: _r, ...unstamped } = document;
+    const { arrivesFinal: _, ...unstamped } = document;
     const noRecords = (scene: SceneDocument) => ({
       ...scene,
       camera: scene.camera.map(({ arrives: _a, ...zoom }) => zoom),
     });
+    // The rules are written before the check, which reads them.
+    expect(
+      (call?.scene as SceneDocument | undefined)?.cameraRules,
+      evidence,
+    ).toBe("beats");
     expect(noRecords(call?.scene as SceneDocument), evidence).toEqual(
       noRecords(unstamped),
     );

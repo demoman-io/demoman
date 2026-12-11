@@ -115,6 +115,7 @@ export {
   type ResolvedSelectCard,
   resolvePlan,
   sampleCursor,
+  squeezedReturns,
 } from "./plan/resolve.js";
 export { inScreenSpace, transformAt } from "./plan/screen-space.js";
 export {

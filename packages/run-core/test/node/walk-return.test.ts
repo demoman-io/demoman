@@ -410,13 +410,18 @@ describe("a return the walk recorded with no room for one", () => {
     };
     // A walk that calls every click a return and plans no room for one; the
     // same steps under the real policy pan into the second (the next
-    // describe's premise).
+    // describe's premise). It names no rule, so its take is `beats`: a zones
+    // take keeps the return (below).
     const pause: DemoScript["steps"][number] = { do: "pause", ms: 1500 };
-    const { result } = await walk([B, pause, C], false, (policy) => ({
-      ...policy,
-      arrives: () => "return",
-      returnShortMs: () => 0,
-    }));
+    const { result } = await walk(
+      [B, pause, C],
+      false,
+      ({ cameraRules: _, ...policy }) => ({
+        ...policy,
+        arrives: () => "return",
+        returnShortMs: () => 0,
+      }),
+    );
     const evidence = JSON.stringify({
       outcome: result.outcome,
       reason: result.reason,
@@ -434,6 +439,7 @@ describe("a return the walk recorded with no room for one", () => {
     expect(result.decided?.get(second.marker.actionId), evidence).toMatchObject(
       { arrives: "return" },
     );
+    expect(document.cameraRules, evidence).toBe("beats");
     // The take records the pan, and the camera draws one: in, and still in
     // at the second click.
     expect(second.arrives, evidence).toBe("pan");
@@ -446,6 +452,57 @@ describe("a return the walk recorded with no room for one", () => {
       cameraKeys.map((k) => (k.scale > 1 ? "in" : "out")),
       `${evidence} keys ${JSON.stringify(cameraKeys)}`,
     ).toEqual(["out", "in", "in", "out"]);
+  });
+
+  // Spec 2026-12 camera zones, §B4 and open question 11 A: a zones take's
+  // record is final as made. Red if assembly checks it by the legacy rule
+  // (recorded as a pan), or stops saying it (`returnsSqueezed`).
+  it("on a zones take, is kept as the return it was planned as, drawn squeezed and said", async () => {
+    const B: DemoScript["steps"][number] = {
+      do: "click",
+      on: { stableId: "b" },
+    };
+    const C: DemoScript["steps"][number] = {
+      do: "click",
+      on: { stableId: "c" },
+    };
+    const pause: DemoScript["steps"][number] = { do: "pause", ms: 1500 };
+    const { result } = await walk([B, pause, C], false, (policy) => ({
+      ...policy,
+      arrives: () => "return",
+      returnShortMs: () => 0,
+    }));
+    const evidence = JSON.stringify({
+      outcome: result.outcome,
+      reason: result.reason,
+      camera: result.document?.camera,
+      returnsSqueezed: result.returnsSqueezed,
+    });
+    const { document, bundle } = result;
+    if (document === null || bundle === null) throw new Error(evidence);
+    const second = document.camera[1];
+    if (second === undefined) throw new Error(evidence);
+    // Premise: a zones take, whose timeline has no room for the return the
+    // walk planned none for (the legacy rule would pan).
+    expect(document.cameraRules, evidence).toBe("zones");
+    const { arrivesFinal: _, ...unstamped } = document;
+    const legacy = { ...unstamped, cameraRules: "beats" as const };
+    expect(
+      resolvePlan(planScene(legacy), bundle, legacy).cameraDecided.get(
+        second.id,
+      ),
+      evidence,
+    ).toBe("pan");
+    expect(second.arrives, evidence).toBe("return");
+    expect(document.arrivesFinal, evidence).toBe(true);
+    expect(result.returnsSqueezed, evidence).toEqual([second.marker.actionId]);
+    expect(result.returnsPanned, evidence).toBeUndefined();
+    // Drawn as recorded: the camera pulls out between the two zooms.
+    const { cameraKeys } = resolvePlan(planScene(document), bundle, document);
+    expect(
+      cameraKeys.map((k) => (k.scale > 1 ? "in" : "out")),
+      `${evidence} keys ${JSON.stringify(cameraKeys)}`,
+    ).toEqual(["out", "in", "out", "in", "out"]);
   });
 });
 
@@ -612,8 +669,10 @@ describe("a held take", () => {
   });
 
   describe("whose walk recorded a return with no room for one", () => {
-    // A walk that calls every click a return and plans no room for one.
-    const noRoom = (policy: RoomPolicy): RoomPolicy => ({
+    // A walk that calls every click a return and plans no room for one. It
+    // names no rule, so its take is `beats`, the rule these cases are about:
+    // a zones take keeps the return (above).
+    const noRoom = ({ cameraRules: _, ...policy }: RoomPolicy): RoomPolicy => ({
       ...policy,
       arrives: () => "return",
       returnShortMs: () => 0,
@@ -657,6 +716,7 @@ describe("a held take", () => {
         evidence,
       ).toBe("pan");
       // The record says the pan, stamped, so the renderer draws it as it is.
+      expect(document.cameraRules, evidence).toBe("beats");
       expect(second.arrives, evidence).toBe("pan");
       expect(document.arrivesFinal, evidence).toBe(true);
       // And the conversion is said, for this zoom alone. Red if assembly

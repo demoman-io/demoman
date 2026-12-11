@@ -5,7 +5,12 @@ import type {
   SceneMotion,
 } from "@demoman/scene-schema";
 import { CURSOR_DEFAULTS, MOTION_DEFAULTS } from "@demoman/scene-schema";
-import type { CursorGap, CursorSample, FrameBundle } from "../bundle.js";
+import {
+  type CursorGap,
+  type CursorSample,
+  cameraRulesOf,
+  type FrameBundle,
+} from "../bundle.js";
 import { easings } from "../easing.js";
 import { lerpVec, type Rect, type Vec } from "../geometry.js";
 import {
@@ -1332,6 +1337,14 @@ export { sampleCamera };
  * `before` is the take before such an edit. A pair one of its gaps or
  * removed pieces lay across is decided again from the clock too, so a gap
  * cleared or a piece restored does not leave the choice made across it.
+ *
+ * A take made by the zone rule (`cameraRulesOf`: `zones`) keeps every
+ * record, only stamped (spec 2026-12 camera zones, §B4): a hold and a pan
+ * need no room, and the walk planned each return a whole one. A return its
+ * own timing still leaves short is drawn squeezed, as recorded, and said
+ * (`squeezedReturns`), never turned into a pan: for a far pair that pan is
+ * the whip across the page the zones exist to remove. A beat edit on one
+ * decides nothing again either: it moves time, not targets.
  */
 export function decideCamera(
   scene: SceneDocument,
@@ -1339,6 +1352,9 @@ export function decideCamera(
   before?: SceneDocument,
   hints: TimeSpan[] = [],
 ): SceneDocument {
+  if (cameraRulesOf(scene, bundle) === "zones") {
+    return { ...scene, arrivesFinal: true };
+  }
   const touched =
     before === undefined
       ? new Set<string>()
@@ -1366,4 +1382,28 @@ export function decideCamera(
     arrivesFinal: true,
     camera: withRecords(scene.camera, cameraDecided),
   };
+}
+
+/**
+ * The zooms whose recorded return the take's own timeline has no room for,
+ * by id: each drawn squeezed into the gap it has (`arrivesOf`). Asked by
+ * the legacy rule's fit (`returnsBetween`, holds included), which records
+ * exactly these as pans, so this and `decideCamera` on an older take name
+ * the same zooms. Assembly asks it of a zones take, whose records stand
+ * (`decideCamera`), to say them (`returnsSqueezed` in the run report).
+ */
+export function squeezedReturns(
+  scene: SceneDocument,
+  bundle: FrameBundle,
+): string[] {
+  const { cameraDecided } = resolveOnce(
+    planScene(scene),
+    bundle,
+    scene,
+    [],
+    null,
+  );
+  return scene.camera.flatMap((c) =>
+    c.arrives === "return" && cameraDecided.get(c.id) === "pan" ? [c.id] : [],
+  );
 }

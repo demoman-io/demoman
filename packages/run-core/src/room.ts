@@ -54,9 +54,9 @@ export type EarlierTake =
  * designed clock counts that may play shorter: a journey's eased-out end
  * (measured 50–73 ms) and typing that runs ahead of its schedule. The margin
  * covers the first with room; a gap the second still takes below a return is
- * recorded as a pan when the take is assembled (`decideCamera`, which checks
- * the walk's answer on the take's own timeline), never drawn as a squeezed
- * return. The renderer draws the record and does not ask again.
+ * kept by a zones take and drawn squeezed, and said at assembly
+ * (`returnsSqueezed`); an older walk's take records it as a pan there
+ * (`decideCamera`). The renderer draws the record and does not ask again.
  */
 export const PAN_MARGIN_MS = 300;
 

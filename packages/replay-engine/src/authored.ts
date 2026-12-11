@@ -40,6 +40,7 @@ import {
   SELECT_BEAT_MS,
   type StillSizes,
   sourceDurationOf,
+  squeezedReturns,
   toOutputMs,
   transformAt,
   VERBS,
@@ -467,6 +468,11 @@ export interface AuthoredResult extends ReplayResult {
    *  frame that the check at assembly recorded as a pan instead: the take's
    *  own timeline had no room for the return. Absent when none was. */
   returnsPanned?: string[];
+  /** On a zones take: the action of each zoom recorded as a return that
+   *  the take's own timeline leaves short of room for one (motion the
+   *  designed clock does not count took some back). Kept as recorded and
+   *  drawn squeezed (`squeezedReturns`). Absent when none was. */
+  returnsSqueezed?: string[];
   /** The default zoom the walk decided hold, pan or pull back at
    *  (`RoomPolicy.defaultScale`, from the scale a held clock captures at)
    *  and the one the take's stills back and its zooms are drawn at
@@ -1511,6 +1517,7 @@ export function assembleAuthored(
   trimPlanFailed?: string;
   cameraUnchecked?: string;
   returnsPanned?: string[];
+  returnsSqueezed?: string[];
 } {
   if (args.actions.length === 0) return { document: null, error: null };
 
@@ -1637,18 +1644,39 @@ export function assembleAuthored(
       ...(trim.trim === undefined ? {} : { trim: trim.trim }),
     },
   };
+  // Written whether or not the check below ran or threw: it says which
+  // rules made the walk's records, not that they were checked. A held walk
+  // hands on no `pacing`, so the bundle's clock is its mark. A take whose
+  // plan failed still carries `pacing` and is `beats`: the walk made its
+  // records on the beats, whatever placing them on the frames did after.
+  // The reader's own fallback writes it, read before the field is set, so
+  // the two are one. A take the room policy decided by zones (every walk
+  // the executor's policy paces) says so where it would say `beats`: the
+  // same records, made by the zone rule. Written before the check, which
+  // reads it: a zones take's records are kept as made.
+  const rules = cameraRulesOf(document, bundle);
+  document = {
+    ...document,
+    cameraRules:
+      rules === "beats" && args.roomRules === "zones" ? "zones" : rules,
+  };
+
   // The walk decided pan or return on the designed clock; the take's
   // record is final once stamped (the renderer never decides over it), so
   // the record is checked here, once, on the take as the renderer will draw
   // it: this document, trimmed and with its zoom held through the cut, on
-  // these frames. A return with no room for one is recorded as the pan it
-  // will draw, and said (`returnsPanned`). A held take played its plan as
-  // page time, so its own frames are that timeline (author's ruling
-  // 2026-11-29); a real-time take with no plan keeps the clock's rule, as
-  // it always has (`resolvePlan`'s upcast). The check's own failure costs
-  // nothing placed: the take stays without `arrivesFinal`, and is upcast by
-  // the same rule each time it is drawn, which is said.
+  // these frames. On a `beats` take a return with no room for one is
+  // recorded as the pan it will draw, and said (`returnsPanned`); on a
+  // `zones` take it is kept and drawn squeezed, and said
+  // (`returnsSqueezed`): there that pan could be a whip across the page. A
+  // held take played its plan as page time, so its own frames are that
+  // timeline (author's ruling 2026-11-29); a real-time take with no plan
+  // keeps the clock's rule, as it always has (`resolvePlan`'s upcast). The
+  // check's own failure costs nothing placed: the take stays without
+  // `arrivesFinal`, and is upcast by the same rule each time it is drawn,
+  // which is said.
   let returnsPanned: string[] = [];
+  let returnsSqueezed: string[] = [];
   if (
     bundle !== null &&
     planFailed === undefined &&
@@ -1657,27 +1685,17 @@ export function assembleAuthored(
     try {
       const decided = decideCamera(document, bundle);
       returnsPanned = returnsPannedBy(document, decided);
+      if (decided.cameraRules === "zones") {
+        const squeezed = new Set(squeezedReturns(decided, bundle));
+        returnsSqueezed = decided.camera.flatMap((c) =>
+          squeezed.has(c.id) ? [c.marker.actionId] : [],
+        );
+      }
       document = decided;
     } catch (error) {
       cameraUnchecked = error instanceof Error ? error.message : String(error);
     }
   }
-
-  // Written whether or not the check ran or threw: it says which rules made
-  // the walk's records, not that they were checked. A held walk hands on no
-  // `pacing`, so the bundle's clock is its mark. A take whose plan failed
-  // still carries `pacing` and is `beats`: the walk made its records on the
-  // beats, whatever placing them on the frames did after. The reader's own
-  // fallback writes it, read before the field is set, so the two are one.
-  // A take the room policy decided by zones (every walk the executor's
-  // policy paces) says so where it would say `beats`: the same records,
-  // made by the zone rule.
-  const rules = cameraRulesOf(document, bundle);
-  document = {
-    ...document,
-    cameraRules:
-      rules === "beats" && args.roomRules === "zones" ? "zones" : rules,
-  };
 
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here
@@ -1695,6 +1713,7 @@ export function assembleAuthored(
       ...(planFailed === undefined ? {} : { trimPlanFailed: planFailed }),
       ...(cameraUnchecked === undefined ? {} : { cameraUnchecked }),
       ...(returnsPanned.length === 0 ? {} : { returnsPanned }),
+      ...(returnsSqueezed.length === 0 ? {} : { returnsSqueezed }),
     };
   }
   return {
@@ -2277,6 +2296,9 @@ export async function runAuthored(
     ...(assembled.returnsPanned === undefined
       ? {}
       : { returnsPanned: assembled.returnsPanned }),
+    ...(assembled.returnsSqueezed === undefined
+      ? {}
+      : { returnsSqueezed: assembled.returnsSqueezed }),
     ...(zoneScaleDiffers === undefined ? {} : { zoneScaleDiffers }),
     ...(zoneBands.length === 0 ? {} : { zoneBands }),
   };

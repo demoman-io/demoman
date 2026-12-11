@@ -2025,6 +2025,29 @@ describe("RunReport opening, trim and zoom notes", () => {
     ]);
   });
 
+  // Red if `buildRunReport` drops `returnsSqueezed`, or names the zoom by
+  // anything but its script step: a pull back drawn squeezed would go
+  // unsaid (spec 2026-12 camera zones, "Copy").
+  it("a zones pull back left short of room says which step, in the spec's words", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    // Premise: nothing squeezed, nothing said.
+    expect(buildRunReport(built).returnsSqueezed).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: {
+        ...built.walk,
+        returnsSqueezed: [click.actionId, "act-gone"],
+      },
+    });
+    expect(report.returnsSqueezed).toEqual([
+      "Step 3: the camera pulls back in less time than it needs, because the page moved faster than planned.",
+      "Action act-gone: the camera pulls back in less time than it needs, because the page moved faster than planned.",
+    ]);
+  });
+
   // Red if `buildRunReport` stops carrying the scene's stamp.
   it("names the rules that decided the camera", () => {
     const built = opening({});

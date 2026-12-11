@@ -496,6 +496,10 @@ export interface RunReport {
    *  video draws as a pan from the zoom before it, and why
    *  (`AuthoredResult.returnsPanned`). Absent when every return fit. */
   returnsPanned?: { step: string; note: string }[];
+  /** One sentence per zoom of a zones video recorded as a pull back that
+   *  the video leaves short of the time one needs, so it is drawn squeezed
+   *  (`AuthoredResult.returnsSqueezed`). Absent when every one fit. */
+  returnsSqueezed?: string[];
   /** The default zoom the camera's hold, pan or pull back was decided at
    *  and the one the video's stills back and it is drawn at, when they
    *  differ (`AuthoredResult.zoneScaleDiffers`), in a sentence. Absent when
@@ -576,6 +580,7 @@ export interface WalkResultLike {
   trimPlanFailed?: string;
   cameraUnchecked?: string;
   returnsPanned?: string[];
+  returnsSqueezed?: string[];
   zoneScaleDiffers?: { walk: number; drawn: number };
   zoneBands?: {
     actionId: string;
@@ -1292,6 +1297,7 @@ export function buildRunReport(args: BuildArgs): RunReport {
           cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
         }),
     ...returnsPannedOf(args.walk, args.steps),
+    ...returnsSqueezedOf(args.walk, args.steps),
     ...zoneBandOf(args.walk, args.steps, args.scene),
     ...(args.walk.zoneScaleDiffers === undefined
       ? {}
@@ -1326,6 +1332,29 @@ function returnsPannedOf(
             : `script step ${record.index + 1}: ${scriptStepLabel(record.step)}`,
         note: "the camera pans here from the zoom before instead of returning through full frame, because the video has no room for the return",
       };
+    }),
+  };
+}
+
+/**
+ * The zooms of a zones take whose pull back the video leaves short of
+ * room, each said as the spec's copy has it (2026-12 camera zones, "Copy"),
+ * by script step, or by action id when this run has no record of it.
+ */
+function returnsSqueezedOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+): { returnsSqueezed?: string[] } {
+  const squeezed = walk.returnsSqueezed ?? [];
+  if (squeezed.length === 0) return {};
+  return {
+    returnsSqueezed: squeezed.map((actionId) => {
+      const record = steps.find((s) => s.actionId === actionId);
+      const step =
+        record === undefined
+          ? `Action ${actionId}`
+          : `Step ${record.index + 1}`;
+      return `${step}: the camera pulls back in less time than it needs, because the page moved faster than planned.`;
     }),
   };
 }

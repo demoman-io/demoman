@@ -7,7 +7,11 @@ import {
   solveCamera,
 } from "../../src/plan/camera";
 import { planScene } from "../../src/plan/plan";
-import { decideCamera, resolvePlan } from "../../src/plan/resolve";
+import {
+  decideCamera,
+  resolvePlan,
+  squeezedReturns,
+} from "../../src/plan/resolve";
 import { proceduralBundle } from "../fixtures/bundle";
 import { readonlyScene } from "../fixtures/scene";
 
@@ -193,5 +197,71 @@ describe("one solve decides, one draws", () => {
     solves.mockClear();
     decideCamera(scene, bundle, scene);
     expect(solves).toHaveBeenCalledTimes(2);
+  });
+});
+
+// A zones take's records are final as the walk made them (spec 2026-12
+// camera zones, §B4, open question 11 A): a return the take's own timing
+// leaves a little short is drawn squeezed and said, never recorded as a pan.
+describe("decideCamera on a zones take", () => {
+  const timings = motionTimings(0);
+  const { minPlateauMs } = CAMERA_DEFAULTS.neutral;
+  /** z1 is held until it lands, at act-1's lead-in (no drag holds it); z2
+   *  is placed 40 ms before a whole return would fit after that. */
+  const heldUntil = 400 + CAMERA_DEFAULTS.leadInMs;
+  const shortArrival =
+    heldUntil + 2 * minPlateauMs + timings.zoomOutMs + timings.zoomInMs - 40;
+  const zones = (arrives: "return" | "pan"): SceneDocument => {
+    const scene = readonlyScene();
+    return {
+      ...scene,
+      motion: { ...MOTION_DEFAULTS, smoothness: 0 },
+      cameraRules: "zones",
+      camera: [
+        {
+          id: "z1",
+          kind: "zoom",
+          point: { x: 640, y: 400 },
+          marker: { actionId: "act-1", offsetMs: CAMERA_DEFAULTS.leadInMs },
+          scale: 1.8,
+          arrives: "return",
+        },
+        {
+          id: "z2",
+          kind: "zoom",
+          point: { x: 640, y: 400 },
+          marker: { actionId: "act-2", offsetMs: shortArrival - 3200 },
+          scale: 1.8,
+          arrives,
+        },
+      ],
+    };
+  };
+
+  it("the fixture's premise: z2's return is 40 ms short of room", () => {
+    expect(returnsBetween(heldUntil, shortArrival, timings)).toBe(false);
+    expect(returnsBetween(heldUntil, shortArrival + 40, timings)).toBe(true);
+    // The legacy rule would record the pan: the decision this one skips.
+    const beats = { ...zones("return"), cameraRules: "beats" as const };
+    expect(decideCamera(beats, bundle).camera.map((c) => c.arrives)).toEqual([
+      "return",
+      "pan",
+    ]);
+  });
+
+  // Red if `decideCamera` decides a zones take by the legacy rule.
+  it("keeps the return, stamped, and names it squeezed", () => {
+    const scene = zones("return");
+    const decided = decideCamera(scene, bundle);
+    expect(decided.arrivesFinal).toBe(true);
+    expect(decided.camera).toEqual(scene.camera);
+    expect(squeezedReturns(decided, bundle)).toEqual(["z2"]);
+  });
+
+  // The control: only a recorded return can be squeezed.
+  it("names nothing where the record is a pan", () => {
+    expect(squeezedReturns(decideCamera(zones("pan"), bundle), bundle)).toEqual(
+      [],
+    );
   });
 });
