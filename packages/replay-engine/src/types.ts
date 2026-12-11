@@ -644,6 +644,13 @@ export interface ReplayResult {
    * action id. Set when the walk was given a room policy.
    */
   decided?: ReadonlyMap<string, ZoomDecision>;
+  /**
+   * The counted steps during which the page began loading a new document,
+   * by action id: the loads the walk returns the camera through
+   * (`waitedSince`). Set when the walk counted steps on a beat plan, held
+   * or not; recorded on the take's actions (`SceneAction.startedLoad`).
+   */
+  loadsStarted?: readonly string[];
 }
 
 /**

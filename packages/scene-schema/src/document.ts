@@ -113,6 +113,14 @@ const actionBase = {
    * to the fingerprint.
    */
   rect: Rect.optional(),
+  /**
+   * The page began loading a new document during this step (v19), as the
+   * walk counted it: a known wait the camera returns through between two
+   * zooms either side of it, where the Studio decides a pair again
+   * (`decideZonesAgain`) as the walk did (`waitedSince`). Absent: no load
+   * was seen, or the take predates the field.
+   */
+  startedLoad: z.literal(true).optional(),
 };
 
 const MoveTo = z.object({

@@ -30,10 +30,16 @@ import { describe, expect, it, vi } from "vitest";
 const decideCameraCalls = vi.hoisted(
   () => [] as { scene: unknown; bundle: unknown }[],
 );
+// Set by a test to make the squeeze check throw, as a check can.
+const squeeze = vi.hoisted(() => ({ throws: false }));
 vi.mock("@demoman/compositor", async (importOriginal) => {
   const real = await importOriginal<typeof import("@demoman/compositor")>();
   return {
     ...real,
+    squeezedReturns: (...args: Parameters<typeof real.squeezedReturns>) => {
+      if (squeeze.throws) throw new Error("injected: the squeeze threw");
+      return real.squeezedReturns(...args);
+    },
     decideCamera: (...args: Parameters<typeof real.decideCamera>) => {
       decideCameraCalls.push({ scene: args[0], bundle: args[1] });
       return real.decideCamera(...args);
@@ -2143,6 +2149,26 @@ describe("a held take's camera check at assembly", () => {
     expect(beats.returnsSqueezed, evidence).toBeUndefined();
     // Where it fits, nothing is squeezed.
     expect(assembleAt(fits, "zones").returnsSqueezed, evidence).toBeUndefined();
+
+    // A squeeze check that throws costs the saying, never the stamp: the
+    // records stand, final, and the take says what it could not check.
+    // Red if the check runs inside the stamp's `try`, before the stamp.
+    squeeze.throws = true;
+    try {
+      const threw = assembleAt(fits - 40, "zones");
+      const threwEvidence = JSON.stringify(threw);
+      expect(threw.document?.arrivesFinal, threwEvidence).toBe(true);
+      expect(threw.document?.cameraRules, threwEvidence).toBe("zones");
+      expect(arrives(threw), threwEvidence).toEqual(["return", "return"]);
+      expect(threw.cameraUnchecked, threwEvidence).toBeUndefined();
+      expect(threw.returnsSqueezed, threwEvidence).toBeUndefined();
+      expect(threw.squeezeUnchecked, threwEvidence).toBe(
+        "injected: the squeeze threw",
+      );
+    } finally {
+      squeeze.throws = false;
+    }
+    expect(zones.squeezeUnchecked, evidence).toBeUndefined();
   });
 
   // Red if the held path's `catch` stops writing `cameraUnchecked`, or the

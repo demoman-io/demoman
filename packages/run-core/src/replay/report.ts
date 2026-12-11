@@ -500,6 +500,10 @@ export interface RunReport {
    *  the video leaves short of the time one needs, so it is drawn squeezed
    *  (`AuthoredResult.returnsSqueezed`). Absent when every one fit. */
   returnsSqueezed?: string[];
+  /** Why the zones video's pull backs could not be checked for room when
+   *  it was saved (`AuthoredResult.squeezeUnchecked`), in a sentence. The
+   *  camera is drawn as recorded. Absent when they were checked. */
+  squeezeUnchecked?: string;
   /** The default zoom the camera's hold, pan or pull back was decided at
    *  and the one the video's stills back and it is drawn at, when they
    *  differ (`AuthoredResult.zoneScaleDiffers`), in a sentence. Absent when
@@ -581,6 +585,7 @@ export interface WalkResultLike {
   cameraUnchecked?: string;
   returnsPanned?: string[];
   returnsSqueezed?: string[];
+  squeezeUnchecked?: string;
   zoneScaleDiffers?: { walk: number; drawn: number };
   zoneBands?: {
     actionId: string;
@@ -1298,6 +1303,11 @@ export function buildRunReport(args: BuildArgs): RunReport {
         }),
     ...returnsPannedOf(args.walk, args.steps),
     ...returnsSqueezedOf(args.walk, args.steps),
+    ...(args.walk.squeezeUnchecked === undefined
+      ? {}
+      : {
+          squeezeUnchecked: `Demoman could not check whether each pull back between zooms has the time it needs when the video was saved (${args.walk.squeezeUnchecked}); the camera is drawn as recorded, and a pull back may be drawn faster than planned without being named. The script is not at fault.`,
+        }),
     ...zoneBandOf(args.walk, args.steps, args.scene),
     ...(args.walk.zoneScaleDiffers === undefined
       ? {}

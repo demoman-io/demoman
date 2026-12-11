@@ -1133,6 +1133,11 @@ export async function runWalk(
    *  act started (a link, a submit, a fetch then `location.assign`). A load
    *  is owned by the step it started in, not by when a server let it. */
   let navsCounted = 0;
+  /** The counted steps a load started during (`ReplayResult.loadsStarted`),
+   *  and the loads seen before the first step: the opening one is no
+   *  step's. */
+  const loadsStarted: string[] = [];
+  let navsAtSteps = Number.POSITIVE_INFINITY;
   /** `navsCounted` when the last zoomed click or drag was decided, before
    *  its act: loads its own step and later ones start count after it. */
   let navsAtZoom = 0;
@@ -1218,6 +1223,9 @@ export async function runWalk(
     stepPlan = null;
     if (beats === undefined || plan === null) return;
     pausedSinceCounted = 0;
+    // Counted as `waitedSince` counts it, from after the opening load.
+    if (navigationsSeen > Math.max(navsCounted, navsAtSteps))
+      loadsStarted.push(action.id);
     navsCounted = navigationsSeen;
     plannedBeats.push(plan.beat);
     designed = plan.markerMs + beats.actMs(action);
@@ -3967,6 +3975,7 @@ export async function runWalk(
     }
 
     navsAtThisStep = navsBeforeStart;
+    navsAtSteps = navigationsSeen;
     // --- the loop ----------------------------------------------------------
     for await (const step of signedOut === null ? source.steps() : NO_STEPS) {
       navsAtPreviousStep = navsAtThisStep;
@@ -5126,6 +5135,7 @@ export async function runWalk(
     hoverSensitive,
     counters,
     ...(room === undefined ? {} : { decided }),
+    ...(beats === undefined ? {} : { loadsStarted }),
     // Planned through the last counted step, however the run ended: the
     // tail is that step's, from its designed act end (`designed`).
     // A held plan was played, not handed on.

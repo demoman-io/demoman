@@ -1431,17 +1431,15 @@ export function squeezedReturns(
  * Asked as the walk asks it (`createRoomPolicy` in `@demoman/run-core`): a
  * pair with room for a whole return between its zooms, on the take's own
  * timeline as the legacy rule asks it (`returnFits`), returns; so does one
- * across a `waitFor` step; otherwise where the later zoom's target is in
+ * across a known wait, as the walk's `waitedSince` counts one: a `waitFor`
+ * step between the two, or a load a step from the first zoom's up to the
+ * second's started (`startedLoad`); otherwise where the later zoom's target is in
  * the window the zoom before is drawn in decides. That window is the one
  * the take draws: the zoom's own drawn centre and scale (`drawnZoomScale`,
  * under `cover`'s vertical cap), in `cover` (a 9:16 frame's crop,
  * `drawnCover` in `@demoman/run-core`) or else the viewport. No earlier
  * side is read for a pair in the band: the edit is the author's, and the
  * rule's side answers it.
- *
- * shortcut: a load a step started is not a known wait here, as it is in
- * the walk (the take does not record which steps loaded a page); record it
- * on the zoom if an edit across one ever pans where the walk returned.
  */
 export function decideZonesAgain(
   scene: SceneDocument,
@@ -1505,16 +1503,16 @@ export function decideZonesAgain(
   const zoomStep = new Map(
     scene.camera.map((c) => [c.id, stepOf.get(c.marker.actionId)]),
   );
-  const waits = scene.actions.flatMap((a, i) =>
-    a.kind === "waitFor" ? [i] : [],
-  );
   const waited = (prior: Seed, seed: Seed): boolean => {
     const from = zoomStep.get(prior.id);
     const to = zoomStep.get(seed.id);
-    return (
-      from !== undefined &&
-      to !== undefined &&
-      waits.some((i) => i > from && i < to)
+    if (from === undefined || to === undefined) return false;
+    // A load the first zoom's own step started counts: the walk counts each
+    // step's loads once it has acted, before it asks the next zoom.
+    return scene.actions.some(
+      (a, i) =>
+        (a.kind === "waitFor" && i > from && i < to) ||
+        (a.startedLoad === true && i >= from && i < to),
     );
   };
   /** The window each zoom is drawn in, and the zoom before it now. */

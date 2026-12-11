@@ -473,6 +473,10 @@ export interface AuthoredResult extends ReplayResult {
    *  designed clock does not count took some back). Kept as recorded and
    *  drawn squeezed (`squeezedReturns`). Absent when none was. */
   returnsSqueezed?: string[];
+  /** On a zones take: why its pull backs could not be checked for room
+   *  (`squeezedReturns` threw). The records stand, stamped, and are drawn
+   *  as recorded; only `returnsSqueezed` is unknown. Absent otherwise. */
+  squeezeUnchecked?: string;
   /** The default zoom the walk decided hold, pan or pull back at
    *  (`RoomPolicy.defaultScale`, from the scale a held clock captures at)
    *  and the one the take's stills back and its zooms are drawn at
@@ -1518,6 +1522,7 @@ export function assembleAuthored(
   cameraUnchecked?: string;
   returnsPanned?: string[];
   returnsSqueezed?: string[];
+  squeezeUnchecked?: string;
 } {
   if (args.actions.length === 0) return { document: null, error: null };
 
@@ -1562,7 +1567,13 @@ export function assembleAuthored(
       renderMode: "screen",
     },
     anchors: args.anchors,
-    actions: args.actions,
+    // Each step a load started during, as the walk counted it, so an edit
+    // in the Studio returns through it as the walk did.
+    actions: args.actions.map((action) =>
+      args.walked.loadsStarted?.includes(action.id) === true
+        ? { ...action, startedLoad: true as const }
+        : action,
+    ),
     // The caller's (`AuthoredDeps.cameraFor`): a zoom on every click, as a
     // recorded take opens with. Spec 2026-10-01 §1.2. The clicks it left out
     // ride beside it, as `finalize` writes them: only when there is one.
@@ -1677,6 +1688,7 @@ export function assembleAuthored(
   // which is said.
   let returnsPanned: string[] = [];
   let returnsSqueezed: string[] = [];
+  let squeezeUnchecked: string | undefined;
   if (
     bundle !== null &&
     planFailed === undefined &&
@@ -1685,15 +1697,22 @@ export function assembleAuthored(
     try {
       const decided = decideCamera(document, bundle);
       returnsPanned = returnsPannedBy(document, decided);
-      if (decided.cameraRules === "zones") {
-        const squeezed = new Set(squeezedReturns(decided, bundle));
-        returnsSqueezed = decided.camera.flatMap((c) =>
-          squeezed.has(c.id) ? [c.marker.actionId] : [],
-        );
-      }
       document = decided;
     } catch (error) {
       cameraUnchecked = error instanceof Error ? error.message : String(error);
+    }
+    // A zones take's records stand stamped whether or not the squeeze is
+    // read: a check that throws costs the saying, never the stamp.
+    if (document.cameraRules === "zones" && cameraUnchecked === undefined) {
+      try {
+        const squeezed = new Set(squeezedReturns(document, bundle));
+        returnsSqueezed = document.camera.flatMap((c) =>
+          squeezed.has(c.id) ? [c.marker.actionId] : [],
+        );
+      } catch (error) {
+        squeezeUnchecked =
+          error instanceof Error ? error.message : String(error);
+      }
     }
   }
 
@@ -1714,6 +1733,7 @@ export function assembleAuthored(
       ...(cameraUnchecked === undefined ? {} : { cameraUnchecked }),
       ...(returnsPanned.length === 0 ? {} : { returnsPanned }),
       ...(returnsSqueezed.length === 0 ? {} : { returnsSqueezed }),
+      ...(squeezeUnchecked === undefined ? {} : { squeezeUnchecked }),
     };
   }
   return {
@@ -2299,6 +2319,9 @@ export async function runAuthored(
     ...(assembled.returnsSqueezed === undefined
       ? {}
       : { returnsSqueezed: assembled.returnsSqueezed }),
+    ...(assembled.squeezeUnchecked === undefined
+      ? {}
+      : { squeezeUnchecked: assembled.squeezeUnchecked }),
     ...(zoneScaleDiffers === undefined ? {} : { zoneScaleDiffers }),
     ...(zoneBands.length === 0 ? {} : { zoneBands }),
   };

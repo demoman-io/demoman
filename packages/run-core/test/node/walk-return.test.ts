@@ -550,6 +550,12 @@ describe("a zoomed click after a known wait", () => {
         document.camera.map((c) => c.arrives ?? null),
         evidence,
       ).toEqual(["return", "return"]);
+      // Recorded for the Studio, which decides an edited pair as the walk
+      // did: the load is the first click's, the step it started during.
+      expect(
+        document.actions.flatMap((a) => (a.startedLoad ? [a.id] : [])),
+        evidence,
+      ).toEqual(navigates ? [document.camera[0]?.marker.actionId] : []);
 
       // The video: in, out to full frame, and in again before the click.
       const { timeline, cameraKeys } = resolvePlan(

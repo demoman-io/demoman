@@ -1325,6 +1325,49 @@ describe("a zones take's edits decide only the pairs they moved", () => {
     expect(after.arrivesFinal).toBe(true);
   });
 
+  // A load is a known wait, as it is in the walk (`waitedSince`): a pair an
+  // edit makes adjacent across one returns, where with no load it would
+  // hold. Red if the Studio ignores `startedLoad`: the added zoom holds.
+  it("addZoom that makes a pair adjacent across a load records a return", () => {
+    const loaded = (startedLoad: boolean): SceneDocument => {
+      const scene = take([
+        zoom("z-1", "act-1", 0, L, "return"),
+        zoom("z-far", "act-3", 0, R, "return"),
+      ]);
+      return SceneDocumentSchema.parse({
+        ...scene,
+        actions: scene.actions.map((a) =>
+          a.id === "act-1" && startedLoad ? { ...a, startedLoad: true } : a,
+        ),
+      });
+    };
+    const near = {
+      kind: "addZoom",
+      marker: { actionId: "act-2", offsetMs: -1000 },
+      target: { kind: "point", x: L.x + 20, y: L.y },
+      scale: 1.8,
+    } as const;
+    // Premise: the load is recorded where the walk records it, on the step
+    // before the added zoom's, and z-1 and the added zoom are adjacent
+    // (2200 is under what a return needs).
+    expect(
+      loaded(true).actions.flatMap((a) => (a.startedLoad ? [a.id] : [])),
+    ).toEqual(["act-1"]);
+    expect(returnsBetween(400, 2200, timings)).toBe(false);
+    // With no load the rule holds the added zoom in z-1's window.
+    expect(
+      arrives(applyCommand(loaded(false), near, () => "z-new", bundle))[
+        "z-new"
+      ],
+    ).toBe("hold");
+    const after = applyCommand(loaded(true), near, () => "z-new", bundle);
+    expect(arrives(after)).toEqual({
+      "z-1": "return",
+      "z-new": "return",
+      "z-far": "return",
+    });
+  });
+
   // The control for the rule switch in `applyCommand` (spec, open question
   // 6 A): an older take's edit is decided by its own rule. Red if every take
   // is decided by zones: the added zoom would hold.

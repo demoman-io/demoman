@@ -2048,6 +2048,22 @@ describe("RunReport opening, trim and zoom notes", () => {
     ]);
   });
 
+  // Red if `buildRunReport` drops `squeezeUnchecked`: a zones take whose
+  // squeeze check threw would read as one where nothing was squeezed.
+  it("says when a zones take's pull backs could not be checked", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    expect(buildRunReport(built).squeezeUnchecked).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: { ...built.walk, squeezeUnchecked: "the frames went away" },
+    });
+    expect(report.squeezeUnchecked).toBe(
+      "Demoman could not check whether each pull back between zooms has the time it needs when the video was saved (the frames went away); the camera is drawn as recorded, and a pull back may be drawn faster than planned without being named. The script is not at fault.",
+    );
+    expect(report.returnsSqueezed).toBeUndefined();
+  });
+
   // Red if `buildRunReport` stops carrying the scene's stamp.
   it("names the rules that decided the camera", () => {
     const built = opening({});
