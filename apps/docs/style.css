@@ -51,6 +51,15 @@ kbd {
   border-radius: var(--dm-r);
 }
 
+/* The logo (the lockup, brand/README.md): Mintlify draws it 28px tall, which set
+   the word at 35.4px while its box ran cap top to foot (790 of 1000 units). The
+   mark made the box an em tall (1080 units) on 2026-12-12, so 28 * 1080 / 790
+   keeps the word at that size. */
+img.nav-logo {
+  height: 38.28px !important;
+  width: auto !important;
+}
+
 /* The navbar's setup button: colors.dark fills it in both modes, which is
    the page's own black in dark mode, so dark mode inverts it. */
 #topbar-cta-button .rounded-xl {

@@ -315,12 +315,31 @@ describe("brand copies", () => {
       /<g fill="currentColor">([\s\S]*)<\/g>\s*<\/svg>/,
     )?.[1];
     // The premise: the outlines were found, all seven letters' worth, and
-    // the mark's pieces (the folded mascot's ▶, ●, two legs and body).
+    // the mark's pieces (the pixel play's one path, the triangle and its
+    // solid pixels, and its twelve loose pixels).
     expect(d?.match(/Z/g)?.length ?? 0).toBeGreaterThanOrEqual(7);
-    expect(mark?.match(/<path |<circle |<rect /g)?.length).toBe(5);
+    expect(mark?.match(/<path |<rect /g)?.length).toBe(13);
     const logo = readDocs(copy);
     expect(logo).toContain(`<path fill="${fill}" d="${d}"/>`);
     expect(logo).toContain(`<g fill="${fill}">${mark}</g>`);
+  });
+  // style.css sets the logo's height (Mintlify's own is 28px); the word's size is that
+  // height over the box's, in the lockup's 1000-unit em. It was 35.4px before the
+  // mark made the box an em tall (2026-12-12), and the height keeps it there.
+  it("draws the logo so its word stays at 35.4px", () => {
+    const height = Number(
+      /img\.nav-logo\s*\{[^}]*height:\s*([\d.]+)px/.exec(
+        readDocs("style.css"),
+      )?.[1],
+    );
+    const box = Number(
+      /^<svg [^>]*viewBox="[-\d.]+ [-\d.]+ [\d.]+ ([\d.]+)"/.exec(
+        readDocs("logo/light.svg"),
+      )?.[1],
+    );
+    expect(height, "premise: style.css sizes img.nav-logo").toBeGreaterThan(0);
+    expect(box, "premise: the logo's viewBox was read").toBeGreaterThan(0);
+    expect(Math.abs((height * 1000) / box - 35.44)).toBeLessThanOrEqual(0.05);
   });
   it("docs.json points at those copies", () => {
     expect(docsJson().logo).toMatchObject({
