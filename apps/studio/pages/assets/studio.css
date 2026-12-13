@@ -133,11 +133,12 @@
   gap: 28px;
 }
 /* The bare mark in place of the disc and the wordmark, as tall as the
-   site header's (the author, 2026-11-14). Its span is `hidden` in the
+   site header's (the author, 2026-11-14): the pixel play, an em of the
+   header's 19px wordmark since 2026-12-12. Its span is `hidden` in the
    markup, so the extension never shows it. */
 [data-studio] .logomark {
   align-items: center;
-  height: 14px;
+  height: 19px;
   color: var(--ink);
 }
 [data-studio] .logomark .disc,
@@ -146,7 +147,7 @@
 }
 [data-studio] .logomark .figure {
   display: flex;
-  height: 14px;
+  height: 19px;
 }
 /* The site's nav: words in ink-2, the current page in ink, no pill. */
 [data-studio] .tabs {
@@ -1419,7 +1420,7 @@ input:is([type="text"], [type="search"], [type="number"], :not([type])):not(
    biome's noDescendingSpecificity holds them in ascending order. */
 [data-studio] .logomark .figure svg {
   width: auto;
-  height: 14px;
+  height: 19px;
   fill: currentColor;
 }
 

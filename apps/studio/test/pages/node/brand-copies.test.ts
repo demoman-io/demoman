@@ -37,8 +37,8 @@ describe("the Studio's brand copies", () => {
 });
 
 // The page bars draw the mark inline (`.logomark .figure`), by hand: its
-// pieces (the folded mascot's ▶, ●, two legs and body) have to be
-// brand/logomark.svg's.
+// pieces (the pixel play's one path and its twelve loose pixels) have to
+// be brand/logomark.svg's.
 describe("the Studio's inline mark", () => {
   const shapes = readFileSync(
     join(REPO, "brand", "logomark.svg"),
@@ -48,9 +48,9 @@ describe("the Studio's inline mark", () => {
     "%s's page bar draws brand/logomark.svg's mark",
     (page) => {
       expect(
-        shapes?.match(/<path |<circle |<rect /g)?.length,
-        "premise: brand/logomark.svg's ▶, ●, two legs and body were read",
-      ).toBe(5);
+        shapes?.match(/<path |<rect /g)?.length,
+        "premise: brand/logomark.svg's play and its twelve loose pixels were read",
+      ).toBe(13);
       const html = readFileSync(
         join(
           __dirname,
@@ -65,7 +65,7 @@ describe("the Studio's inline mark", () => {
         "utf8",
       );
       const inner = html.match(
-        /<span class="figure" hidden><svg viewBox="0 0 199 199"[^>]*>([\s\S]*?)<\/svg>/,
+        /<span class="figure" hidden><svg viewBox="182 80 294.8 240"[^>]*>([\s\S]*?)<\/svg>/,
       )?.[1];
       expect(inner, `${page}/index.html has no inline mark`).toBeDefined();
       expect(inner).toBe(shapes);

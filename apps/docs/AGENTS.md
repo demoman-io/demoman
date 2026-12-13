@@ -41,8 +41,9 @@ and `scripts/docs-demoscript.test.mjs` are its tests. The design is
   in `docs.json`. A moved page gets a redirect in `docs.json`.
 - **Look.** Tokens come from `internal/site/public/style.css` into
   `apps/docs/style.css`; dark values are derived there. The logos are
-  `brand/logomark.svg`'s figure, and the favicon is a byte copy of
-  demoman.io's `icon-512.png` (see `brand/README.md`).
+  demoman.io's header lockup (`brand/logomark.svg`'s mark beside the
+  wordmark), and the favicon is a byte copy of demoman.io's `icon-512.png`
+  (see `brand/README.md`).
 - **Prose:** minimal, no helper copy. Titles are at most four words and are
   the sidebar labels.
 
