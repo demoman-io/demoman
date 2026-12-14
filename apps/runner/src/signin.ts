@@ -33,8 +33,8 @@ import {
 import { type Launched, launch } from "./launch.js";
 import {
   PLATFORM_OVERRIDE_SAID,
-  recorderPlatform,
   visibleWindowRefusal,
+  windowsGate,
 } from "./platform.js";
 
 export interface SigninDeps {
@@ -77,7 +77,7 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
   }
   const env = deps.env ?? process.env;
   const platform = deps.platform ?? process.platform;
-  const recorder = recorderPlatform(platform, deps.arch ?? process.arch, env);
+  const recorder = windowsGate(platform, deps.arch ?? process.arch, env);
   if (!recorder.ok) {
     say(recorder.detail);
     return 1;

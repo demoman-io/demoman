@@ -50,6 +50,20 @@ export function recorderPlatform(
   };
 }
 
+/** The gate at the entry points that never asked `recorderPlatform` (the MCP
+ *  server's start, the Studio and its window, signin): they refuse Windows
+ *  while it is being built and nothing else, so arm64 Linux keeps opening the
+ *  Studio and answering each call by name. */
+export function windowsGate(
+  platform: string,
+  arch: string,
+  env: NodeJS.ProcessEnv = {},
+): PlatformAnswer {
+  return platform === "win32"
+    ? recorderPlatform(platform, arch, env)
+    : { ok: true };
+}
+
 /** Linux with neither an X11 nor a Wayland display: a headless server, CI,
  *  or an SSH session. Read by the screen read and by every visible window. */
 export const noDisplay = (env: NodeJS.ProcessEnv): boolean =>

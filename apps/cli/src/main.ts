@@ -40,7 +40,6 @@ import {
   PLATFORM_OVERRIDE_SAID,
   type RefreshResult,
   readRepo,
-  recorderPlatform,
   refreshKept,
   removeRepoFlow,
   signin,
@@ -48,6 +47,7 @@ import {
   usePrebuiltPages,
   type VerifyDeps,
   verifySetup,
+  windowsGate,
   withApp,
 } from "@demoman/runner/package";
 import {
@@ -81,7 +81,7 @@ import { PACKAGE_NAME } from "./names.js";
 import { parseRefreshArgs } from "./refresh-args.js";
 import { refreshCheck } from "./refresh-check.js";
 import { appRefusal } from "./refresh-lines.js";
-import { parseSetupArgs, platformRefusal, setup } from "./setup.js";
+import { parseSetupArgs, setup } from "./setup.js";
 import {
   ciPrompts,
   readSkill,
@@ -102,19 +102,16 @@ const log = (line: string): void => {
 /** Ends the process when this machine cannot record (Windows, while it is
  *  being built), saying why on stderr: the agent host shows an MCP server's
  *  stderr beside its failed start, and `demoman studio` would otherwise
- *  start a server and a window that refuse every call. The override
+ *  start a server and a window that refuse every call. Windows only: other
+ *  unsupported machines keep answering each call by name. The override
  *  (`DEMOMAN_PLATFORM_GATE=open`) says itself and goes on. */
 function refuseUnsupportedPlatform(): void {
-  const refusal = platformRefusal(process.platform, process.arch, process.env);
-  if (refusal !== null) {
-    log(refusal);
+  const gate = windowsGate(process.platform, process.arch, process.env);
+  if (!gate.ok) {
+    log(gate.detail);
     process.exit(1);
   }
-  if (
-    recorderPlatform(process.platform, process.arch, process.env).overridden
-  ) {
-    log(PLATFORM_OVERRIDE_SAID);
-  }
+  if (gate.overridden) log(PLATFORM_OVERRIDE_SAID);
 }
 /** The built-in wallpapers, shipped inside the studio pages, for every
  *  mode that can export (`ExportDeps.wallpapersDir`). */

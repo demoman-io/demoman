@@ -167,6 +167,14 @@ describe("Windows x64 while it is being built", () => {
     expect(h.launches).toHaveLength(0);
   });
 
+  it("lets arm64 Linux through: only Windows is refused here", async () => {
+    const h = harness({
+      host: { platform: "linux", arch: "arm64", env: { DISPLAY: ":0" } },
+    });
+    await h.window.open({});
+    expect(h.launches).toHaveLength(1);
+  });
+
   it("with the override says so and opens", async () => {
     const h = harness({
       host: {

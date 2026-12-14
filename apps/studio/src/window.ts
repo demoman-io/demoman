@@ -3,8 +3,8 @@ import {
   type BrowserFailure,
   classifyLaunchError,
   PLATFORM_OVERRIDE_SAID,
-  recorderPlatform,
   visibleWindowRefusal,
+  windowsGate,
 } from "@demoman/runner/studio";
 import type { Refusal } from "@demoman/studio-protocol";
 import { type BrowserContext, chromium, type Page } from "playwright";
@@ -244,7 +244,7 @@ export function createStudioWindow(o: {
     target: Parameters<StudioWindow["open"]>[0],
   ): ReturnType<StudioWindow["open"]> {
     const host = o.host ?? process;
-    const recorder = recorderPlatform(host.platform, host.arch, host.env);
+    const recorder = windowsGate(host.platform, host.arch, host.env);
     if (!recorder.ok) {
       return { reason: recorder.reason, detail: recorder.detail };
     }

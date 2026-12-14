@@ -81,6 +81,7 @@ export {
   PLATFORM_OVERRIDE_SAID,
   recorderPlatform,
   visibleWindowRefusal,
+  windowsGate,
 } from "./platform.js";
 export {
   type SigninAccountDeps,

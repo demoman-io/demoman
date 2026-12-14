@@ -579,7 +579,6 @@ it("refuses on a Linux machine with no display, launching nothing", async () => 
       cancel: () => undefined,
     }),
     platform: "linux",
-    arch: "x64",
     env: {},
     launchFn: async () => {
       launches += 1;
