@@ -44,6 +44,11 @@ export function parseTasklist(csv) {
   return out;
 }
 
+/** Whether a Codex config.toml holds the table setup writes: the plugin's
+ *  server (configs.ts, CODEX_SERVER), with or without its tools.* tables. */
+export const hasCodexTable = (toml) =>
+  /^\[plugins\."demoman@demoman"\.mcp_servers\.demoman[.\]]/m.test(toml);
+
 /** What is in `after` and not in `before`, by image name and pid. */
 export const newProcesses = (before, after) =>
   [...after].filter((p) => !before.has(p)).sort();
@@ -158,6 +163,22 @@ function selfTest() {
     pathsWithBackslash({ report: "docs\\r.json" }).bad.length === 1,
     "a string report path is read",
   );
+  // Codex: the text setup writes (configs.ts codexTables, as the configs test
+  // pins it). Red when hasCodexTable goes back to /^\[mcp_servers\.demoman\]/m.
+  const codex =
+    'model = "x"\n\n[plugins."demoman@demoman".mcp_servers.demoman]\ndefault_tools_approval_mode = "approve"\n\n[plugins."demoman@demoman".mcp_servers.demoman.tools.run]\napproval_mode = "prompt"\n';
+  assert(hasCodexTable(codex), "the plugin table setup writes is found");
+  assert(
+    hasCodexTable(
+      '[plugins."demoman@demoman".mcp_servers.demoman.tools.run]\napproval_mode = "prompt"\n',
+    ),
+    "a tools table alone is found",
+  );
+  assert(
+    !hasCodexTable('[mcp_servers.demoman]\ncommand = "npx"\n'),
+    "the old flat table is not the plugin's",
+  );
+  assert(!hasCodexTable('model = "x"\n'), "a config with no table has none");
   console.log("self-test: ok");
 }
 
@@ -239,7 +260,7 @@ function tasklist() {
 let failed = 0;
 /** `since`: a tasklist taken earlier, for a step that ends what began before
  *  it. `expected`: what a diff may name that is not a leak. */
-async function step(name, fn, { since, expected } = {}) {
+async function step(name, fn, { since, expected, settleMs = 0 } = {}) {
   const before = since ?? tasklist();
   try {
     const r = await fn();
@@ -248,7 +269,19 @@ async function step(name, fn, { since, expected } = {}) {
     failed++;
     say(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const after = tasklist();
+  // A browser still exiting is not a leak: look again until it is gone.
+  let after = tasklist();
+  for (
+    let waited = 0;
+    waited < settleMs &&
+    before.set !== undefined &&
+    after.set !== undefined &&
+    newProcesses(before.set, after.set).length > 0;
+    waited += 500
+  ) {
+    await sleep(500);
+    after = tasklist();
+  }
   if (before.set === undefined || after.set === undefined) {
     say(`left behind: unknown (${before.why ?? after.why})`);
   } else {
@@ -414,14 +447,10 @@ await step("agent entry: Codex", () => {
   );
   if (!existsSync(file))
     return { skip: `${file} does not exist (setup wrote no Codex config)` };
-  const toml = readFileSync(file, "utf8");
-  const at = toml.search(/^\[mcp_servers\.demoman\]/m);
-  if (at < 0) throw new Error(`${file} has no [mcp_servers.demoman] table`);
-  const rest = toml.slice(at + 1);
-  const next = rest.search(/^\[(?!mcp_servers\.demoman[.\]])/m);
-  const block = next < 0 ? rest : rest.slice(0, next);
+  if (!hasCodexTable(readFileSync(file, "utf8")))
+    throw new Error(`setup wrote no demoman table to ${file}`);
   say(
-    `  Codex: ComSpec ${/comspec/i.test(block) ? "PRESENT" : "absent"}; CLAUDE_CODE_GIT_BASH_PATH ${/CLAUDE_CODE_GIT_BASH_PATH/.test(block) ? "set" : "NOT SET"}; Git bin on PATH ${GIT_BIN.test(block) ? "yes" : "no"}`,
+    "  Codex: entries carry no env by design, so ComSpec and Git do not apply",
   );
 });
 
@@ -559,7 +588,7 @@ await step(
     if (client === undefined) return { skip: "no MCP client was started" };
     await client.close();
   },
-  { since: beforeMcp },
+  { since: beforeMcp, settleMs: 5000 },
 );
 
 await step("the MP4 is in Downloads", () => {
