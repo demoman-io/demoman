@@ -39,3 +39,11 @@ export function parseStudioArgs(args: string[]): StudioCommand {
   const [takeId] = positionals;
   return takeId === undefined ? { kind: "open" } : { kind: "open", takeId };
 }
+
+/** What `studio --stop` prints for a Studio that was stopped. */
+export function stoppedSentence(r: {
+  cutShort: number;
+  forced?: string;
+}): string {
+  return `Stopped the Studio.${r.cutShort > 0 ? " Work it was doing (an export, an add or a CI setup) was cut short." : ""}${r.forced === undefined ? "" : ` It was ended without its own shutdown: ${r.forced}.`}`;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseStudioArgs } from "../src/studio-args";
+import { parseStudioArgs, stoppedSentence } from "../src/studio-args";
 
 describe("parseStudioArgs", () => {
   it("opens the library with no arguments and a take with one id", () => {
@@ -31,5 +31,16 @@ describe("parseStudioArgs", () => {
       kind: "error",
       message: "studio does not take --stp",
     });
+  });
+});
+
+describe("stoppedSentence", () => {
+  it("says a forced stop was ended without its own shutdown, and why", () => {
+    expect(stoppedSentence({ cutShort: 0 })).toBe("Stopped the Studio.");
+    expect(
+      stoppedSentence({ cutShort: 0, forced: "the stop request answered 403" }),
+    ).toBe(
+      "Stopped the Studio. It was ended without its own shutdown: the stop request answered 403.",
+    );
   });
 });

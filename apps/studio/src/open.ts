@@ -388,6 +388,11 @@ export async function openStudio(o: {
     if (!stopped.stopped && stopped.why !== undefined) {
       notes.push(`The older studio was not stopped: ${stopped.why}`);
     }
+    if (stopped.forced !== undefined) {
+      notes.push(
+        `The older studio was ended without its own shutdown: ${stopped.forced}.`,
+      );
+    }
     return null;
   };
 
@@ -481,6 +486,8 @@ export async function stopStudio(o: {
   cutShort: number;
   /** Set when nothing was stopped but something may still be running. */
   why?: string;
+  /** Set when the Studio was ended without running its own shutdown: why. */
+  forced?: string;
 }> {
   const found = await readStudioState(o.home);
   if (found === null) return { stopped: false, cutShort: 0 };
@@ -524,8 +531,12 @@ export async function stopStudio(o: {
   } else signal("SIGTERM");
   const deadline = Date.now() + (o.waitMs ?? 10_000);
   while (pidAlive(found.pid) && Date.now() < deadline) await sleep(40);
+  let forced: string | undefined;
   if (pidAlive(found.pid)) {
     if (win) {
+      forced =
+        routeFailed ??
+        `it took the stop request but did not exit within ${(o.waitMs ?? 10_000) / 1000} s`;
       const ended = await (o.deps?.endTree ?? endTree)(found.pid, {
         graceMs: 0,
         waitMs: 5000,
@@ -543,5 +554,9 @@ export async function stopStudio(o: {
     } else signal("SIGKILL");
     await removeStudioState(o.home, found.pid);
   }
-  return { stopped: true, cutShort: live.ping.queued };
+  return {
+    stopped: true,
+    cutShort: live.ping.queued,
+    ...(forced === undefined ? {} : { forced }),
+  };
 }

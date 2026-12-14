@@ -545,6 +545,8 @@ describe("stopStudio", () => {
     // A live process that answers the ping but not the stop: a bare server.
     const server = await listening((req, res) => {
       res.setHeader("content-type", "application/json");
+      // The stop is taken (202) and then ignored.
+      res.statusCode = req.url === "/api/ping" ? 200 : 202;
       res.end(
         req.url === "/api/ping"
           ? JSON.stringify({
@@ -577,7 +579,11 @@ describe("stopStudio", () => {
         graceMs: 0,
         waitMs: 5000,
       });
-      expect(r).toEqual({ stopped: true, cutShort: 3 });
+      expect(r).toEqual({
+        stopped: true,
+        cutShort: 3,
+        forced: "it took the stop request but did not exit within 0.1 s",
+      });
     } finally {
       server.close();
     }
@@ -608,6 +614,36 @@ describe("stopStudio", () => {
       expect(r.stopped).toBe(false);
       expect(r.why).toContain("it answered 403");
       expect(r.why).toContain("access denied");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a stop route that fails but a tree that ends is stopped, and says it was forced", async () => {
+    const server = await listening((req, res) => {
+      // Refused on purpose, whatever the status the real route would use.
+      res.statusCode = req.url === "/api/ping" ? 200 : 500;
+      res.end(JSON.stringify({ version: "v", pid: process.pid, queued: 2 }));
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "v",
+        }),
+      );
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree: async () => ({ gone: true as const }) },
+        waitMs: 100,
+      });
+      expect(r.stopped).toBe(true);
+      expect(r.forced).toContain("it answered 500");
     } finally {
       server.close();
     }
