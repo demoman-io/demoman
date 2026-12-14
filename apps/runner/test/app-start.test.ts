@@ -1242,6 +1242,34 @@ describe("on Windows", () => {
     expect(kills).toContainEqual([-4242, "SIGTERM"]);
   });
 
+  it("a reset that times out and cannot be stopped says why", async () => {
+    const sp = fakeSpawn(null, 4242);
+    const r = started(
+      await startApp(
+        app({ reset: "bash reset.sh", timeoutSeconds: 1 }),
+        opts({ mode: "reuse" }),
+        {
+          spawn: sp.fn,
+          fetch: (async () => new Response("ok")) as typeof fetch,
+          host: host({
+            run: async () => ({
+              code: 1,
+              stdout: "",
+              stderr: "Zugriff verweigert",
+            }),
+          }),
+        },
+      ),
+    );
+    const got = await r.reset();
+    expect(sp.calls).toHaveLength(1); // premise: the reset was spawned and hung
+    expect(got.ok).toBe(false);
+    if (got.ok) return;
+    expect(got.detail).toContain("could not be stopped");
+    expect(got.detail).toContain("taskkill /PID 4242 exit 1");
+    expect(got.detail).not.toContain("was stopped");
+  }, 10_000);
+
   it("stop says what it could not stop", async () => {
     const sp = fakeSpawn(null, 4242);
     const runs: string[][] = [];

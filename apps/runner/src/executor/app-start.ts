@@ -268,19 +268,23 @@ export async function startApp(
       delay(app.timeoutSeconds * 1000).then(() => null),
     ]);
     if (done === null) {
-      await endGroup(r.child, d.host);
+      const ended = await endGroup(r.child, d.host);
+      // Still running, it may hold a lock the next flow waits on: say so.
+      const stopped = ended.gone
+        ? "was stopped"
+        : `could not be stopped (${ended.why})`;
       // A refusal printed before the hang is still the answer.
       const said = r.marker();
       if (said?.kind === "refused")
         return {
           ok: false,
           reason: "reset refused",
-          detail: `\`${app.reset}\`: ${redact(said.text)} (it was then stopped after ${app.timeoutSeconds} s without finishing); a reset deletes only data Demoman made: ${SAFE_RESETS}`,
+          detail: `\`${app.reset}\`: ${redact(said.text)} (it ${ended.gone ? "was then stopped" : stopped} after ${app.timeoutSeconds} s without finishing); a reset deletes only data Demoman made: ${SAFE_RESETS}`,
         };
       return {
         ok: false,
         reason: "reset failed",
-        detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and was stopped${said ? ` after it reset ${said.kind} ${redact(said.text)}` : ""}; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
+        detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and ${stopped}${said ? ` after it reset ${said.kind} ${redact(said.text)}` : ""}; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
       };
     }
     const { code, signal } = done;
