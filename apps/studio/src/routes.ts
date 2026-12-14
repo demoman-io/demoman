@@ -118,7 +118,11 @@ export const FRAME_CACHE = "private, max-age=31536000, immutable";
 const FOLDERS_MAX = 500;
 
 /** Runs a tool; rejects with its own words. */
-export type RunTool = (cmd: string, args: string[]) => Promise<void>;
+export type RunTool = (
+  cmd: string,
+  args: string[],
+  options?: { windowsVerbatimArguments?: boolean },
+) => Promise<void>;
 
 /** How long a reveal tool may run before it counts as showing the file.
  *  `open -R` and a desktop's `xdg-open` return at once; xdg-open's generic
@@ -184,9 +188,14 @@ export const spawnTool = (
   args: string[],
   onLate: (error: Error) => void = () => {},
   start: typeof spawn = spawn,
+  options: { windowsVerbatimArguments?: boolean } = {},
 ): Promise<void> =>
   new Promise((resolve, reject) => {
-    const child = start(cmd, args, { detached: true, stdio: "ignore" });
+    const child = start(cmd, args, {
+      detached: true,
+      stdio: "ignore",
+      ...options,
+    });
     let spawned = false;
     // Before spawn the error rejects; after it the request is answered, so
     // it is said through `onLate`.
@@ -206,10 +215,17 @@ export function revealFile(
   run: RunTool = runTool,
 ): Promise<void> {
   if (platform === "darwin") return run("open", ["-R", path]);
-  // Explorer's /select, is one argv element; node quotes it when the path
-  // holds a space. Explorer exits 1 even when it shows the file, so the
-  // production tool (`spawnTool`) resolves on spawn, not on exit.
-  if (platform === "win32") return run("explorer.exe", [`/select,${path}`]);
+  // Explorer parses its own command line and wants `/select,"<path>"`: left
+  // to node, an element with a space becomes `"/select,<path>"`, and a comma
+  // in the name splits it. So the quotes are ours and verbatim. A Windows
+  // path cannot hold `"`, so they cannot be closed early. Explorer exits 1
+  // even when it shows the file, so the production tool (`spawnTool`)
+  // resolves on spawn, not on exit.
+  if (platform === "win32") {
+    return run("explorer.exe", [`/select,"${path}"`], {
+      windowsVerbatimArguments: true,
+    });
+  }
   return run("xdg-open", [dirname(path)]);
 }
 
@@ -256,12 +272,17 @@ export function createRoutes(o: {
   const reveal =
     o.reveal ??
     ((path: string) =>
-      revealFile(path, process.platform, (cmd, args) =>
+      revealFile(path, process.platform, (cmd, args, options) =>
         process.platform === "win32"
-          ? spawnTool(cmd, args, (error) =>
-              log(
-                `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
-              ),
+          ? spawnTool(
+              cmd,
+              args,
+              (error) =>
+                log(
+                  `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
+                ),
+              spawn,
+              options,
             )
           : runTool(cmd, args, REVEAL_SETTLE_MS, (error) =>
               log(

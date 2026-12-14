@@ -1648,10 +1648,12 @@ describe("reveal", () => {
 describe("revealFile", () => {
   const recording = () => {
     const ran: Array<[string, string[]]> = [];
-    const run = async (cmd: string, args: string[]) => {
+    const options: unknown[] = [];
+    const run = async (cmd: string, args: string[], o?: unknown) => {
       ran.push([cmd, args]);
+      options.push(o);
     };
-    return { ran, run };
+    return { ran, run, options };
   };
 
   it("selects the file in Finder on macOS", async () => {
@@ -1682,16 +1684,39 @@ describe("revealFile", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it("selects the file in Explorer on Windows, as one argv element", async () => {
-    const { ran, run } = recording();
+  it('selects the file in Explorer on Windows as /select,"<path>", verbatim', async () => {
+    const { ran, run, options } = recording();
     await revealFile("C:\\x\\a.mp4", "win32", run);
-    expect(ran).toEqual([["explorer.exe", ["/select,C:\\x\\a.mp4"]]]);
+    expect(ran).toEqual([["explorer.exe", ['/select,"C:\\x\\a.mp4"']]]);
+    expect(options).toEqual([{ windowsVerbatimArguments: true }]);
   });
 
-  it("a path with a space stays one argv element", async () => {
-    const { ran, run } = recording();
-    await revealFile("C:\\a b\\x.mp4", "win32", run);
-    expect(ran).toEqual([["explorer.exe", ["/select,C:\\a b\\x.mp4"]]]);
+  it("a path with a space or a comma is one quoted element", async () => {
+    for (const path of ["C:\\a b\\x.mp4", "C:\\v\\Checkout, v2.mp4"]) {
+      const { ran, run } = recording();
+      await revealFile(path, "win32", run);
+      expect(ran).toEqual([["explorer.exe", [`/select,"${path}"`]]]);
+    }
+  });
+
+  it("spawnTool hands windowsVerbatimArguments to the spawn options", async () => {
+    const seen: unknown[] = [];
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    const done = spawnTool(
+      "x",
+      [],
+      () => {},
+      ((_c: string, _a: string[], o: unknown) => {
+        seen.push(o);
+        return child;
+      }) as unknown as typeof spawn,
+      { windowsVerbatimArguments: true },
+    );
+    child.emit("spawn");
+    await done;
+    expect(seen).toEqual([
+      { detached: true, stdio: "ignore", windowsVerbatimArguments: true },
+    ]);
   });
 
   it("spawnTool resolves on spawn though the tool exits 1", async () => {
