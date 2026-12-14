@@ -318,7 +318,7 @@ describe("opencodeAsks", () => {
 });
 
 describe("connected readers", () => {
-  const entry = cursorEntry("/opt/node/bin");
+  const entry = cursorEntry("/opt/node/bin", "darwin");
   it("say no for an absent file", () => {
     for (const read of [
       claudeConnected,
@@ -362,7 +362,7 @@ describe("connected readers", () => {
         }),
       ),
     ).toBe(false);
-    const oc = opencodeEntry("/opt/node/bin");
+    const oc = opencodeEntry("/opt/node/bin", "darwin");
     expect(
       opencodeConnected(JSON.stringify({ mcp: { servers: { demoman: oc } } })),
     ).toBe(true);
@@ -560,10 +560,10 @@ describe("NPX_PREFIX", () => {
 });
 
 describe("cursorServer", () => {
-  const entry = cursorEntry("/opt/node/bin");
+  const entry = cursorEntry("/opt/node/bin", "darwin");
 
   it("cursorEntry runs the newest demoman through an absolute npx with its node on PATH", () => {
-    expect(cursorEntry("/opt/node/bin")).toEqual({
+    expect(cursorEntry("/opt/node/bin", "darwin")).toEqual({
       type: "stdio",
       command: "/opt/node/bin/npx",
       // Red without NPX_PREFIX: the folder Cursor starts in chooses what
@@ -583,8 +583,12 @@ describe("cursorServer", () => {
       "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
       "--prefix",
     ]);
-    expect(win.env.PATH.startsWith("C:\\Program Files\\nodejs;")).toBe(true);
-    expect(win.env.PATH).not.toContain("/usr/bin");
+    expect(win.env.PATH).toBe(
+      "C:\\Program Files\\nodejs;C:\\Windows\\System32;C:\\Windows",
+    );
+    expect(
+      cursorEntry("C:\\Program Files\\nodejs", "win32", "D:\\Win").env.PATH,
+    ).toBe("C:\\Program Files\\nodejs;D:\\Win\\System32;D:\\Win");
     // setup must still recognise its own Windows entry on the next run.
     const out = cursorServer(
       JSON.stringify({ mcpServers: { demoman: win } }),
@@ -694,7 +698,7 @@ describe("isOurSkill", () => {
 });
 
 describe("opencodeServer", () => {
-  const entry = opencodeEntry("/opt/node/bin");
+  const entry = opencodeEntry("/opt/node/bin", "darwin");
   // The README's paste-in block and the author's own hand-written entry:
   // OpenCode's older flat form, pinned.
   const flat = (version: string) => ({

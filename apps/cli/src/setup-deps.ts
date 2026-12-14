@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { constants, homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, win32 } from "node:path";
 import {
   confirm,
   isCancel,
@@ -246,17 +246,28 @@ export function stableNodeBin(
   execPath: string,
   pathEnv: string,
   realpath: (p: string) => string,
+  platform: string = process.platform,
 ): string {
-  for (const dir of pathEnv.split(":")) {
-    if (dir === "" || dir.includes("/fnm_multishells/")) continue;
+  const windows = platform === "win32";
+  const [sep, npx, node, same] = windows
+    ? [
+        ";",
+        "npx.cmd",
+        "node.exe",
+        (a: string, b: string) => a.toLowerCase() === b.toLowerCase(),
+      ]
+    : [":", "npx", "node", (a: string, b: string) => a === b];
+  const at = windows ? win32.join : join;
+  for (const dir of pathEnv.split(sep)) {
+    if (dir === "" || /[\\/]fnm_multishells[\\/]/.test(dir)) continue;
     try {
-      realpath(join(dir, "npx"));
-      if (realpath(join(dir, "node")) === execPath) return dir;
+      realpath(at(dir, npx));
+      if (same(realpath(at(dir, node)), execPath)) return dir;
     } catch {
       // No npx or node in this folder: the next one may hold them.
     }
   }
-  return dirname(execPath);
+  return windows ? win32.dirname(execPath) : dirname(execPath);
 }
 
 /** The skill shipped beside cli.mjs (scripts/build.mjs, step 3c), or
@@ -415,6 +426,7 @@ export function realSetupDeps(
       realpathSync(process.execPath),
       process.env.PATH ?? "",
       realpathSync,
+      process.platform,
     ),
     skill: readSkill(distDir),
     exists: (path) => existsSync(path),

@@ -987,7 +987,11 @@ const cursor: Wire = (d, asks) => {
   if (!canWriteEntry(d, "Cursor", again)) return result("failed");
 
   const mcpPath = `${d.home}/.cursor/mcp.json`;
-  const entry = cursorEntry(d.nodeBin, d.platform);
+  const entry = cursorEntry(
+    d.nodeBin,
+    d.platform,
+    d.env.SystemRoot || undefined,
+  );
   const pasteIn = `add this under "mcpServers" in ${mcpPath}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const file = d.readText(mcpPath);
   if ("error" in file) {
@@ -1105,7 +1109,7 @@ function canWriteEntry(d: SetupDeps, agent: AgentName, again: string): boolean {
   const missing = needed.find((p) => !d.exists(p));
   if (missing) {
     d.say(
-      `${agent}: there is no ${d.platform === "win32" ? "node.exe and npm's npx-cli.js" : "npx"} beside the Node running setup (${missing}), so an entry naming it could not start — run setup with a Node that has npx`,
+      `${agent}: there is no ${win32.basename(missing.replaceAll("/", "\\"))} beside the Node running setup (${missing}), so an entry naming it could not start — run setup with a Node that has npx`,
     );
     return false;
   }
@@ -1178,7 +1182,11 @@ const opencode: Wire = (d, asks) => {
 
   const dir = opencodeDir(d.home, d.env);
   const config = `${dir}/opencode.json`;
-  const entry = opencodeEntry(d.nodeBin, d.platform);
+  const entry = opencodeEntry(
+    d.nodeBin,
+    d.platform,
+    d.env.SystemRoot || undefined,
+  );
   const pasteIn = (file: string) =>
     `add this under "mcp" → "servers" in ${file}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const jsonc = `${dir}/opencode.jsonc`;

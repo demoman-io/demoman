@@ -288,10 +288,13 @@ export interface CursorEntry {
 export const NPX_PREFIX = ["--prefix", "~/"];
 
 /** An entry's PATH: the npx it names is a node script, so that node first. */
-const entryPath = (nodeBin: string, platform: string): string =>
-  // shortcut: System32 assumed at C:\\Windows, read %SystemRoot% if a drive differs.
+const entryPath = (
+  nodeBin: string,
+  platform: string,
+  systemRoot: string,
+): string =>
   platform === "win32"
-    ? `${nodeBin};C:\\Windows\\System32;C:\\Windows`
+    ? `${nodeBin};${win32.join(systemRoot, "System32")};${systemRoot}`
     : `${nodeBin}:/usr/bin:/bin:/usr/sbin:/sbin`;
 
 /** What an entry runs. On Windows node.exe and npm's npx-cli.js, not npx.cmd:
@@ -311,6 +314,7 @@ const npxCommand = (
 export function cursorEntry(
   nodeBin: string,
   platform: string = process.platform,
+  systemRoot = "C:\\Windows",
 ): CursorEntry {
   const { command, lead } = npxCommand(nodeBin, platform);
   return {
@@ -319,7 +323,10 @@ export function cursorEntry(
     args: [...lead, ...NPX_PREFIX, "-y", `${PACKAGE_NAME}@latest`, "mcp"],
     // DEMOMAN_CLIENT tells the server it is Cursor's, so it keeps
     // ~/.cursor/skills/record-demo current (agent-skill.ts).
-    env: { PATH: entryPath(nodeBin, platform), DEMOMAN_CLIENT: "cursor" },
+    env: {
+      PATH: entryPath(nodeBin, platform, systemRoot),
+      DEMOMAN_CLIENT: "cursor",
+    },
   };
 }
 
@@ -339,6 +346,7 @@ export interface OpencodeEntry {
 export function opencodeEntry(
   nodeBin: string,
   platform: string = process.platform,
+  systemRoot = "C:\\Windows",
 ): OpencodeEntry {
   const { command, lead } = npxCommand(nodeBin, platform);
   return {
@@ -352,7 +360,7 @@ export function opencodeEntry(
       "mcp",
     ],
     environment: {
-      PATH: entryPath(nodeBin, platform),
+      PATH: entryPath(nodeBin, platform, systemRoot),
       DEMOMAN_CLIENT: "opencode",
     },
   };

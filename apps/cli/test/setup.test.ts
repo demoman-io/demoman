@@ -252,9 +252,13 @@ describe("setup", () => {
     };
     const without = await run([`${nodeBin}\\node.exe`]);
     expect(without.out()).toContain(
-      `Cursor: there is no node.exe and npm's npx-cli.js beside the Node running setup (${cli})`,
+      `Cursor: there is no npx-cli.js beside the Node running setup (${cli})`,
     );
     // Positive control: with both present Cursor is not refused for this reason.
+    const noExe = await run([cli]);
+    expect(noExe.out()).toContain(
+      `Cursor: there is no node.exe beside the Node running setup (${nodeBin}\\node.exe)`,
+    );
     const both = await run([`${nodeBin}\\node.exe`, cli]);
     expect(both.out()).not.toContain("beside the Node running setup");
   });
@@ -1337,7 +1341,7 @@ describe("setup", () => {
       );
       expect(await setup(m.d)).toBe(0);
       expect(JSON.parse(m.files.get(MCP) ?? "")).toEqual({
-        mcpServers: { demoman: cursorEntry("/opt/node/bin") },
+        mcpServers: { demoman: cursorEntry("/opt/node/bin", "darwin") },
       });
       expect(m.files.get(SKILL_FILE)).toBe(SKILL);
       expect(m.calls).toContain("agent mcp enable demoman");
@@ -1479,7 +1483,7 @@ describe("setup", () => {
       m.files.set(APP, "");
       expect(await setup(m.d)).toBe(0);
       expect(JSON.parse(m.files.get(MCP) ?? "").mcpServers.demoman).toEqual(
-        cursorEntry("/opt/node/bin"),
+        cursorEntry("/opt/node/bin", "darwin"),
       );
       expect(m.out()).toContain(
         'Cursor: `/Users/u/.local/bin/agent --version` did not answer as Cursor\'s agent CLI (it said "agent 0.4.1")',
@@ -1533,7 +1537,7 @@ describe("setup", () => {
       expect(
         JSON.parse(m.files.get("/home/u/.cursor/mcp.json") ?? "").mcpServers
           .demoman,
-      ).toEqual(cursorEntry("/opt/node/bin"));
+      ).toEqual(cursorEntry("/opt/node/bin", "darwin"));
       expect(m.out()).toContain(
         "Cursor: Demoman is connected and updates itself, but in the Cursor app",
       );
@@ -1604,7 +1608,7 @@ describe("setup", () => {
       m.files.set(APP, "");
       expect(await setup(m.d)).toBe(0);
       expect(JSON.parse(m.files.get(MCP) ?? "").mcpServers.demoman).toEqual(
-        cursorEntry("/opt/node/bin"),
+        cursorEntry("/opt/node/bin", "darwin"),
       );
       expect(m.out()).toContain(
         "Cursor: Demoman is connected and updates itself, but in the Cursor app its tools may ask once each, because the app keeps its allow-list where setup cannot write it",
@@ -2070,7 +2074,7 @@ describe("setup's OpenCode step", () => {
   const DIR = "/Users/u/.config/opencode";
   const CONFIG = `${DIR}/opencode.json`;
   const SKILL_FILE = `${DIR}/skills/record-demo/SKILL.md`;
-  const ENTRY = opencodeEntry("/opt/node/bin");
+  const ENTRY = opencodeEntry("/opt/node/bin", "darwin");
   const withOpencode = (version = "opencode v2.0.32\n") =>
     machine({ answers: { "opencode --version": OK(version) } });
   const ASK_ATTACH = {

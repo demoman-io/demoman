@@ -246,6 +246,28 @@ describe("stableNodeBin", () => {
     ).toBe("/opt/homebrew/bin");
   });
 
+  it("on Windows splits PATH on ; and finds node.exe and npx.cmd", () => {
+    const dir = "C:\\Program Files\\nodejs";
+    const real = "C:\\Users\\u\\nvm\\v22\\node.exe";
+    const win: Record<string, string> = {
+      [`${dir}\\npx.cmd`]: `${real}\\..\\npx.cmd`,
+      [`${dir}\\node.exe`]: real,
+    };
+    const resolve = (p: string): string => {
+      const to = win[p];
+      if (to !== undefined) return to;
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    };
+    // Premise: the symlinked folder's node.exe leads to the running one.
+    expect(resolve(`${dir}\\node.exe`)).toBe(real);
+    expect(stableNodeBin(real, `C:\\Windows;${dir}`, resolve, "win32")).toBe(
+      dir,
+    );
+    expect(stableNodeBin(real, "C:\\Windows", resolve, "win32")).toBe(
+      "C:\\Users\\u\\nvm\\v22",
+    );
+  });
+
   it("falls back to the running node's own folder", () => {
     expect(
       stableNodeBin(exec, "/usr/bin:/opt/homebrew/opt/node@18/bin", realpath),
