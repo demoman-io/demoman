@@ -43,6 +43,18 @@ const serveFake = (version = "0.0.0-test") => ({
   command: process.execPath,
   args: [FAKE, home, version],
 });
+const listening = (
+  handler: Parameters<typeof createServer>[1] & object,
+): Promise<{ port: number; close: () => void }> =>
+  new Promise((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, "127.0.0.1", () =>
+      resolve({
+        port: (server.address() as { port: number }).port,
+        close: () => server.close(),
+      }),
+    );
+  });
 const servings = async (): Promise<number> =>
   (
     (await readFile(join(home, "studio.log"), "utf8")).match(
@@ -493,6 +505,221 @@ describe("stopStudio", () => {
         stopped: false,
         cutShort: 0,
       });
+    },
+    CASE_MS,
+  );
+
+  it(
+    "on Windows stopStudio asks the route, never a signal",
+    async () => {
+      await openStudio({ home, version: "0.0.0-test", serve: serveFake() });
+      const s = await readStudioState(home);
+      if (s === null || "unreadable" in s) throw new Error("no state");
+      const kill = vi.spyOn(process, "kill");
+      const endTree = vi.fn(async () => ({ gone: true as const }));
+      try {
+        const r = await stopStudio({
+          home,
+          platform: "win32",
+          deps: { endTree },
+        });
+        expect(r).toEqual({ stopped: true, cutShort: 0 });
+        const signals = kill.mock.calls.filter(([, sig]) => sig !== 0);
+        expect(signals, "a signal was sent").toEqual([]);
+        // The route ran the stop: the Studio's log says so, once.
+        const log = await readFile(join(home, "studio.log"), "utf8");
+        expect(log.match(/studio: stop request; stopping/g) ?? []).toHaveLength(
+          1,
+        );
+      } finally {
+        kill.mockRestore();
+      }
+      // The route ended it: a gone process needs no tree ended.
+      expect(endTree).not.toHaveBeenCalled();
+      expect(() => process.kill(s.pid, 0)).toThrow();
+    },
+    CASE_MS,
+  );
+
+  it("a Studio that ignores the route is ended as a tree", async () => {
+    // A live process that answers the ping but not the stop: a bare server.
+    const server = await listening((req, res) => {
+      res.setHeader("content-type", "application/json");
+      // The stop is taken (202) and then ignored.
+      res.statusCode = req.url === "/api/ping" ? 200 : 202;
+      res.end(
+        req.url === "/api/ping"
+          ? JSON.stringify({
+              version: "0.0.0-test",
+              pid: process.pid,
+              queued: 3,
+            })
+          : "{}",
+      );
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "0.0.0-test",
+        }),
+      );
+      const endTree = vi.fn(async () => ({ gone: true as const }));
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree },
+        waitMs: 100,
+      });
+      expect(endTree).toHaveBeenCalledWith(process.pid, {
+        graceMs: 0,
+        waitMs: 5000,
+      });
+      expect(r).toEqual({
+        stopped: true,
+        cutShort: 3,
+        forced: "it took the stop request but did not exit within 0.1 s",
+      });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a stop route that fails and a tree that cannot be ended are both said", async () => {
+    const server = await listening((req, res) => {
+      res.statusCode = req.url === "/api/ping" ? 200 : 403;
+      res.end(JSON.stringify({ version: "v", pid: process.pid, queued: 0 }));
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "v",
+        }),
+      );
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree: async () => ({ gone: false, why: "access denied" }) },
+        waitMs: 100,
+      });
+      expect(r.stopped).toBe(false);
+      expect(r.why).toContain("it answered 403");
+      expect(r.why).toContain("access denied");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a stop route that fails but a tree that ends is stopped, and says it was forced", async () => {
+    const server = await listening((req, res) => {
+      // Refused on purpose, whatever the status the real route would use.
+      res.statusCode = req.url === "/api/ping" ? 200 : 500;
+      res.end(JSON.stringify({ version: "v", pid: process.pid, queued: 2 }));
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "v",
+        }),
+      );
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree: async () => ({ gone: true as const }) },
+        waitMs: 100,
+      });
+      expect(r.stopped).toBe(true);
+      expect(r.forced).toContain("it answered 500");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a Studio that never starts and cannot be ended says why", async () => {
+    const ended: number[] = [];
+    const r = await openStudio({
+      home,
+      version: "0.0.0-test",
+      serve: {
+        command: process.execPath,
+        args: ["-e", "setTimeout(() => {}, 20000)"],
+      },
+      waitMs: 300,
+      platform: "win32",
+      host: { platform: "linux", env: { DISPLAY: ":0" } },
+      deps: {
+        endTree: async (pid) => {
+          ended.push(pid);
+          process.kill(pid, "SIGKILL");
+          return { gone: false, why: "taskkill exit 1: Zugriff verweigert" };
+        },
+      },
+    });
+    expect(ended).toHaveLength(1);
+    expect(r).toMatchObject({ reason: "studioDidNotStart" });
+    expect((r as { detail: string }).detail).toContain(
+      "taskkill exit 1: Zugriff verweigert",
+    );
+  });
+
+  it("a tree that cannot be ended is said, not reported as stopped", async () => {
+    const server = await listening((_req, res) => {
+      res.end(JSON.stringify({ version: "v", pid: process.pid, queued: 0 }));
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "v",
+        }),
+      );
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree: async () => ({ gone: false, why: "access denied" }) },
+        waitMs: 100,
+      });
+      expect(r.stopped).toBe(false);
+      expect(r.why).toContain("access denied");
+    } finally {
+      server.close();
+    }
+  });
+
+  it(
+    "the Studio starts with no console window",
+    async () => {
+      const seen: unknown[] = [];
+      const spawnSpy = ((...args: unknown[]) => {
+        seen.push(args[2]);
+        return (spawn as (...a: unknown[]) => unknown)(...args);
+      }) as unknown as typeof spawn;
+      await openStudio({
+        home,
+        version: "0.0.0-test",
+        serve: serveFake(),
+        deps: { spawn: spawnSpy },
+      });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ windowsHide: true });
     },
     CASE_MS,
   );

@@ -10,6 +10,12 @@ import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { APP_FILE, type AppSpec, scrubSecrets } from "@demoman/run-core";
+import {
+  endTree,
+  type ProcessHost,
+  shellCommand,
+  whoListens,
+} from "../processes.js";
 
 export type AppStartRefusal = {
   reason:
@@ -70,6 +76,8 @@ export interface AppStartDeps {
   ): Promise<{ code: number; stdout: string; stderr: string }>;
   now(): number;
   sleep(ms: number): Promise<void>;
+  /** Platform, shell lookup and kills; the real host unless a test passes one. */
+  host?: Partial<ProcessHost>;
 }
 
 /** How far behind the real clock `now` may be. The page's clock is pinned
@@ -140,24 +148,6 @@ function shellWords(s: string): string[] {
   }
   if (word !== null) words.push(word);
   return words;
-}
-
-/** What listens on a local TCP port, as "<command> (pid <pid>)", from
- *  `lsof`; null when lsof is missing, fails or sees nothing. Never throws. */
-export function whoListens(port: number): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile(
-      "lsof",
-      ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"],
-      { timeout: 3000 },
-      (error, stdout) => {
-        if (error) return resolve(null);
-        const pid = /^p(\d+)$/m.exec(stdout)?.[1];
-        const command = /^c(.+)$/m.exec(stdout)?.[1];
-        resolve(pid && command ? `${command} (pid ${pid})` : null);
-      },
-    );
-  });
 }
 
 export async function startApp(
@@ -266,25 +256,35 @@ export async function startApp(
     o.log(`resetting: \`${app.reset}\``);
     // Its own process group, so a reset that hangs (a lock the app holds, a
     // prompt) is ended whole, within the app's own timeout (review).
-    const r = launch(d.spawn, app.reset, o.root, env, true);
+    const r = await launch(d.spawn, app.reset, o.root, env, true, d.host);
+    if ("refused" in r)
+      return {
+        ok: false,
+        reason: "reset failed",
+        detail: `\`${app.reset}\` was not run: ${r.refused}`,
+      };
     const done = await Promise.race([
       r.exited,
       delay(app.timeoutSeconds * 1000).then(() => null),
     ]);
     if (done === null) {
-      await endGroup(r.child);
+      const ended = await endGroup(r.child, d.host);
+      // Still running, it may hold a lock the next flow waits on: say so.
+      const stopped = ended.gone
+        ? "was stopped"
+        : `could not be stopped (${ended.why})`;
       // A refusal printed before the hang is still the answer.
       const said = r.marker();
       if (said?.kind === "refused")
         return {
           ok: false,
           reason: "reset refused",
-          detail: `\`${app.reset}\`: ${redact(said.text)} (it was then stopped after ${app.timeoutSeconds} s without finishing); a reset deletes only data Demoman made: ${SAFE_RESETS}`,
+          detail: `\`${app.reset}\`: ${redact(said.text)} (it ${ended.gone ? "was then stopped" : stopped} after ${app.timeoutSeconds} s without finishing); a reset deletes only data Demoman made: ${SAFE_RESETS}`,
         };
       return {
         ok: false,
         reason: "reset failed",
-        detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and was stopped${said ? ` after it reset ${said.kind} ${redact(said.text)}` : ""}; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
+        detail: `\`${app.reset}\` did not finish within ${app.timeoutSeconds} s and ${stopped}${said ? ` after it reset ${said.kind} ${redact(said.text)}` : ""}; fix the reset command in ${APP_FILE}, or raise timeoutSeconds there`,
       };
     }
     const { code, signal } = done;
@@ -319,6 +319,7 @@ export async function startApp(
     const u = new URL(app.url);
     const who = await whoListens(
       Number(u.port || (u.protocol === "https:" ? 443 : 80)),
+      d.host,
     );
     return {
       reason: "appPortTaken",
@@ -354,8 +355,8 @@ export async function startApp(
       // Exited before stop: whatever it left running is out of reach, and is
       // named only when it still listens at the URL (nothing did before).
       const exitedFirst = proc.exited.done;
-      if (!(await endGroup(proc.child)))
-        left.push(`the process \`${app.start}\``);
+      const ended = await endGroup(proc.child, d.host);
+      if (!ended.gone) left.push(`the process \`${app.start}\` (${ended.why})`);
       else if (exitedFirst && (await listening(app.url)))
         left.push(`the process \`${app.start}\` started after it exited`);
     }
@@ -448,7 +449,8 @@ export async function startApp(
 
   for (const cmd of app.install) {
     o.log(`installing: \`${cmd}\``);
-    const inst = launch(d.spawn, cmd, o.root, env, false);
+    const inst = await launch(d.spawn, cmd, o.root, env, false, d.host);
+    if ("refused" in inst) return refuse("appInstallFailed", inst.refused, "");
     const { code, signal } = await inst.exited;
     if (code !== 0) {
       await Promise.race([inst.drained, delay(DRAIN_MS)]);
@@ -462,7 +464,9 @@ export async function startApp(
 
   o.log(`starting: \`${app.start}\``);
   o.log(`waiting for ${app.url} (up to ${app.timeoutSeconds} s)`);
-  const started = launch(d.spawn, app.start, o.root, env, true);
+  const started = await launch(d.spawn, app.start, o.root, env, true, d.host);
+  if ("refused" in started)
+    return refuse("appStartExited", started.refused, "");
   proc = started;
   const deadline = d.now() + app.timeoutSeconds * 1000;
   for (;;) {
@@ -543,17 +547,25 @@ type Launched = {
   marker(): ReturnType<typeof resetLine>;
 };
 
-function launch(
+async function launch(
   spawnFn: AppStartDeps["spawn"],
   cmd: string,
   cwd: string,
   env: NodeJS.ProcessEnv,
   detached: boolean,
-): Launched {
-  const child = spawnFn("sh", ["-c", cmd], {
+  host: Partial<ProcessHost> | undefined,
+): Promise<Launched | { refused: string }> {
+  const sh = await shellCommand(cmd, host);
+  if ("refused" in sh)
+    return {
+      refused: `Git Bash, which runs ${APP_FILE}'s commands on Windows, was not found: ${sh.refused}`,
+    };
+  const child = spawnFn(sh.command, sh.args, {
     cwd,
     env,
     detached,
+    // A detached child on Windows gets a console window of its own otherwise.
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let buf = "";
@@ -630,28 +642,26 @@ function listening(url: string): Promise<boolean> {
   });
 }
 
-/** SIGTERM the whole process group, SIGKILL after 5 s; true once it is gone. */
-async function endGroup(child: ChildProcess): Promise<boolean> {
+/** Ends the process and its tree (see `endTree`), saying why when it stays. */
+async function endGroup(
+  child: ChildProcess,
+  host: Partial<ProcessHost> | undefined,
+): ReturnType<typeof endTree> {
   const pid = child.pid;
-  if (pid === undefined) return true;
-  const alive = () => {
-    try {
-      process.kill(-pid, 0);
-      return true;
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === "EPERM";
-    }
-  };
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    try {
-      process.kill(-pid, signal);
-    } catch {
-      // ESRCH: the group is already gone.
-    }
-    for (let waited = 0; alive() && waited < KILL_WAIT_MS; waited += 50) {
-      await delay(50);
-    }
-    if (!alive()) return true;
-  }
-  return false;
+  if (pid === undefined) return { gone: true };
+  // Windows, exited already: its pid may belong to another process now
+  // (Windows reuses them fast), and taskkill would hit that one; what it left
+  // running is out of reach. On POSIX the group id is not reused while any
+  // member lives, so a daemonized child is still ended through it.
+  const platform = host?.platform ?? process.platform;
+  if (
+    platform === "win32" &&
+    (child.exitCode !== null || child.signalCode !== null)
+  )
+    return { gone: true };
+  return endTree(
+    pid,
+    { graceMs: KILL_WAIT_MS, waitMs: KILL_WAIT_MS, groupOnly: true },
+    host,
+  );
 }

@@ -90,7 +90,7 @@ import {
   realSetupDeps,
   writeTextFile,
 } from "./setup-deps.js";
-import { parseStudioArgs } from "./studio-args.js";
+import { parseStudioArgs, stoppedSentence } from "./studio-args.js";
 import { createStudioCi } from "./studio-ci.js";
 import { callerProject, workingFolder } from "./studio-project.js";
 import { VERSION } from "./version.js";
@@ -304,16 +304,15 @@ async function studio(args: string[]): Promise<void> {
   if (parsed.kind !== "stop") refuseUnsupportedPlatform();
   const home = demomanHome();
   if (parsed.kind === "stop") {
-    const { stopped, cutShort, why } = await stopStudio({ home });
+    const result = await stopStudio({ home });
+    const { stopped, why } = result;
     if (!stopped && why !== undefined) {
       // Could not tell is not "nothing running": say what was found.
       process.stderr.write(`demoman: the Studio was not stopped: ${why}\n`);
       process.exit(1);
     }
     process.stdout.write(
-      stopped
-        ? `Stopped the Studio.${cutShort > 0 ? " Work it was doing (an export, an add or a CI setup) was cut short." : ""}\n`
-        : "No Studio is running.\n",
+      stopped ? `${stoppedSentence(result)}\n` : "No Studio is running.\n",
     );
     process.exit(0);
   }

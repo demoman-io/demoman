@@ -371,6 +371,43 @@ async function exportRunning(s: Serve) {
 }
 
 describe("the Studio's lifetime (Review Focus 3)", () => {
+  it("POST /api/stop stops the Studio as SIGTERM does", async () => {
+    const s = await serve();
+    const stopped = await call(s.state, "/api/stop", { method: "POST" });
+    expect(stopped.status, stopped.text).toBe(202);
+    expect(stopped.json()).toEqual({ stopping: true });
+    expect(await s.exited).toBe(0);
+    expect(s.exits).toEqual([{ code: 0, stateLeft: false }]);
+    expect(s.logs.join("\n")).toContain("studio: stop request; stopping");
+  });
+
+  it("POST /api/stop without the token is refused, and the Studio runs on", async () => {
+    const s = await serve();
+    const refused = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port: s.state.port,
+          path: "/api/stop",
+          method: "POST",
+          headers: {
+            Host: `127.0.0.1:${s.state.port}`,
+            [STUDIO_HEADER]: "1",
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    expect(refused).toBe(403);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.exits, "stopped by a request with no token").toEqual([]);
+  });
+
   it("a window closed mid-export: the process stays until the job is saved, then exits and removes studio.json", async () => {
     const s = await serve();
     const { takeId, stream } = await exportRunning(s);

@@ -135,6 +135,7 @@ export async function startStudio(
       followEveryMs: o.followEveryMs ?? 0,
       ...(o.now === undefined ? {} : { now: o.now }),
     }),
+    stop: stubWindow,
     window: stubWindow,
     exportStart: stubExportStart,
     repoAdd: stubExportStart,

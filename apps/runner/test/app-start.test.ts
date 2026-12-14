@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -13,8 +14,8 @@ import {
   type AppStartRefusal,
   resetLine,
   startApp,
-  whoListens,
 } from "../src/executor/app-start.js";
+import type { ProcessHost } from "../src/processes.js";
 
 const SERVER = fileURLToPath(
   new URL("./fixtures/app-start/server.mjs", import.meta.url),
@@ -600,6 +601,14 @@ describe("startApp", () => {
       const { got } = await resetOf("printf 'demoman-reset: database x\\r\\n'");
       expect(got).toEqual({ ok: true, note: "reset: database x" });
     });
+    it("a reset marker ending in CRLF is read", async () => {
+      const cmd = "printf 'demoman-reset: tenant acme\\r\\n'";
+      const run = spawnSync("sh", ["-c", cmd], { encoding: "utf8" });
+      // The premise: the shell really printed the carriage return.
+      expect(run.stdout).toBe("demoman-reset: tenant acme\r\n");
+      const { got } = await resetOf(cmd);
+      expect(got).toEqual({ ok: true, note: "reset: tenant acme" });
+    });
     it("redacts a secret in what it said", async () => {
       const { got } = await resetOf(
         'echo "demoman-reset: database $DB_PASS"',
@@ -974,25 +983,6 @@ describe("startApp", () => {
 
 const hasLsof = spawnSync("lsof", ["-v"]).error === undefined;
 
-describe("whoListens", () => {
-  it.skipIf(!hasLsof)("names the process listening on the port", async () => {
-    const server = createServer().listen(0, "127.0.0.1");
-    await new Promise((r) => server.once("listening", r));
-    const { port } = server.address() as AddressInfo;
-    try {
-      expect(await whoListens(port)).toMatch(
-        new RegExp(`^node.* \\(pid ${process.pid}\\)$`),
-      );
-    } finally {
-      server.close();
-    }
-  });
-
-  it("answers null for a port nothing listens on", async () => {
-    expect(await whoListens(1)).toBeNull();
-  });
-});
-
 // Red when the app Demoman starts is not handed the repo's pinned instant, or
 // a pin that cannot hold is recorded anyway.
 describe("now", () => {
@@ -1131,5 +1121,174 @@ describe("now", () => {
       expect(r.reused).toBe(true);
       expect(r.pinnedNow).toBeNull();
     });
+  });
+});
+
+describe("on Windows", () => {
+  const BASH = "C:\\Program Files\\Git\\bin\\bash.exe";
+  const host = (over: Partial<ProcessHost> = {}): Partial<ProcessHost> => ({
+    platform: "win32",
+    env: { CLAUDE_CODE_GIT_BASH_PATH: BASH },
+    exists: () => true,
+    ...over,
+  });
+  /** A spawn that records its call and returns a child that exits `exit`
+   *  (or, with none, runs on). */
+  const fakeSpawn = (exit: number | null, pid?: number) => {
+    const calls: {
+      cmd: string;
+      args: string[];
+      opts: Record<string, unknown>;
+    }[] = [];
+    const children: { exitCode: number | null }[] = [];
+    const fn = ((
+      cmd: string,
+      args: string[],
+      opts: Record<string, unknown>,
+    ) => {
+      calls.push({ cmd, args, opts });
+      const c = Object.assign(new EventEmitter(), {
+        pid,
+        exitCode: null as number | null,
+        signalCode: null as string | null,
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+      });
+      if (exit !== null)
+        setImmediate(() => {
+          c.exitCode = exit;
+          c.emit("exit", exit, null);
+          c.emit("close", exit, null);
+        });
+      children.push(c);
+      return c;
+    }) as unknown as AppStartDeps["spawn"];
+    return { fn, calls, children };
+  };
+
+  it("the start runs under Git Bash", async () => {
+    const sp = fakeSpawn(1);
+    const r = await startApp(app({ start: "pnpm dev" }), opts(), {
+      spawn: sp.fn,
+      host: host(),
+    });
+    expect(isRefusal(r) && r.reason).toBe("appStartExited");
+    expect(sp.calls).toHaveLength(1);
+    expect(sp.calls[0]?.cmd).toBe(BASH);
+    expect(sp.calls[0]?.args).toEqual(["-c", "pnpm dev"]);
+    expect(sp.calls[0]?.opts.windowsHide).toBe(true);
+  });
+
+  it("with no Git Bash the start is refused, naming it", async () => {
+    const sp = fakeSpawn(0);
+    const r = await startApp(app({ start: "pnpm dev" }), opts(), {
+      spawn: sp.fn,
+      host: host({
+        env: {},
+        exists: () => false,
+        run: async () => ({ code: 1, stdout: "", stderr: "" }),
+      }),
+    });
+    expect(isRefusal(r) && r.reason).toBe("appStartExited");
+    expect((r as AppStartRefusal).detail).toContain(
+      "Git Bash, which runs .demoman/app.json's commands on Windows, was not found:",
+    );
+    expect(sp.calls).toEqual([]);
+  });
+
+  it("stop never runs taskkill for a start that already exited", async () => {
+    // A start that daemonizes exits 0 and the app keeps answering.
+    const sp = fakeSpawn(0, 4242);
+    const runs: string[][] = [];
+    const r = started(
+      await startApp(app({ start: "pnpm dev" }), opts(), {
+        spawn: sp.fn,
+        fetch: (async () => new Response("ok")) as typeof fetch,
+        host: host({
+          run: async (_cmd, args) => {
+            runs.push(args);
+            return { code: 0, stdout: "", stderr: "" };
+          },
+        }),
+      }),
+    );
+    await new Promise((r) => setImmediate(r));
+    // The premise: the child exited, as the real one reports it.
+    expect(sp.children[0]?.exitCode).toBe(0);
+    await r.stop();
+    expect(runs).toEqual([]);
+  });
+
+  it("on POSIX an exited start's group is still ended", async () => {
+    const sp = fakeSpawn(0, 4242);
+    const kills: [number, NodeJS.Signals | 0 | undefined][] = [];
+    const r = started(
+      await startApp(app({ start: "pnpm dev" }), opts(), {
+        spawn: sp.fn,
+        fetch: (async () => new Response("ok")) as typeof fetch,
+        host: {
+          platform: "linux",
+          kill: (pid, sig) => {
+            kills.push([pid, sig]);
+            if (sig !== 0) return;
+            throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+          },
+        },
+      }),
+    );
+    await new Promise((res) => setImmediate(res));
+    expect(sp.children[0]?.exitCode).toBe(0); // premise: the leader exited
+    await r.stop();
+    expect(kills).toContainEqual([-4242, "SIGTERM"]);
+  });
+
+  it("a reset that times out and cannot be stopped says why", async () => {
+    const sp = fakeSpawn(null, 4242);
+    const r = started(
+      await startApp(
+        app({ reset: "bash reset.sh", timeoutSeconds: 1 }),
+        opts({ mode: "reuse" }),
+        {
+          spawn: sp.fn,
+          fetch: (async () => new Response("ok")) as typeof fetch,
+          host: host({
+            run: async () => ({
+              code: 1,
+              stdout: "",
+              stderr: "Zugriff verweigert",
+            }),
+          }),
+        },
+      ),
+    );
+    const got = await r.reset();
+    expect(sp.calls).toHaveLength(1); // premise: the reset was spawned and hung
+    expect(got.ok).toBe(false);
+    if (got.ok) return;
+    expect(got.detail).toContain("could not be stopped");
+    expect(got.detail).toContain("taskkill /PID 4242 exit 1");
+    expect(got.detail).not.toContain("was stopped");
+  }, 10_000);
+
+  it("stop says what it could not stop", async () => {
+    const sp = fakeSpawn(null, 4242);
+    const runs: string[][] = [];
+    const r = started(
+      await startApp(app({ start: "pnpm dev" }), opts(), {
+        spawn: sp.fn,
+        fetch: (async () => new Response("ok")) as typeof fetch,
+        host: host({
+          run: async (_cmd, args) => {
+            runs.push(args);
+            return { code: 1, stdout: "", stderr: "Zugriff verweigert" };
+          },
+        }),
+      }),
+    );
+    const left = await r.stop();
+    expect(runs).toEqual([["/PID", "4242", "/T", "/F"]]);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain("pnpm dev");
+    expect(left[0]).toContain("exit 1");
   });
 });

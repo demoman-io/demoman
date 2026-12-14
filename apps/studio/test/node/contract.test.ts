@@ -36,6 +36,7 @@ beforeAll(async () => {
   const library = createLibrary(home);
   const events = createEventHub({ log: () => {} });
   composed = buildHandlers({
+    stop: () => {},
     home,
     library,
     events,
@@ -76,8 +77,8 @@ describe("the route contract", () => {
     // 35 with repoCiState, repoCiPlan, repoCiApply and repoPr; 36 with
     // repoFolders; 38 since 2026-11-23, with exportFolderGet and
     // exportFolderPut; 41 since 2026-11-24, with keepFootageGet,
-    // keepFootagePut and expiryGet.
-    expect(ids.length).toBe(41);
+    // keepFootagePut and expiryGet; 42 with stop.
+    expect(ids.length).toBe(42);
   });
 
   it("every RouteId has a handler in the composed table, and nothing else does", () => {
@@ -166,7 +167,7 @@ describe("the route contract", () => {
 
   // The page's half of the contract: every `request("<id>"` literal in
   // apps/studio/pages/src/platform/http.ts names a RouteId in ROUTES, and the
-  // page reaches every route but `window` (openStudio's, never a page's).
+  // page reaches every route but `window` and `stop` (openStudio's, never a page's).
   // Red: rename a literal there to one ROUTES lacks ("scenesPut"), or drop
   // a member's request.
   it("every RouteId http.ts names exists in ROUTES", () => {
@@ -182,7 +183,7 @@ describe("the route contract", () => {
     const unknown = named.filter((id) => !(ids as string[]).includes(id));
     expect(unknown, `not in ROUTES: ${unknown.join(", ")}`).toEqual([]);
     expect([...new Set(named)].sort()).toEqual(
-      ids.filter((id) => id !== "window").sort(),
+      ids.filter((id) => id !== "window" && id !== "stop").sort(),
     );
   });
 });
