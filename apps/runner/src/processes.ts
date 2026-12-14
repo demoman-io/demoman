@@ -107,7 +107,7 @@ export async function shellCommand(
 
 /**
  * Ends a process and what it started. POSIX: SIGTERM the group (the process
- * itself when it leads none), SIGKILL after `graceMs`, wait `waitMs` for it to
+ * itself when it leads none, unless `groupOnly`), SIGKILL after `graceMs`, wait `waitMs` for it to
  * go. Windows: one forced `taskkill /PID <pid> /T /F` and no grace. Without
  * /F, taskkill only posts WM_CLOSE to a process's windows; a hidden bash.exe
  * or node has none, so it exits 1 ("can only be terminated forcefully") and
@@ -115,7 +115,7 @@ export async function shellCommand(
  */
 export async function endTree(
   pid: number,
-  o: { graceMs: number; waitMs: number },
+  o: { graceMs: number; waitMs: number; groupOnly?: boolean },
   host: Partial<ProcessHost> = {},
 ): Promise<{ gone: true } | { gone: false; why: string }> {
   const h = { ...defaultHost, ...host };
@@ -128,7 +128,7 @@ const STEP_MS = 50;
 
 async function endTreePosix(
   pid: number,
-  o: { graceMs: number; waitMs: number },
+  o: { graceMs: number; waitMs: number; groupOnly?: boolean },
   h: ProcessHost,
 ): Promise<{ gone: true } | { gone: false; why: string }> {
   let target = -pid;
@@ -155,7 +155,9 @@ async function endTreePosix(
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       // Not a group leader: the process itself, at least.
-      if (target < 0 && code === "ESRCH") {
+      // `groupOnly`: an empty group means gone; its pid number may be free for
+      // reuse, so a bare-pid signal could hit a stranger.
+      if (target < 0 && code === "ESRCH" && !o.groupOnly) {
         target = pid;
         return send(signal);
       }

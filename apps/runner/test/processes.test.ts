@@ -242,6 +242,22 @@ describe("endTree on win32", () => {
     expect(f.sleeps).toEqual([]);
   });
 
+  it("groupOnly: an empty group is gone, and the bare pid is never signalled", async () => {
+    const f = fake({ platform: "linux" });
+    f.host.kill = (pid, signal) => {
+      f.kills.push([pid, signal]);
+      throw errno("ESRCH");
+    };
+    const r = await endTree(
+      4242,
+      { graceMs: 0, waitMs: 100, groupOnly: true },
+      f.host,
+    );
+    expect(r).toEqual({ gone: true });
+    expect(f.kills.length).toBeGreaterThan(0);
+    expect(f.kills.every(([pid]) => pid === -4242)).toBe(true);
+  });
+
   it("exit 128 is already gone", async () => {
     const f = fake({ answer: () => ok("", 128) });
     expect(await endTree(4242, { graceMs: 0, waitMs: 100 }, f.host)).toEqual({

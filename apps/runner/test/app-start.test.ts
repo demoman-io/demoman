@@ -1140,6 +1140,7 @@ describe("on Windows", () => {
       args: string[];
       opts: Record<string, unknown>;
     }[] = [];
+    const children: { exitCode: number | null }[] = [];
     const fn = ((
       cmd: string,
       args: string[],
@@ -1148,17 +1149,21 @@ describe("on Windows", () => {
       calls.push({ cmd, args, opts });
       const c = Object.assign(new EventEmitter(), {
         pid,
+        exitCode: null as number | null,
+        signalCode: null as string | null,
         stdout: new EventEmitter(),
         stderr: new EventEmitter(),
       });
       if (exit !== null)
         setImmediate(() => {
+          c.exitCode = exit;
           c.emit("exit", exit, null);
           c.emit("close", exit, null);
         });
+      children.push(c);
       return c;
     }) as unknown as AppStartDeps["spawn"];
-    return { fn, calls };
+    return { fn, calls, children };
   };
 
   it("the start runs under Git Bash", async () => {
@@ -1189,6 +1194,29 @@ describe("on Windows", () => {
       "Git Bash, which runs .demoman/app.json's commands on Windows, was not found:",
     );
     expect(sp.calls).toEqual([]);
+  });
+
+  it("stop never runs taskkill for a start that already exited", async () => {
+    // A start that daemonizes exits 0 and the app keeps answering.
+    const sp = fakeSpawn(0, 4242);
+    const runs: string[][] = [];
+    const r = started(
+      await startApp(app({ start: "pnpm dev" }), opts(), {
+        spawn: sp.fn,
+        fetch: (async () => new Response("ok")) as typeof fetch,
+        host: host({
+          run: async (_cmd, args) => {
+            runs.push(args);
+            return { code: 0, stdout: "", stderr: "" };
+          },
+        }),
+      }),
+    );
+    await new Promise((r) => setImmediate(r));
+    // The premise: the child exited, as the real one reports it.
+    expect(sp.children[0]?.exitCode).toBe(0);
+    await r.stop();
+    expect(runs).toEqual([]);
   });
 
   it("stop says what it could not stop", async () => {

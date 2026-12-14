@@ -645,5 +645,13 @@ async function endGroup(
 ): ReturnType<typeof endTree> {
   const pid = child.pid;
   if (pid === undefined) return { gone: true };
-  return endTree(pid, { graceMs: KILL_WAIT_MS, waitMs: KILL_WAIT_MS }, host);
+  // Exited already: its pid may belong to another process now (Windows reuses
+  // them fast); what it left running is out of reach.
+  if (child.exitCode !== null || child.signalCode !== null)
+    return { gone: true };
+  return endTree(
+    pid,
+    { graceMs: KILL_WAIT_MS, waitMs: KILL_WAIT_MS, groupOnly: true },
+    host,
+  );
 }
