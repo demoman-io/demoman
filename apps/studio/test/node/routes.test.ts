@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmod,
   mkdir,
@@ -1697,6 +1698,21 @@ describe("revealFile", () => {
     await expect(
       spawnTool(process.execPath, ["-e", "process.exit(1)"]),
     ).resolves.toBeUndefined();
+  });
+
+  it("spawnTool: an error after spawn reaches onLate", async () => {
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    const late: Error[] = [];
+    const done = spawnTool(
+      "x",
+      [],
+      (e) => late.push(e),
+      (() => child) as unknown as typeof spawn,
+    );
+    child.emit("spawn");
+    await done;
+    child.emit("error", new Error("late boom"));
+    expect(late.map((e) => e.message)).toEqual(["late boom"]);
   });
 
   it("spawnTool rejects with the reason when the tool cannot start", async () => {

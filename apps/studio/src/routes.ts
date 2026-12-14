@@ -179,11 +179,20 @@ export const runTool = (
  *  success. No `windowsHide`, on purpose: Explorer's window is the thing
  *  being shown, and SW_HIDE could hide it. This is the one Windows spawn
  *  that does not pass it. */
-export const spawnTool: RunTool = (cmd, args) =>
+export const spawnTool = (
+  cmd: string,
+  args: string[],
+  onLate: (error: Error) => void = () => {},
+  start: typeof spawn = spawn,
+): Promise<void> =>
   new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
-    child.once("error", reject);
+    const child = start(cmd, args, { detached: true, stdio: "ignore" });
+    let spawned = false;
+    // Before spawn the error rejects; after it the request is answered, so
+    // it is said through `onLate`.
+    child.on("error", (error) => (spawned ? onLate(error) : reject(error)));
     child.once("spawn", () => {
+      spawned = true;
       child.unref();
       resolve();
     });
@@ -249,7 +258,11 @@ export function createRoutes(o: {
     ((path: string) =>
       revealFile(path, process.platform, (cmd, args) =>
         process.platform === "win32"
-          ? spawnTool(cmd, args)
+          ? spawnTool(cmd, args, (error) =>
+              log(
+                `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
+              ),
+            )
           : runTool(cmd, args, REVEAL_SETTLE_MS, (error) =>
               log(
                 `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,

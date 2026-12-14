@@ -166,8 +166,8 @@ export async function readUserSettings(home: string): Promise<UserSettings> {
 export const isExportFolder = (v: unknown): v is string =>
   typeof v === "string" && v !== "" && isAbsolute(v);
 
-/** Where exports land when nothing chose a folder. */
 // shortcut: a Downloads folder moved through Windows' Known Folders is not followed; read SHGetKnownFolderPath if a user hits it
+/** Where exports land when nothing chose a folder. */
 export const defaultExportFolder = (): string => join(homedir(), "Downloads");
 
 /**
