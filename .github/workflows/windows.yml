@@ -103,6 +103,11 @@ jobs:
       # grandchild holding stdout. -t matches both "Windows .cmd" cases.
       - name: A stalled .cmd agent CLI is stopped
         run: pnpm --filter @demoman/cli exec vitest run test/setup-deps.test.ts -t "Windows .cmd"
+      # The screen read's PowerShell script has only ever run here: it prints
+      # the JSON the reader parsed and fails on a refusal.
+      - name: The screen is read through PowerShell
+        run: |
+          node -e "import('./apps/runner/dist/display.js').then(m=>m.readDisplay()).then(r=>{console.log(JSON.stringify(r));if('failed' in r)process.exit(1)})"
       - name: The packed install (gate opened)
         env:
           DEMOMAN_PLATFORM_GATE: open

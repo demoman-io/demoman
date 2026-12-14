@@ -302,7 +302,7 @@ describe("readDisplay on Windows", () => {
   it("asks powershell.exe with an encoded script and divides physical px by the scale", async () => {
     const { got, calls } = await ask({
       code: 0,
-      stdout: '{"w":2880,"h":1800,"dpi":144}\r\n',
+      stdout: '{"w":2880,"h":1800,"dpi":144,"aware":2}\r\n',
     });
     expect(got).toEqual({ width: 1920, height: 1200, scale: 1.5 });
     expect(calls).toHaveLength(1);
@@ -321,13 +321,67 @@ describe("readDisplay on Windows", () => {
     expect(script).toContain("GetDpiForMonitor");
   });
 
-  it("leaves a fractional result unrounded", async () => {
-    const { got } = await ask({
+  it("rounds a fractional result to whole px, which scale back to the physical size", async () => {
+    for (const [w, h, dpi, ew, eh] of [
+      [2560, 1440, 168, 1463, 823],
+      [1366, 768, 120, 1093, 614],
+      [2256, 1504, 144, 1504, 1003],
+    ] as const) {
+      const { got } = await ask({
+        code: 0,
+        stdout: JSON.stringify({ w, h, dpi, aware: 2 }),
+      });
+      expect(got).toEqual({ width: ew, height: eh, scale: dpi / 96 });
+      expect(Math.round(ew * (dpi / 96)), String(w)).toBe(w);
+    }
+  });
+
+  it("refuses a process that is not per-monitor aware, and one that does not say", async () => {
+    const one = await ask({
       code: 0,
-      stdout: '{"w":2560,"h":1440,"dpi":168}',
+      stdout: '{"w":1920,"h":1080,"dpi":96,"aware":1}',
     });
-    expect(got).toMatchObject({ scale: 1.75 });
-    expect("width" in got && got.width).toBeCloseTo(1462.857, 3);
+    expect(one.got).toMatchObject({
+      failed: expect.stringContaining("not per-monitor DPI aware: awareness 1"),
+    });
+    const none = await ask({
+      code: 0,
+      stdout: '{"w":1920,"h":1080,"dpi":96}',
+    });
+    expect(none.got).toMatchObject({
+      failed: expect.stringContaining("awareness undefined"),
+    });
+  });
+
+  it("says only the first line of stderr, split on CRLF", async () => {
+    const { got } = await ask({
+      code: 1,
+      stdout: "",
+      stderr: "Add-Type : blocked\r\nAt line:3 char:1\r\n",
+    });
+    expect(got).toMatchObject({ failed: expect.stringContaining("blocked") });
+    expect(JSON.stringify(got)).not.toContain("At line");
+  });
+
+  it("says a timed-out powershell did not answer, not its command line", async () => {
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async () => {
+          throw Object.assign(
+            new Error("Command failed: powershell.exe ABCDEF"),
+            {
+              killed: true,
+            },
+          );
+        },
+      },
+    );
+    expect(got).toEqual({
+      failed:
+        "powershell could not read the screen (powershell did not answer within 10 s)",
+    });
   });
 
   it("says what a non-JSON answer was", async () => {

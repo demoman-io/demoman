@@ -162,29 +162,43 @@ async function readXrandr(
  *  adapters gives two, one empty. Not the registry's `AppliedDPI`: it is
  *  fixed at sign-in for the whole system, so it is stale after a scaling
  *  change and wrong on a second monitor. A failed `GetDpiForMonitor` answers
- *  dpi 0, which the reader refuses; an exception exits non-zero.
+ *  dpi 0, which the reader refuses. `aware` is the process's own DPI
+ *  awareness after the opt-in (2 is per-monitor): a refused opt-in leaves
+ *  the process unaware, with logical Bounds and a 96 dpi that would read as
+ *  a valid 1x screen. An exception writes its message alone to stderr (not
+ *  Windows PowerShell 5.1's CLIXML) and exits 1; progress is silenced for
+ *  the same reason.
  *  This script cannot run on macOS: it is measured on a Windows PC in the
  *  plan's Task 12. */
-const WINDOWS_SCREEN_SCRIPT = `$ErrorActionPreference = 'Stop'
+const WINDOWS_SCREEN_SCRIPT = `$ProgressPreference = 'SilentlyContinue'
+try {
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class DemomanScreen {
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
-  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+  [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(PT p, uint flags);
   [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
 }
 '@
 [void][DemomanScreen]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
+$aware = [DemomanScreen]::GetAwarenessFromDpiAwarenessContext([DemomanScreen]::GetThreadDpiAwarenessContext())
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $m = [DemomanScreen]::MonitorFromPoint((New-Object DemomanScreen+PT), 1)
 [uint32]$x = 0
 [uint32]$y = 0
 $hr = [DemomanScreen]::GetDpiForMonitor($m, 0, [ref]$x, [ref]$y)
 if ($hr -ne 0) { $x = 0 }
-@{ w = $b.Width; h = $b.Height; dpi = $x } | ConvertTo-Json -Compress`;
+@{ w = $b.Width; h = $b.Height; dpi = $x; aware = $aware } | ConvertTo-Json -Compress
+} catch {
+[Console]::Error.WriteLine($_.Exception.Message)
+exit 1
+}`;
 
 /** The argv that runs `WINDOWS_SCREEN_SCRIPT`. */
 export const WINDOWS_SCREEN_ARGV = [
@@ -195,8 +209,8 @@ export const WINDOWS_SCREEN_ARGV = [
 ];
 
 /** The primary screen on Windows in CSS px: physical pixels divided by
- *  `dpi / 96`, left unrounded as `readXrandr` leaves its division (2560 at
- *  1.75 is 1462.857...); or why it could not be read. */
+ *  `dpi / 96`, rounded to whole px (2560 at 1.75 is 1462.857, 1463): Chrome
+ *  refuses a fractional `--window-size`; or why it could not be read. */
 async function readPowerShell(
   run: RunCommand,
 ): Promise<Display | DisplayUnread> {
@@ -207,13 +221,17 @@ async function readPowerShell(
   try {
     out = await run("powershell.exe", WINDOWS_SCREEN_ARGV);
   } catch (error) {
+    // A timed-out execFile's message is the whole base64 command line.
+    if ((error as { killed?: boolean }).killed === true) {
+      return cannot("powershell did not answer within 10 s");
+    }
     return cannot(error instanceof Error ? error.message : String(error));
   }
   if (out.code !== 0) {
-    const said = out.stderr?.trim().split("\\n")[0];
+    const said = out.stderr?.trim().split(/\r?\n/)[0];
     return cannot(`it exited ${out.code}${said ? `: ${said}` : ""}`);
   }
-  let d: { w?: unknown; h?: unknown; dpi?: unknown };
+  let d: { w?: unknown; h?: unknown; dpi?: unknown; aware?: unknown };
   try {
     d = JSON.parse(out.stdout) as typeof d;
   } catch (error) {
@@ -226,8 +244,17 @@ async function readPowerShell(
   if (!ok(d?.w) || !ok(d.h) || !ok(d.dpi)) {
     return cannot(`it answered ${out.stdout.trim()}`);
   }
+  if (d.aware !== 2) {
+    return cannot(
+      `the process is not per-monitor DPI aware: awareness ${String(d.aware)}`,
+    );
+  }
   const scale = d.dpi / 96;
-  return { width: d.w / scale, height: d.h / scale, scale };
+  return {
+    width: Math.round(d.w / scale),
+    height: Math.round(d.h / scale),
+    scale,
+  };
 }
 
 /** `DEMOMAN_DISPLAY`, as `<width>x<height>@<scale>` in CSS px, e.g.
@@ -238,7 +265,8 @@ const DISPLAY_SETTING = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/;
  * The display a visible window would open on, for a headless launch to stand
  * in for (`launch`'s `display`). `DEMOMAN_DISPLAY` names one outright: where
  * it cannot be read (no window server) and where a test needs the same
- * display on every machine. Otherwise macOS is asked, or on Linux xrandr.
+ * display on every machine. Otherwise macOS is asked, on Linux xrandr, on
+ * Windows PowerShell.
  * Anything else is `{ failed }` with why, never a guess — a guessed screen
  * would film a size nobody has.
  */

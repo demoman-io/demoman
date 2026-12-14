@@ -382,6 +382,12 @@ describe("launch", () => {
     // brief rather than tightening to the measured number.
   }, 30_000);
 
+  it("gives Chrome a whole-px window size for a fractional display", () => {
+    const args = displayArgs({ width: 1462.857, height: 822.857, scale: 1.75 });
+    expect(args).toContain("--window-size=1463,823");
+    expect(args[0]).toBe("--screen-info={2560x1440 devicePixelRatio=1.75}");
+  });
+
   it("puts a headless Chrome on the display it is given, and films motion at that display's scale", async () => {
     const display = { width: 1000, height: 700, scale: 2 };
     expect(displayArgs(display)).toEqual([
