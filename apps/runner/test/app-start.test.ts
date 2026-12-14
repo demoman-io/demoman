@@ -1219,6 +1219,29 @@ describe("on Windows", () => {
     expect(runs).toEqual([]);
   });
 
+  it("on POSIX an exited start's group is still ended", async () => {
+    const sp = fakeSpawn(0, 4242);
+    const kills: [number, NodeJS.Signals | 0 | undefined][] = [];
+    const r = started(
+      await startApp(app({ start: "pnpm dev" }), opts(), {
+        spawn: sp.fn,
+        fetch: (async () => new Response("ok")) as typeof fetch,
+        host: {
+          platform: "linux",
+          kill: (pid, sig) => {
+            kills.push([pid, sig]);
+            if (sig !== 0) return;
+            throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+          },
+        },
+      }),
+    );
+    await new Promise((res) => setImmediate(res));
+    expect(sp.children[0]?.exitCode).toBe(0); // premise: the leader exited
+    await r.stop();
+    expect(kills).toContainEqual([-4242, "SIGTERM"]);
+  });
+
   it("stop says what it could not stop", async () => {
     const sp = fakeSpawn(null, 4242);
     const runs: string[][] = [];

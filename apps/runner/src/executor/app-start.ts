@@ -645,9 +645,15 @@ async function endGroup(
 ): ReturnType<typeof endTree> {
   const pid = child.pid;
   if (pid === undefined) return { gone: true };
-  // Exited already: its pid may belong to another process now (Windows reuses
-  // them fast); what it left running is out of reach.
-  if (child.exitCode !== null || child.signalCode !== null)
+  // Windows, exited already: its pid may belong to another process now
+  // (Windows reuses them fast), and taskkill would hit that one; what it left
+  // running is out of reach. On POSIX the group id is not reused while any
+  // member lives, so a daemonized child is still ended through it.
+  const platform = host?.platform ?? process.platform;
+  if (
+    platform === "win32" &&
+    (child.exitCode !== null || child.signalCode !== null)
+  )
     return { gone: true };
   return endTree(
     pid,
