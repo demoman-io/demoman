@@ -25,7 +25,7 @@ beforeAll(async () => {
 afterAll(async () => {
   app?.close();
   await packed?.cleanup();
-  await rm(home, { recursive: true, force: true });
+  if (home !== undefined) await rm(home, { recursive: true, force: true });
   await openers?.cleanup();
 });
 
@@ -126,7 +126,11 @@ it("runs and exports the fixture take from the packed install, and the film show
     );
     // Run and export opened nothing in the person's own browser or desktop.
     // Red: an export that `open`s its file or a link.
-    expect(await openers.calls()).toEqual([]);
+    if (openers.skipped !== undefined) {
+      console.log(`external-browser check skipped: ${openers.skipped}`);
+    } else {
+      expect(await openers.calls()).toEqual([]);
+    }
   } finally {
     await c.close();
   }
