@@ -41,6 +41,12 @@ afterAll(() => {
 // The real adapter's two failure shapes that the pure setup tests feed by
 // hand: a command that never finishes, and one a signal ends.
 describe("runCaptured", () => {
+  it("keeps the captured shape through cross-spawn", () => {
+    const r = runCaptured("node", ["-e", "process.stdout.write('ok')"]);
+    expect(r.stdout).toBe("ok");
+    expect(r.status).toBe(0);
+  });
+
   it("stops a command that does not finish, and says which and after how long", () => {
     const started = Date.now();
     const r = runCaptured(
@@ -250,14 +256,6 @@ describe("stableNodeBin", () => {
 
 // Claude Code reads both files from CLAUDE_CONFIG_DIR when it is set
 // (/code-review, 2026-10-17); setup wrote ~/.claude regardless.
-describe("runCaptured", () => {
-  it("keeps the captured shape through cross-spawn", () => {
-    const r = runCaptured("node", ["-e", "process.stdout.write('ok')"]);
-    expect(r.stdout).toBe("ok");
-    expect(r.status).toBe(0);
-  });
-});
-
 describe("claudePaths", () => {
   it("follows CLAUDE_CONFIG_DIR, else ~/.claude and ~/.claude.json", () => {
     expect(claudePaths("/Users/u", undefined, "darwin")).toEqual({

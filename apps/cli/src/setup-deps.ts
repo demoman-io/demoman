@@ -274,7 +274,7 @@ export function readSkill(
 
 /** macOS's managed settings, which an admin's env block may use to turn
  *  every update off (code.claude.com/docs/en/settings); Linux's are under
- *  /etc. */
+ *  /etc, Windows' under %ProgramFiles%\ClaudeCode. */
 export const CLAUDE_MANAGED_SETTINGS =
   "/Library/Application Support/ClaudeCode/managed-settings.json";
 const CLAUDE_MANAGED_SETTINGS_WINDOWS = "ClaudeCode\\managed-settings.json";
@@ -452,17 +452,22 @@ export function realDocker(
 ): (args: string[]) => Promise<{ code: number }> {
   return (args) =>
     new Promise((done) =>
-      execFile(command, args, { timeout: timeoutMs }, (err) => {
-        if (err === null) return done({ code: 0 });
-        if (err.killed) return done({ code: DOCKER_TIMED_OUT });
-        if (err.signal) {
-          log(
-            `\`docker ${args.join(" ")}\` was stopped by ${err.signal}, so whether Docker answers is unknown`,
-          );
-          return done({ code: 128 + (constants.signals[err.signal] ?? 0) });
-        }
-        done({ code: typeof err.code === "number" ? err.code : 127 });
-      }),
+      execFile(
+        command,
+        args,
+        { timeout: timeoutMs, windowsHide: true },
+        (err) => {
+          if (err === null) return done({ code: 0 });
+          if (err.killed) return done({ code: DOCKER_TIMED_OUT });
+          if (err.signal) {
+            log(
+              `\`docker ${args.join(" ")}\` was stopped by ${err.signal}, so whether Docker answers is unknown`,
+            );
+            return done({ code: 128 + (constants.signals[err.signal] ?? 0) });
+          }
+          done({ code: typeof err.code === "number" ? err.code : 127 });
+        },
+      ),
     );
 }
 

@@ -1248,8 +1248,9 @@ async function steps(given: SetupDeps, flags: SetupFlags): Promise<number> {
     const bash = await d.gitBash();
     if (typeof bash !== "string") {
       d.say(
-        `Demoman setup stopped: Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run \`npx ${PACKAGE_NAME}@${d.version} setup\` again (${bash.refused}).`,
+        `Demoman setup stopped: Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run \`npx ${PACKAGE_NAME}@${d.version} setup\` again.`,
       );
+      d.say(bash.refused);
       return 1;
     }
   }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { findGitBash } from "@demoman/runner/package";
 import { describe, expect, it } from "vitest";
 import {
   CODEX_APPROVAL_TABLE,
@@ -18,6 +19,7 @@ import {
   setup,
 } from "../src/setup.js";
 
+const OPEN_GATE = { DEMOMAN_PLATFORM_GATE: "open" };
 const OK = (stdout = ""): Ran => ({ status: 0, stdout, stderr: "" });
 const FAIL = (stderr: string, status = 1): Ran => ({
   status,
@@ -206,18 +208,31 @@ describe("setup", () => {
   });
 
   it("on Windows, refuses without Git Bash before connecting any agent", async () => {
-    const m = machine({
+    const win = { platform: "win32", arch: "x64", env: OPEN_GATE };
+    // The real refusal, built the way setup's real dependency builds it.
+    const refused = await findGitBash({
       platform: "win32",
-      arch: "x64",
-      env: { DEMOMAN_PLATFORM_GATE: "open" },
-      gitBash: async () => ({ refused: "git could not be started" }),
+      env: {},
+      exists: () => false,
+      run: async () => ({ code: 1, stdout: "", stderr: "" }),
     });
+    expect(typeof refused).toBe("object");
+    const m = machine({ ...win, gitBash: async () => refused });
     expect(await setup(m.d)).toBe(1);
     expect(m.calls).toEqual([]);
-    expect(m.out()).toContain(
-      "Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run `npx demoman@0.2.0 setup` again",
-    );
-    expect(m.out()).toContain("git could not be started");
+    expect(m.writes).toEqual([]);
+    const sentence =
+      "Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run `npx demoman@0.2.0 setup` again.";
+    expect(m.lines).toContain(`Demoman setup stopped: ${sentence}`);
+    expect(m.lines.filter((l) => l.includes(sentence))).toHaveLength(1);
+    expect(m.lines).toContain((refused as { refused: string }).refused);
+    // Positive control: the same machine with Git Bash found reaches the agents.
+    const ok = machine({
+      ...win,
+      gitBash: async () => "C:\\Program Files\\Git\\bin\\bash.exe",
+    });
+    await setup(ok.d);
+    expect(ok.calls).toContain("claude plugin marketplace list --json");
   });
 
   it("finds Cursor on Windows under %LOCALAPPDATA%", () => {
