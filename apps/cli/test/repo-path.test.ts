@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { inRepoPath } from "../src/repo-path.js";
@@ -50,6 +52,26 @@ describe("inRepoPath", () => {
     const real = fakeReal({ [root]: root });
     expect(inRepoPath(root, "docs\\hero.mp4", real, path.win32)).toBe(
       "docs/hero.mp4",
+    );
+  });
+
+  // Red when a link inside the repo is followed: `docs/current` -> `docs/v3`
+  // would be kept as `docs/v3/hero.mp4`.
+  it("a link inside the repo keeps the name the user gave", () => {
+    const root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), "demoman-link-")),
+    );
+    mkdirSync(path.join(root, "docs", "v3"), { recursive: true });
+    symlinkSync(
+      path.join(root, "docs", "v3"),
+      path.join(root, "docs", "current"),
+    );
+    // The premise: the link resolves somewhere else.
+    expect(realpathSync(path.join(root, "docs", "current"))).toBe(
+      path.join(root, "docs", "v3"),
+    );
+    expect(inRepoPath(root, "docs/current/hero.mp4")).toBe(
+      "docs/current/hero.mp4",
     );
   });
 });

@@ -26,8 +26,8 @@ export function realPath(
   }
 }
 
-/** `target` as a repo path (`/` on every OS), the root and the target both
- *  in their real form first: a short `TEMP` and a long repo root, or
+/** `target` as a repo path (`/` on every OS); when it seems to leave the repo,
+ *  the root and the target both in their real form: a short `TEMP` and a long repo root, or
  *  macOS's `/var` and `/private/var`, are the same place. */
 export function inRepoPath(
   root: string,
@@ -35,9 +35,11 @@ export function inRepoPath(
   real?: (p: string) => string,
   p: Paths = nodePath,
 ): string {
-  return repoRelativePath(
-    realPath(root, real, p),
-    realPath(p.resolve(root, target), real, p),
-    p,
-  );
+  const abs = p.resolve(root, target);
+  const named = repoRelativePath(root, abs, p);
+  // A link inside the repo keeps the name the user gave; only a path that
+  // seems to leave is compared in its real form.
+  if (named !== ".." && !named.startsWith("../") && !p.isAbsolute(named))
+    return named;
+  return repoRelativePath(realPath(root, real, p), realPath(abs, real, p), p);
 }
