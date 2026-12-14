@@ -51,8 +51,7 @@ describe("plugin-out (the demoman-io/plugins repo)", () => {
   it("hooks PostToolUse to the wrapper, pinned to the MCP server's version", () => {
     const entry = {
       type: "command",
-      // Red without shell: "bash" in build.mjs: Windows would not be pinned to Git Bash.
-      shell: "bash",
+      // Exact: a `shell` key would go red here (build.mjs says why there is none).
       command: `sh "\${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use.sh" ${version}`,
       timeout: 30,
     };
