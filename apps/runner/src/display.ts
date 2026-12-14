@@ -70,15 +70,16 @@ export type DisplayUnread = { failed: string; noWindow?: true };
 type RunCommand = (
   cmd: string,
   args: string[],
+  timeoutMs?: number,
 ) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
-const runCommand: RunCommand = (cmd, args) =>
+const runCommand: RunCommand = (cmd, args, timeoutMs = 10_000) =>
   new Promise((resolve, reject) => {
     // windowsHide: a parent with no console would flash one per child.
     execFile(
       cmd,
       args,
-      { timeout: 10_000, windowsHide: true },
+      { timeout: timeoutMs, windowsHide: true },
       (error, stdout, stderr) => {
         if (error === null) resolve({ code: 0, stdout, stderr });
         else if (typeof error.code === "number") {
@@ -167,7 +168,7 @@ async function readXrandr(
  *  the process unaware, with logical Bounds and a 96 dpi that would read as
  *  a valid 1x screen. An exception writes its message alone to stderr (not
  *  Windows PowerShell 5.1's CLIXML) and exits 1; progress is silenced for
- *  the same reason.
+ *  the same reason. `session` is the Windows session id: 0 has no desktop.
  *  This script cannot run on macOS: it is measured on a Windows PC in the
  *  plan's Task 12. */
 const WINDOWS_SCREEN_SCRIPT = `$ProgressPreference = 'SilentlyContinue'
@@ -194,7 +195,7 @@ $m = [DemomanScreen]::MonitorFromPoint((New-Object DemomanScreen+PT), 1)
 [uint32]$y = 0
 $hr = [DemomanScreen]::GetDpiForMonitor($m, 0, [ref]$x, [ref]$y)
 if ($hr -ne 0) { $x = 0 }
-@{ w = $b.Width; h = $b.Height; dpi = $x; aware = $aware } | ConvertTo-Json -Compress
+@{ w = $b.Width; h = $b.Height; dpi = $x; aware = $aware; session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId } | ConvertTo-Json -Compress
 } catch {
 [Console]::Error.WriteLine($_.Exception.Message)
 exit 1
@@ -208,6 +209,10 @@ export const WINDOWS_SCREEN_ARGV = [
   Buffer.from(WINDOWS_SCREEN_SCRIPT, "utf16le").toString("base64"),
 ];
 
+/** How long the Windows read may take: a cold Windows PowerShell 5.1 loads
+ *  WinForms and compiles `Add-Type` with csc, with Defender scanning both. */
+export const WINDOWS_SCREEN_TIMEOUT_MS = 30_000;
+
 /** The primary screen on Windows in CSS px: physical pixels divided by
  *  `dpi / 96`, rounded to whole px (2560 at 1.75 is 1462.857, 1463): Chrome
  *  refuses a fractional `--window-size`; or why it could not be read. */
@@ -219,11 +224,17 @@ async function readPowerShell(
   });
   let out: Awaited<ReturnType<RunCommand>>;
   try {
-    out = await run("powershell.exe", WINDOWS_SCREEN_ARGV);
+    out = await run(
+      "powershell.exe",
+      WINDOWS_SCREEN_ARGV,
+      WINDOWS_SCREEN_TIMEOUT_MS,
+    );
   } catch (error) {
     // A timed-out execFile's message is the whole base64 command line.
     if ((error as { killed?: boolean }).killed === true) {
-      return cannot("powershell did not answer within 10 s");
+      return cannot(
+        `powershell did not answer within ${WINDOWS_SCREEN_TIMEOUT_MS / 1000} s`,
+      );
     }
     return cannot(error instanceof Error ? error.message : String(error));
   }
@@ -231,13 +242,32 @@ async function readPowerShell(
     const said = out.stderr?.trim().split(/\r?\n/)[0];
     return cannot(`it exited ${out.code}${said ? `: ${said}` : ""}`);
   }
-  let d: { w?: unknown; h?: unknown; dpi?: unknown; aware?: unknown };
+  let d: {
+    w?: unknown;
+    h?: unknown;
+    dpi?: unknown;
+    aware?: unknown;
+    session?: unknown;
+  };
   try {
     d = JSON.parse(out.stdout) as typeof d;
   } catch (error) {
     return cannot(
       `it answered something that is not JSON (${String(error)}): ${out.stdout.trim()}`,
     );
+  }
+  // Session 0 (a service, an SSH login) has no desktop: Windows answers a
+  // default virtual screen there, which is nobody's monitor. Said as
+  // `noWindow`, as Linux says its missing display.
+  if (typeof d?.session !== "number") {
+    return cannot(`it answered no session id: ${out.stdout.trim()}`);
+  }
+  if (d.session === 0) {
+    return {
+      failed:
+        "there is no desktop (this is Windows session 0, a service or an SSH login)",
+      noWindow: true,
+    };
   }
   const ok = (n: unknown): n is number =>
     typeof n === "number" && Number.isFinite(n) && n > 0;

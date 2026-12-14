@@ -5,6 +5,7 @@ import {
   displayUnreadSentence,
   headlessDisplay,
   readDisplay,
+  WINDOWS_SCREEN_TIMEOUT_MS,
 } from "../src/display.js";
 
 describe("headlessDisplay", () => {
@@ -302,7 +303,7 @@ describe("readDisplay on Windows", () => {
   it("asks powershell.exe with an encoded script and divides physical px by the scale", async () => {
     const { got, calls } = await ask({
       code: 0,
-      stdout: '{"w":2880,"h":1800,"dpi":144,"aware":2}\r\n',
+      stdout: '{"w":2880,"h":1800,"dpi":144,"aware":2,"session":1}\r\n',
     });
     expect(got).toEqual({ width: 1920, height: 1200, scale: 1.5 });
     expect(calls).toHaveLength(1);
@@ -329,7 +330,7 @@ describe("readDisplay on Windows", () => {
     ] as const) {
       const { got } = await ask({
         code: 0,
-        stdout: JSON.stringify({ w, h, dpi, aware: 2 }),
+        stdout: JSON.stringify({ w, h, dpi, aware: 2, session: 1 }),
       });
       expect(got).toEqual({ width: ew, height: eh, scale: dpi / 96 });
       expect(Math.round(ew * (dpi / 96)), String(w)).toBe(w);
@@ -339,14 +340,14 @@ describe("readDisplay on Windows", () => {
   it("refuses a process that is not per-monitor aware, and one that does not say", async () => {
     const one = await ask({
       code: 0,
-      stdout: '{"w":1920,"h":1080,"dpi":96,"aware":1}',
+      stdout: '{"w":1920,"h":1080,"dpi":96,"aware":1,"session":1}',
     });
     expect(one.got).toMatchObject({
       failed: expect.stringContaining("not per-monitor DPI aware: awareness 1"),
     });
     const none = await ask({
       code: 0,
-      stdout: '{"w":1920,"h":1080,"dpi":96}',
+      stdout: '{"w":1920,"h":1080,"dpi":96,"session":1}',
     });
     expect(none.got).toMatchObject({
       failed: expect.stringContaining("awareness undefined"),
@@ -361,6 +362,47 @@ describe("readDisplay on Windows", () => {
     });
     expect(got).toMatchObject({ failed: expect.stringContaining("blocked") });
     expect(JSON.stringify(got)).not.toContain("At line");
+  });
+
+  it("a session with no desktop is noWindow, a guessed screen never", async () => {
+    const { got } = await ask({
+      code: 0,
+      stdout: '{"w":1024,"h":768,"dpi":96,"aware":2,"session":0}',
+    });
+    expect(got).toMatchObject({
+      noWindow: true,
+      failed: expect.stringContaining("session 0"),
+    });
+  });
+
+  it("refuses an answer with no session id", async () => {
+    const { got } = await ask({
+      code: 0,
+      stdout: '{"w":1920,"h":1080,"dpi":96,"aware":2}',
+    });
+    expect(got).toMatchObject({
+      failed: expect.stringContaining("no session id"),
+    });
+    expect(got).not.toHaveProperty("noWindow");
+  });
+
+  it("asks powershell for the longer timeout, and says that same number on a timeout", async () => {
+    const seen: Array<number | undefined> = [];
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async (_c, _a, t) => {
+          seen.push(t);
+          throw Object.assign(new Error("x"), { killed: true });
+        },
+      },
+    );
+    expect(seen).toEqual([WINDOWS_SCREEN_TIMEOUT_MS]);
+    expect(WINDOWS_SCREEN_TIMEOUT_MS).toBeGreaterThan(10_000);
+    expect(got).toEqual({
+      failed: `powershell could not read the screen (powershell did not answer within ${WINDOWS_SCREEN_TIMEOUT_MS / 1000} s)`,
+    });
   });
 
   it("says a timed-out powershell did not answer, not its command line", async () => {
@@ -379,8 +421,7 @@ describe("readDisplay on Windows", () => {
       },
     );
     expect(got).toEqual({
-      failed:
-        "powershell could not read the screen (powershell did not answer within 10 s)",
+      failed: `powershell could not read the screen (powershell did not answer within ${WINDOWS_SCREEN_TIMEOUT_MS / 1000} s)`,
     });
   });
 
