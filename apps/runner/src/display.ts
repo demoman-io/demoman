@@ -74,12 +74,18 @@ type RunCommand = (
 
 const runCommand: RunCommand = (cmd, args) =>
   new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 10_000 }, (error, stdout, stderr) => {
-      if (error === null) resolve({ code: 0, stdout, stderr });
-      else if (typeof error.code === "number") {
-        resolve({ code: error.code, stdout, stderr });
-      } else reject(error);
-    });
+    // windowsHide: a parent with no console would flash one per child.
+    execFile(
+      cmd,
+      args,
+      { timeout: 10_000, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error === null) resolve({ code: 0, stdout, stderr });
+        else if (typeof error.code === "number") {
+          resolve({ code: error.code, stdout, stderr });
+        } else reject(error);
+      },
+    );
   });
 
 /** An output's `<w>x<h>+x+y` on its `connected` line: the primary one, else
@@ -146,6 +152,84 @@ async function readXrandr(
   };
 }
 
+/** Reads the primary screen on Windows, run as `powershell.exe -NoProfile
+ *  -NonInteractive -EncodedCommand <base64 UTF-16LE of this>`. Encoded, so
+ *  the quotes and newlines in it never meet Node's Windows argv quoting.
+ *  The process opts into per-monitor v2 DPI awareness first, so
+ *  `Screen.Bounds` is physical pixels and `GetDpiForMonitor` is the
+ *  monitor's own effective DPI. Not `Win32_VideoController`: it answers one
+ *  row per graphics adapter, not the primary screen, and a laptop with two
+ *  adapters gives two, one empty. Not the registry's `AppliedDPI`: it is
+ *  fixed at sign-in for the whole system, so it is stale after a scaling
+ *  change and wrong on a second monitor. A failed `GetDpiForMonitor` answers
+ *  dpi 0, which the reader refuses; an exception exits non-zero.
+ *  This script cannot run on macOS: it is measured on a Windows PC in the
+ *  plan's Task 12. */
+const WINDOWS_SCREEN_SCRIPT = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DemomanScreen {
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(PT p, uint flags);
+  [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
+}
+'@
+[void][DemomanScreen]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$m = [DemomanScreen]::MonitorFromPoint((New-Object DemomanScreen+PT), 1)
+[uint32]$x = 0
+[uint32]$y = 0
+$hr = [DemomanScreen]::GetDpiForMonitor($m, 0, [ref]$x, [ref]$y)
+if ($hr -ne 0) { $x = 0 }
+@{ w = $b.Width; h = $b.Height; dpi = $x } | ConvertTo-Json -Compress`;
+
+/** The argv that runs `WINDOWS_SCREEN_SCRIPT`. */
+export const WINDOWS_SCREEN_ARGV = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-EncodedCommand",
+  Buffer.from(WINDOWS_SCREEN_SCRIPT, "utf16le").toString("base64"),
+];
+
+/** The primary screen on Windows in CSS px: physical pixels divided by
+ *  `dpi / 96`, left unrounded as `readXrandr` leaves its division (2560 at
+ *  1.75 is 1462.857...); or why it could not be read. */
+async function readPowerShell(
+  run: RunCommand,
+): Promise<Display | DisplayUnread> {
+  const cannot = (why: string) => ({
+    failed: `powershell could not read the screen (${why})`,
+  });
+  let out: Awaited<ReturnType<RunCommand>>;
+  try {
+    out = await run("powershell.exe", WINDOWS_SCREEN_ARGV);
+  } catch (error) {
+    return cannot(error instanceof Error ? error.message : String(error));
+  }
+  if (out.code !== 0) {
+    const said = out.stderr?.trim().split("\\n")[0];
+    return cannot(`it exited ${out.code}${said ? `: ${said}` : ""}`);
+  }
+  let d: { w?: unknown; h?: unknown; dpi?: unknown };
+  try {
+    d = JSON.parse(out.stdout) as typeof d;
+  } catch (error) {
+    return cannot(
+      `it answered something that is not JSON (${String(error)}): ${out.stdout.trim()}`,
+    );
+  }
+  const ok = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n > 0;
+  if (!ok(d?.w) || !ok(d.h) || !ok(d.dpi)) {
+    return cannot(`it answered ${out.stdout.trim()}`);
+  }
+  const scale = d.dpi / 96;
+  return { width: d.w / scale, height: d.h / scale, scale };
+}
+
 /** `DEMOMAN_DISPLAY`, as `<width>x<height>@<scale>` in CSS px, e.g.
  *  `1710x1107@2`. */
 const DISPLAY_SETTING = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/;
@@ -191,9 +275,10 @@ export function readDisplay(
     }
     return readXrandr(env, deps.run ?? runCommand);
   }
+  if (platform === "win32") return readPowerShell(deps.run ?? runCommand);
   if (platform !== "darwin") {
     return Promise.resolve({
-      failed: `reading the display is macOS and Linux only, and this is ${platform}`,
+      failed: `reading the display is macOS, Linux and Windows only, and this is ${platform}`,
     });
   }
   return new Promise((resolve) => {

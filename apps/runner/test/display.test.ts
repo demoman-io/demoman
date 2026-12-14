@@ -279,6 +279,101 @@ DP-1 disconnected (normal left inverted right x axis y axis)
 });
 
 // Spec 2026-11-13 part 2: the one place a headless run's scale is decided.
+describe("readDisplay on Windows", () => {
+  const ask = async (out: {
+    code: number;
+    stdout: string;
+    stderr?: string;
+  }) => {
+    const calls: Array<[string, string[]]> = [];
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async (cmd, args) => {
+          calls.push([cmd, args]);
+          return out;
+        },
+      },
+    );
+    return { got, calls };
+  };
+
+  it("asks powershell.exe with an encoded script and divides physical px by the scale", async () => {
+    const { got, calls } = await ask({
+      code: 0,
+      stdout: '{"w":2880,"h":1800,"dpi":144}\r\n',
+    });
+    expect(got).toEqual({ width: 1920, height: 1200, scale: 1.5 });
+    expect(calls).toHaveLength(1);
+    const [cmd, args] = calls[0] ?? ["", []];
+    expect(cmd).toBe("powershell.exe");
+    expect(args.slice(0, 3)).toEqual([
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+    ]);
+    expect(args).toHaveLength(4);
+    const script = Buffer.from(args[3] ?? "", "base64").toString("utf16le");
+    expect(script).toContain(
+      "SetProcessDpiAwarenessContext([IntPtr]::new(-4))",
+    );
+    expect(script).toContain("GetDpiForMonitor");
+  });
+
+  it("leaves a fractional result unrounded", async () => {
+    const { got } = await ask({
+      code: 0,
+      stdout: '{"w":2560,"h":1440,"dpi":168}',
+    });
+    expect(got).toMatchObject({ scale: 1.75 });
+    expect("width" in got && got.width).toBeCloseTo(1462.857, 3);
+  });
+
+  it("says what a non-JSON answer was", async () => {
+    const { got } = await ask({ code: 0, stdout: "Welcome to PowerShell" });
+    expect(got).toMatchObject({
+      failed: expect.stringContaining("Welcome to PowerShell"),
+    });
+  });
+
+  it("says the exit code and stderr when powershell fails", async () => {
+    const { got } = await ask({
+      code: 1,
+      stdout: "",
+      stderr: "Add-Type blocked\n",
+    });
+    expect(got).toMatchObject({
+      failed: expect.stringMatching(/exited 1.*Add-Type blocked/),
+    });
+  });
+
+  it("refuses a missing or zero dpi", async () => {
+    for (const stdout of [
+      '{"w":1920,"h":1080}',
+      '{"w":1920,"h":1080,"dpi":0}',
+    ]) {
+      const { got } = await ask({ code: 0, stdout });
+      expect(got, stdout).toMatchObject({
+        failed: expect.stringContaining(stdout),
+      });
+    }
+  });
+
+  it("says when powershell cannot start", async () => {
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async () => {
+          throw new Error("spawn powershell.exe ENOENT");
+        },
+      },
+    );
+    expect(got).toMatchObject({ failed: expect.stringContaining("ENOENT") });
+  });
+});
+
 describe("captureScale", () => {
   it("pins the constants the spec names", () => {
     expect(CAPTURE_SCALE).toEqual({ desktop: 2, tablet: 2, phone: 3 });
