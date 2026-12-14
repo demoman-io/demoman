@@ -11,7 +11,7 @@
 import "@demoman/mcp/stdout-guard";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -81,6 +81,7 @@ import { PACKAGE_NAME } from "./names.js";
 import { parseRefreshArgs } from "./refresh-args.js";
 import { refreshCheck } from "./refresh-check.js";
 import { appRefusal } from "./refresh-lines.js";
+import { inRepoPath } from "./repo-path.js";
 import { parseSetupArgs, setup } from "./setup.js";
 import {
   ciPrompts,
@@ -413,7 +414,7 @@ async function add(args: string[]): Promise<void> {
     return fail(`${repo.none} — run add inside the repo the flow belongs to`);
   }
   const root = repo.repo.root;
-  const inRoot = (p: string) => relative(root, resolve(p));
+  const inRoot = (p: string) => inRepoPath(root, resolve(p));
   requirePageBundles(
     join(fileURLToPath(new URL(".", import.meta.url)), "page"),
     (line) => fail(line),
@@ -557,7 +558,7 @@ function repoDoors(): RepoDoors {
               ...(a.gif ?? []).map((p) => ["gif", p] as const),
             ],
             "share",
-            (p) => relative(root, resolve(root, p)),
+            (p) => inRepoPath(root, p),
           ),
           deliver: "commit",
         },

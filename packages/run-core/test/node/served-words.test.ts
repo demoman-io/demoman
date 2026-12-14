@@ -160,12 +160,16 @@ describe("the words served to agents (spec 2026-10-30 flows-and-bulk-delete §2)
   // Red when the home folder is matched in its raw form inside JSON, where
   // a Windows path's backslashes are escaped.
   it("writes a Windows home as ~ too", () => {
-    const home = "C:\\Users\\someone";
+    const home = "C:\\Users\\Jöhn Doe";
+    const error = `${home}\\.demoman\\x`;
+    // The premise: the note holds the home, with its backslashes.
+    expect(error).toContain(home);
     const committed = committedRunReport(
-      stored({ notStored: [{ what: "status", error: `${home}\\x` }] }),
+      stored({ notStored: [{ what: "status", error }] }),
       home,
     ) as Served;
-    expect(committed.notStored[0].error).toBe("~\\x");
+    // The note describes a path on the machine: it keeps `\`.
+    expect(committed.notStored[0].error).toBe("~\\.demoman\\x");
   });
 
   it("serves an old report without videoVersion", () => {

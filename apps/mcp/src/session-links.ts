@@ -11,6 +11,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import nodePath from "node:path";
 import { pathToFileURL } from "node:url";
 import type { StudioToolAnswer } from "./tools.js";
 
@@ -106,7 +107,8 @@ const page = (text: string, close: boolean) => `<!doctype html>
 <p>${escapeHtml(text)}</p>${close ? CLOSE : ""}`;
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const nameOf = (path: string) => path.split("/").pop() ?? path;
+/** The file's name on this machine, whose separator is `\` on Windows. */
+export const nameOf = (path: string, p = nodePath): string => p.basename(path);
 
 /**
  * One server per demoman-mcp, listening on first use. Each saved export

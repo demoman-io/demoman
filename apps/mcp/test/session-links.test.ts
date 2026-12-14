@@ -1,5 +1,10 @@
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createSessionLinks, type SessionLinks } from "../src/session-links";
+import {
+  createSessionLinks,
+  nameOf,
+  type SessionLinks,
+} from "../src/session-links";
 
 const servers: Array<() => void> = [];
 afterEach(() => {
@@ -157,5 +162,14 @@ describe("the links a saved export ends on", () => {
     const { text } = await click((await linksOf(links)).copy);
     expect(text).not.toContain("<script>");
     expect(text).toContain("&lt;script&gt;");
+  });
+});
+
+describe("nameOf", () => {
+  // Red when the name is cut at `/` only.
+  it("is the file's name on a Windows path", () => {
+    expect(nameOf("C:\\Users\\me\\Downloads\\clip.mp4", path.win32)).toBe(
+      "clip.mp4",
+    );
   });
 });

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { DemoScriptSchema } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import {
@@ -5,7 +6,10 @@ import {
   type KeptOutput,
   type KeptVideo,
   keptFileName,
+  outputPathRefusal,
   parseKept,
+  repoRelative,
+  repoRelativePath,
   serializeKept,
 } from "../../src/kept/file.js";
 import { isFlowId } from "../../src/served-words.js";
@@ -301,5 +305,35 @@ describe("judgedOutput", () => {
     [[o("gif", "auto")], 0],
   ])("%j -> %i", (outputs, want) => {
     expect(judgedOutput(outputs)).toBe(want);
+  });
+});
+
+describe("repo paths from Windows", () => {
+  // Red when a `\` path is relativized natively (backslashes written) or
+  // when the result is not a path `repoRelative` accepts.
+  it("repoRelativePath writes / for a win32 path with a space and a non-ASCII name", () => {
+    const root = "C:\\Users\\Jöhn Doe\\app";
+    const abs = `${root}\\docs\\hero.mp4`;
+    // The premise: the inputs do hold backslashes and the user's odd folder.
+    expect(abs).toContain("\\");
+    expect(abs).toContain("Jöhn Doe");
+    const out = repoRelativePath(root, abs, path.win32);
+    expect(out).toBe("docs/hero.mp4");
+    expect(repoRelative(out)).toBe(true);
+  });
+
+  // Red when the `..` check splits only on `/` and the backslash check is gone.
+  it.each(["..\\outside.json", "docs\\..\\..\\x.mp4"])(
+    "refuses %s as it refuses its / form",
+    (p) => {
+      expect(repoRelative(p)).toBe(false);
+      expect(repoRelative(p.replaceAll("\\", "/"))).toBe(false);
+    },
+  );
+
+  // Red when outputPathRefusal splits only on `/`.
+  it("sees a .git or .github folder behind a backslash", () => {
+    expect(outputPathRefusal("docs\\.git\\x.json")).toMatch(/\.git/);
+    expect(outputPathRefusal(".github\\x.json")).toMatch(/\.github/);
   });
 });

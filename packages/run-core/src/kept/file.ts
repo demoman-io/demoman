@@ -106,7 +106,16 @@ export const repoRelative = (p: unknown): p is string =>
   !p.startsWith("/") &&
   !/^[A-Za-z]:/.test(p) &&
   !p.includes("\\") &&
-  !p.split("/").includes("..");
+  !p.split(/[\\/]/).includes("..");
+
+/** `abs` as a repo path: `/` on every OS, so a file written on Windows is
+ *  byte-identical to the same file written on macOS. `p` is `node:path` (or
+ *  its `win32` / `posix`), passed in because this package has no node types. */
+export const repoRelativePath = (
+  root: string,
+  abs: string,
+  p: { relative(from: string, to: string): string; sep: string },
+): string => p.relative(root, abs).split(p.sep).join("/");
 
 /**
  * Why a repo path is no place for a file a flow writes, or null:
@@ -116,7 +125,7 @@ export const repoRelative = (p: unknown): p is string =>
  * whose paths a commit names and refresh writes.
  */
 export function outputPathRefusal(path: string, ext?: string): string | null {
-  const parts = path.toLowerCase().split("/");
+  const parts = path.toLowerCase().split(/[\\/]/);
   if (parts.includes(".git")) return `${path} is inside a .git folder`;
   if (parts[0] === ".github") return `${path} is inside .github`;
   if (ext !== undefined && !path.toLowerCase().endsWith(ext))
