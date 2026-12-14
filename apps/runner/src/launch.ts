@@ -9,6 +9,7 @@ import {
   type Page,
 } from "playwright";
 import { HELD_FLAGS } from "./executor/held.js";
+import { endTree, type ProcessHost } from "./processes.js";
 
 /**
  * What the browser context is created with — and deliberately **not** what
@@ -513,10 +514,11 @@ const alive = (pid: number): boolean => {
  * is killed with its process group (Playwright starts Chromium detached, as
  * a group leader, so the renderers go with it), and its end is awaited.
  */
-async function endBrowser(
+export async function endBrowser(
   browser: Browser,
   pid: number | null,
   log: ((line: string) => void) | undefined,
+  host?: Partial<ProcessHost>,
 ): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
@@ -527,39 +529,7 @@ async function endBrowser(
   ]);
   clearTimeout(timer);
   if (pid === null || !alive(pid)) return;
-  if (!killBrowser(pid, log)) return;
-  const deadline = Date.now() + KILL_WAIT_MS;
-  while (alive(pid)) {
-    if (Date.now() >= deadline) {
-      log?.(`the browser (pid ${pid}) was still running after SIGKILL`);
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
-/**
- * SIGKILLs the browser's process group, else the process itself. False when
- * it is already gone: it may exit between the `alive` check and the kill,
- * and that is the end being waited for, not a failed close.
- */
-export function killBrowser(
-  pid: number,
-  log: ((line: string) => void) | undefined,
-  kill: (pid: number, signal: NodeJS.Signals) => void = process.kill,
-): boolean {
-  try {
-    kill(-pid, "SIGKILL");
-    return true;
-  } catch {
-    // Not a group leader (or Windows): the process itself, at least.
-  }
-  try {
-    kill(pid, "SIGKILL");
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    log?.(`the browser (pid ${pid}) could not be killed (${String(error)})`);
-    return false;
-  }
+  // Chromium is a group leader on POSIX; on Windows taskkill /T takes the tree.
+  const r = await endTree(pid, { graceMs: 0, waitMs: KILL_WAIT_MS }, host);
+  if (!r.gone) log?.(`the browser (pid ${pid}) could not be ended: ${r.why}`);
 }

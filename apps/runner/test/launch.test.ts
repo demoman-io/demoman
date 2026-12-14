@@ -10,8 +10,8 @@ import {
   CONTEXT_VIEWPORT,
   type Display,
   displayArgs,
+  endBrowser,
   HEADLESS_GPU_ARGS,
-  killBrowser,
   launch,
   launchFailure,
   macUserAgent,
@@ -630,33 +630,56 @@ describe("the Mac platform script", () => {
   }, 60_000);
 });
 
-describe("killBrowser", () => {
-  const gone = () => {
-    throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+describe("endBrowser's kill", () => {
+  // The browser is this test process: alive, so the kill is reached, and the
+  // host's kill is a stub, so nothing real is signalled.
+  const closed = { close: async () => undefined } as unknown as Browser;
+  const run = async (kill: (pid: number, sig?: NodeJS.Signals | 0) => void) => {
+    const lines: string[] = [];
+    const sent: [number, NodeJS.Signals | 0 | undefined][] = [];
+    await endBrowser(closed, process.pid, (l) => lines.push(l), {
+      platform: "linux",
+      kill: (pid, sig) => {
+        sent.push([pid, sig]);
+        kill(pid, sig);
+      },
+      sleep: async () => undefined,
+    });
+    return { lines, sent };
   };
 
-  it("answers that a browser which exited before the kill is gone, and throws nothing", () => {
-    // Red: the fallback kill unguarded, so close() rejected on a browser that
-    // ended itself between the alive check and the SIGKILL (audit review).
-    const lines: string[] = [];
-    expect(killBrowser(4242, (l) => lines.push(l), gone)).toBe(false);
+  it("says nothing of a browser which exited before the kill", async () => {
+    // Red: the kill unguarded, so close() rejected on a browser that ended
+    // itself between the alive check and the SIGKILL (audit review).
+    const { lines } = await run(() => {
+      throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    });
     expect(lines).toEqual([]);
   });
 
-  it("says why when the kill is refused for another reason", () => {
-    const lines: string[] = [];
-    const refused = () => {
-      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
-    };
-    expect(killBrowser(4242, (l) => lines.push(l), refused)).toBe(false);
-    expect(lines).toEqual([
-      "the browser (pid 4242) could not be killed (Error: kill EPERM)",
-    ]);
+  it("says why when the kill is refused for another reason", async () => {
+    const { lines } = await run((_pid, sig) => {
+      if (sig === "SIGTERM" || sig === "SIGKILL")
+        throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain(`the browser (pid ${process.pid})`);
+    expect(lines[0]).toContain("kill EPERM");
   });
 
-  it("kills the group when it can", () => {
-    const sent: number[] = [];
-    expect(killBrowser(4242, undefined, (pid) => sent.push(pid))).toBe(true);
-    expect(sent).toEqual([-4242]);
+  it("kills the group when it can", async () => {
+    const { sent } = await run((_pid, sig) => {
+      if (sig === "SIGKILL")
+        throw Object.assign(new Error(""), { code: "ESRCH" });
+    });
+    expect(sent[0]).toEqual([-process.pid, "SIGTERM"]);
+  });
+
+  it("a browser that survives the kill is logged with why", async () => {
+    const { lines, sent } = await run(() => undefined); // kill(pid, 0) never throws
+    expect(sent.some(([, sig]) => sig === "SIGKILL")).toBe(true);
+    expect(lines).toEqual([
+      `the browser (pid ${process.pid}) could not be ended: pid ${process.pid} was still running 5000 ms after SIGKILL`,
+    ]);
   });
 });
