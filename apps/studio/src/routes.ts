@@ -174,6 +174,21 @@ export const runTool = (
     });
   });
 
+/** Starts a tool and resolves once it has spawned; rejects if it cannot
+ *  start (ENOENT). For Explorer, whose exit code says nothing: it is 1 on
+ *  success. No `windowsHide`, on purpose: Explorer's window is the thing
+ *  being shown, and SW_HIDE could hide it. This is the one Windows spawn
+ *  that does not pass it. */
+export const spawnTool: RunTool = (cmd, args) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+
 /** Shows `path` in the file manager: selected in Finder (`open -R`) on
  *  macOS; elsewhere `xdg-open` has no "select", so it opens the folder. */
 export function revealFile(
@@ -182,13 +197,10 @@ export function revealFile(
   run: RunTool = runTool,
 ): Promise<void> {
   if (platform === "darwin") return run("open", ["-R", path]);
-  // shortcut: Windows has no xdg-open and is not supported yet; refused
-  // in words rather than as spawn ENOENT.
-  if (platform === "win32") {
-    return Promise.reject(
-      new Error("showing a file in its folder is not supported on Windows yet"),
-    );
-  }
+  // Explorer's /select, is one argv element; node quotes it when the path
+  // holds a space. Explorer exits 1 even when it shows the file, so the
+  // production tool (`spawnTool`) resolves on spawn, not on exit.
+  if (platform === "win32") return run("explorer.exe", [`/select,${path}`]);
   return run("xdg-open", [dirname(path)]);
 }
 
@@ -236,11 +248,13 @@ export function createRoutes(o: {
     o.reveal ??
     ((path: string) =>
       revealFile(path, process.platform, (cmd, args) =>
-        runTool(cmd, args, REVEAL_SETTLE_MS, (error) =>
-          log(
-            `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
-          ),
-        ),
+        process.platform === "win32"
+          ? spawnTool(cmd, args)
+          : runTool(cmd, args, REVEAL_SETTLE_MS, (error) =>
+              log(
+                `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
+              ),
+            ),
       ));
   const sceneWrites = createChains();
   // Who wrote each take's current revision; an answer only counts while the

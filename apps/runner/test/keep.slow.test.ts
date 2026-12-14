@@ -2007,6 +2007,31 @@ describe("keep's scale, from the take's record", () => {
     },
     KEEP_MS,
   );
+
+  it(
+    "names Windows in the note on a Windows keep, in the same sentence",
+    async () => {
+      const id = "scene-recorded-win";
+      await videoOf(id, "Recorded win", (d) => ({
+        ...d,
+        meta: { ...d.meta, capture: { ...d.meta.capture, displayScale: 2 } },
+      }));
+      await copyFrames(id);
+      const out = await keepVideo(
+        {
+          video: "Recorded win",
+          to: [{ path: `docs/${id}.gif`, fileType: "gif", quality: "share" }],
+          repoRoot: repo,
+        },
+        { ...deps(), platform: "win32" },
+      );
+      if (!out.ok) throw new Error(JSON.stringify(out));
+      expect(out.platformNote).toBe(
+        "added on Windows: the first refresh in CI records it again on Linux, whose fonts differ, and replaces its outputs once; after that, refresh in CI only",
+      );
+    },
+    KEEP_MS,
+  );
 });
 
 describe("a run into a kept video rewrites its file", () => {

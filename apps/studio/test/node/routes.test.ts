@@ -42,6 +42,7 @@ import {
   FRAME_CACHE,
   revealFile,
   runTool,
+  spawnTool,
   TAKE_BUSY,
 } from "../../src/routes.js";
 import { folderBytes } from "../../src/sizes.js";
@@ -1680,12 +1681,28 @@ describe("revealFile", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it("Windows is refused in words, and nothing is run", async () => {
+  it("selects the file in Explorer on Windows, as one argv element", async () => {
     const { ran, run } = recording();
-    await expect(revealFile("C:\\v\\out.mp4", "win32", run)).rejects.toThrow(
-      "not supported on Windows",
+    await revealFile("C:\\x\\a.mp4", "win32", run);
+    expect(ran).toEqual([["explorer.exe", ["/select,C:\\x\\a.mp4"]]]);
+  });
+
+  it("a path with a space stays one argv element", async () => {
+    const { ran, run } = recording();
+    await revealFile("C:\\a b\\x.mp4", "win32", run);
+    expect(ran).toEqual([["explorer.exe", ["/select,C:\\a b\\x.mp4"]]]);
+  });
+
+  it("spawnTool resolves on spawn though the tool exits 1", async () => {
+    await expect(
+      spawnTool(process.execPath, ["-e", "process.exit(1)"]),
+    ).resolves.toBeUndefined();
+  });
+
+  it("spawnTool rejects with the reason when the tool cannot start", async () => {
+    await expect(spawnTool("demoman-no-such-tool", [])).rejects.toThrow(
+      "ENOENT",
     );
-    expect(ran).toEqual([]);
   });
 
   it("the real tool: one that fails after it settled is said, its stderr still read", async () => {

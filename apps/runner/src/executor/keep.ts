@@ -650,7 +650,7 @@ export async function keepVideo(
       ...(platform === "linux"
         ? {}
         : {
-            platformNote: `added on ${platform === "darwin" ? "macOS" : platform}: the first refresh in CI records it again on Linux, whose fonts differ, and replaces its outputs once; after that, refresh in CI only`,
+            platformNote: `added on ${platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform}: the first refresh in CI records it again on Linux, whose fonts differ, and replaces its outputs once; after that, refresh in CI only`,
           }),
     };
   } finally {
