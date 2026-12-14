@@ -865,7 +865,8 @@ function lookForCursorApp(d: SetupDeps): {
   const installed = { found: true, unread: [] as string[] };
   if (d.platform === "win32") {
     // The per-user install, then the all-users one. A variable that is unset
-    // is a place setup could not look, told apart from one that is empty.
+    // or empty is a place setup could not look, told apart from a place it
+    // looked and found nothing.
     const unread: string[] = [];
     const roots: Array<[string, string, string]> = [
       ["LOCALAPPDATA", "Programs\\cursor\\Cursor.exe", "%LOCALAPPDATA%"],

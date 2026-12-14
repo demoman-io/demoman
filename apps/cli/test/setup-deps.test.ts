@@ -90,6 +90,67 @@ describe("runCaptured", () => {
     expect(existsSync(file)).toBe(false);
   }, 20_000);
 
+  it("supervised: output past the buffer is this command's error, not a throw", () => {
+    const r = runCaptured(
+      process.execPath,
+      ["-e", "process.stdout.write('x'.repeat(4_000_000))"],
+      10_000,
+      true,
+    );
+    expect(r.error).toContain(
+      `\`${process.execPath}\` could not be supervised`,
+    );
+  });
+
+  // Real Windows only (the advisory Windows CI job runs this by its title):
+  // a `.cmd` shim runs as cmd.exe /d /s /c, and the stall is its node child's.
+  const shim = (supervised: boolean) => {
+    const dir = tempDir("demoman-cmd-");
+    const marker = join(dir, "marker");
+    writeFileSync(join(dir, "stall.cmd"), '@node "%~dp0stall.js" %*\r\n');
+    writeFileSync(
+      join(dir, "stall.js"),
+      `const { spawn } = require("child_process");
+spawn(process.execPath, ["-e", "setTimeout(() => require('fs').writeFileSync(process.argv[1], 'x'), 3000); setInterval(() => process.stdout.write('.'), 500)", process.argv[2]], { stdio: ["ignore", "inherit", "inherit"] });
+setInterval(() => process.stdout.write("."), 500);
+`,
+    );
+    const started = Date.now();
+    const r = runCaptured(join(dir, "stall.cmd"), [marker], 1500, supervised);
+    return { r, marker, took: Date.now() - started };
+  };
+  it.runIf(process.platform === "win32")(
+    "Windows .cmd: a stalled shim is stopped with its whole tree, and says so",
+    async () => {
+      const { r, marker, took } = shim(true);
+      expect(took).toBeLessThan(15_000);
+      expect(r.error).toMatch(/had not finished after 1\.5 s and was stopped$/);
+      expect(r.error).not.toContain("ending it failed");
+      await new Promise((done) => setTimeout(done, 5_000));
+      expect(existsSync(marker)).toBe(false);
+    },
+    40_000,
+  );
+  // Plain spawnSync on the same shim is not run: the stall holds its pipe, so
+  // it may not return at all. This premise runs the supervisor without
+  // killing it: the marker must appear when nothing ends the tree.
+  it.runIf(process.platform === "win32")(
+    "Windows .cmd: premise, a shim left alone writes its marker",
+    async () => {
+      const dir = tempDir("demoman-cmd-");
+      const marker = join(dir, "marker");
+      writeFileSync(join(dir, "stall.cmd"), '@node "%~dp0stall.js" %*\r\n');
+      writeFileSync(
+        join(dir, "stall.js"),
+        "setTimeout(() => require('fs').writeFileSync(process.argv[2], 'x'), 500);",
+      );
+      const r = runCaptured(join(dir, "stall.cmd"), [marker], 20_000, true);
+      expect(r.error).toBeUndefined();
+      expect(existsSync(marker)).toBe(true);
+    },
+    40_000,
+  );
+
   it("supervised: keeps output, status and not-found as the plain path does", () => {
     const ok = runCaptured(
       process.execPath,

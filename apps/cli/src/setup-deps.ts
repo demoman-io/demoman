@@ -118,16 +118,24 @@ function runSupervised(
     windowsHide: true,
   });
   const line = (r.output as Array<string | null> | null)?.[3];
+  // A child that wrote more than spawnSync's buffer leaves a cut-off line
+  // (ENOBUFS): this one command's failure, as the plain path reports it.
+  const unsupervised = (why: string): Ran => ({
+    status: null,
+    stdout: "",
+    stderr: typeof r.stderr === "string" ? r.stderr : "",
+    error: `\`${command}\` could not be supervised (${why})`,
+  });
+  if (r.error !== undefined) return unsupervised(r.error.message);
   if (typeof line !== "string" || line === "") {
-    const why = r.error?.message ?? `it exited ${r.status} without answering`;
-    return {
-      status: null,
-      stdout: "",
-      stderr: typeof r.stderr === "string" ? r.stderr : "",
-      error: `\`${command}\` could not be supervised (${why})`,
-    };
+    return unsupervised(`it exited ${r.status} without answering`);
   }
-  const a = JSON.parse(line) as SupervisedAnswer;
+  let a: SupervisedAnswer;
+  try {
+    a = JSON.parse(line) as SupervisedAnswer;
+  } catch (e) {
+    return unsupervised(`its answer could not be read: ${String(e)}`);
+  }
   const stopped = `\`${command}\` had not finished after ${timeoutMs / 1000} s and was stopped`;
   const error = a.timedOut
     ? a.killFailed === undefined
