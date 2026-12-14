@@ -11,6 +11,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const say = (line) => console.info(`[gpu-args] ${line}`);
@@ -35,7 +36,8 @@ if (!values.repo || !values.script || !values.sample) {
   process.exit(2);
 }
 const repo = resolve(values.repo);
-const dist = (p) => import(join(repo, "apps", "runner", "dist", p));
+const dist = (p) =>
+  import(pathToFileURL(join(repo, "apps", "runner", "dist", p)).href);
 const { createLocalExecutor } = await dist("executor/executor.js");
 const { createLibrary } = await dist("executor/library.js");
 const { fullChromiumPath } = await dist("executor/browser.js");
