@@ -263,6 +263,28 @@ describe("setup", () => {
     expect(both.out()).not.toContain("beside the Node running setup");
   });
 
+  it("on Windows, writes the Git Bash it found into the Cursor and OpenCode entries", async () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const m = machine({
+      platform: "win32",
+      arch: "x64",
+      env: { ...OPEN_GATE, LOCALAPPDATA: "C:\\L" },
+      nodeBin: "C:\\nodejs",
+      gitBash: async () => bash,
+      answers: { "opencode --version": OK("opencode v2.0.32\n") },
+    });
+    m.files.set("C:\\L\\Programs\\cursor\\Cursor.exe", "");
+    expect(await setup(m.d)).toBe(0);
+    const cursor = JSON.parse(m.files.get("/Users/u/.cursor/mcp.json") ?? "");
+    expect(cursor.mcpServers.demoman.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
+    const oc = JSON.parse(
+      m.files.get("/Users/u/.config/opencode/opencode.json") ?? "",
+    );
+    expect(oc.mcp.servers.demoman.environment.CLAUDE_CODE_GIT_BASH_PATH).toBe(
+      bash,
+    );
+  });
+
   it("finds Cursor on Windows under %LOCALAPPDATA%", () => {
     const exe = "C:\\Users\\u\\AppData\\Local\\Programs\\cursor\\Cursor.exe";
     const env = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" };

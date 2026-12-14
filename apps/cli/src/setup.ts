@@ -852,6 +852,8 @@ function cursorApp(d: SetupDeps): { found: boolean; unread: string[] } {
   cursorAppSeen.set(d, got);
   return got;
 }
+/** The bash.exe steps() found on Windows, for the entries that carry it. */
+const gitBashFound = new WeakMap<SetupDeps, string>();
 const cursorAppSeen = new WeakMap<
   SetupDeps,
   { found: boolean; unread: string[] }
@@ -991,6 +993,7 @@ const cursor: Wire = (d, asks) => {
     d.nodeBin,
     d.platform,
     d.env.SystemRoot || undefined,
+    gitBashFound.get(d),
   );
   const pasteIn = `add this under "mcpServers" in ${mcpPath}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const file = d.readText(mcpPath);
@@ -1186,6 +1189,7 @@ const opencode: Wire = (d, asks) => {
     d.nodeBin,
     d.platform,
     d.env.SystemRoot || undefined,
+    gitBashFound.get(d),
   );
   const pasteIn = (file: string) =>
     `add this under "mcp" → "servers" in ${file}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
@@ -1269,6 +1273,7 @@ async function steps(given: SetupDeps, flags: SetupFlags): Promise<number> {
       d.say(bash.refused);
       return 1;
     }
+    gitBashFound.set(d, bash);
   }
   d.say(`Demoman ${d.version} setup`);
   if (flags.browserOnly === true) return (await browser(d)) ? 0 : 1;

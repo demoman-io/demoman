@@ -597,6 +597,30 @@ describe("cursorServer", () => {
     expect(out).toMatchObject({ changed: false });
   });
 
+  it("cursorEntry on win32 carries the Git Bash setup found, and only there", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const win = cursorEntry("C:\\nodejs", "win32", undefined, bash);
+    expect(win.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
+    expect(cursorEntry("/opt/node/bin", "darwin", undefined, bash)).toEqual(
+      cursorEntry("/opt/node/bin", "darwin"),
+    );
+    expect(
+      "CLAUDE_CODE_GIT_BASH_PATH" in cursorEntry("/opt/node/bin", "darwin").env,
+    ).toBe(false);
+    // A rerun with the same path is quiet; another path rewrites the entry.
+    const first = cursorServer(null, win);
+    expect(cursorServer(text(first), win)).toMatchObject({ changed: false });
+    const moved = cursorEntry(
+      "C:\\nodejs",
+      "win32",
+      undefined,
+      "D:\\Git\\bin\\bash.exe",
+    );
+    const again = cursorServer(text(first), moved);
+    expect(again).toMatchObject({ changed: true });
+    expect(text(again)).toContain("D:\\\\Git\\\\bin\\\\bash.exe");
+  });
+
   it("adds demoman beside other servers, keeping them", () => {
     const other = { command: "uvx", args: ["other"] };
     const out = cursorServer(JSON.stringify({ mcpServers: { other } }), entry);
@@ -720,6 +744,24 @@ describe("opencodeServer", () => {
       opencodeEntry("C:\\Program Files\\nodejs", "win32", "D:\\Win").environment
         .PATH,
     ).toBe("C:\\Program Files\\nodejs;D:\\Win\\System32;D:\\Win");
+  });
+
+  it("opencodeEntry on win32 carries the Git Bash setup found, and only there", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const win = opencodeEntry("C:\\nodejs", "win32", undefined, bash);
+    expect(win.environment.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
+    expect(opencodeEntry("/opt/node/bin", "darwin", undefined, bash)).toEqual(
+      opencodeEntry("/opt/node/bin", "darwin"),
+    );
+    const first = opencodeServer(null, win);
+    expect(opencodeServer(text(first), win)).toMatchObject({ changed: false });
+    const moved = opencodeEntry(
+      "C:\\nodejs",
+      "win32",
+      undefined,
+      "D:\\Git\\bin\\bash.exe",
+    );
+    expect(opencodeServer(text(first), moved)).toMatchObject({ changed: true });
   });
 
   it("opencodeServer leaves its own win32 entry unchanged on a rerun", () => {
