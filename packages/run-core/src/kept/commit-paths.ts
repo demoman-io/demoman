@@ -14,7 +14,7 @@ export function commitPathsOf(
 ): { files: string[]; receipt: string; screens: string } {
   if (kept.deliver !== "commit")
     throw new Error(`commitPathsOf: ${kept.name} delivers files, not a commit`);
-  const receipt = `${RECEIPT_DIR}/${keptFile.split("/").pop()}`;
+  const receipt = `${RECEIPT_DIR}/${keptFile.split(/[\\/]/).pop()}`;
   return {
     files: [
       ...kept.outputs.map((o) => o.path),

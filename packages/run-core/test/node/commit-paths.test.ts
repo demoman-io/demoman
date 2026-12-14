@@ -48,4 +48,14 @@ describe("commitPathsOf", () => {
       /delivers files/,
     );
   });
+
+  // Red when the receipt's name is cut at `/` only: a Windows path would
+  // carry its folders into the receipt.
+  it("takes the receipt's name from a backslash path too", () => {
+    const file = ".demoman\\flows\\checkout.json";
+    expect(file).toContain("\\");
+    expect(commitPathsOf(kept({}), file).receipt).toBe(
+      ".demoman/receipts/checkout.json",
+    );
+  });
 });

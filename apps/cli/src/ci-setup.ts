@@ -465,7 +465,7 @@ async function flowFiles(
     (p): p is string => p !== null,
   );
   if (kept.deliver !== "commit") return { paths: script, scriptOnly: null };
-  const receiptFile = `${RECEIPT_DIR}/${file.split("/").pop()}`;
+  const receiptFile = `${RECEIPT_DIR}/${file.split(/[\\/]/).pop()}`;
   const text = await readOrNull(join(root, receiptFile));
   if (text === null)
     return { paths: script, scriptOnly: `${receiptFile} is missing` };

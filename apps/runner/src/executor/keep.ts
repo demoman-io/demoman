@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import {
+import nodePath, {
   basename,
   dirname,
   isAbsolute,
@@ -47,6 +47,7 @@ import {
   REFRESH_LIST_FILE,
   type RefilmInfo,
   type RunReport,
+  repoRelativePath,
   screensDirOf,
   scriptDigest,
   serializeKept,
@@ -1672,11 +1673,9 @@ export async function repoPath(
     // Where it really lands, links followed: a link into .git or .github
     // is no way round the rule.
     const why = outputPathRefusal(
-      relative(rootReal, real as string)
-        .split(sep)
-        .join("/"),
+      repoRelativePath(rootReal, real as string, nodePath),
     );
-    if (why === null) return rel.split(sep).join("/");
+    if (why === null) return repoRelativePath(root, abs, nodePath);
     return {
       outside: `${path} resolves to ${real}, and ${why} — ${who === "keep" ? "add" : "refresh"} never writes into .git or .github`,
     };
