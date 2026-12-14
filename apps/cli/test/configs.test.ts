@@ -713,10 +713,20 @@ describe("opencodeServer", () => {
       "C:\\Program Files\\nodejs\\node.exe",
       "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
     ]);
-    expect(win.environment.PATH.startsWith("C:\\Program Files\\nodejs;")).toBe(
-      true,
+    expect(win.environment.PATH).toBe(
+      "C:\\Program Files\\nodejs;C:\\Windows\\System32;C:\\Windows",
     );
-    expect(win.environment.PATH).not.toContain("/usr/bin");
+    expect(
+      opencodeEntry("C:\\Program Files\\nodejs", "win32", "D:\\Win").environment
+        .PATH,
+    ).toBe("C:\\Program Files\\nodejs;D:\\Win\\System32;D:\\Win");
+  });
+
+  it("opencodeServer leaves its own win32 entry unchanged on a rerun", () => {
+    const win = opencodeEntry("C:\\Program Files\\nodejs", "win32");
+    const first = opencodeServer(null, win);
+    expect(first).toMatchObject({ changed: true });
+    expect(opencodeServer(text(first), win)).toMatchObject({ changed: false });
   });
 
   it("opencodeEntry runs the newest demoman through an absolute npx with its node on PATH", () => {

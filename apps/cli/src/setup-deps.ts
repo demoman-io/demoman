@@ -259,7 +259,13 @@ export function stableNodeBin(
     : [":", "npx", "node", (a: string, b: string) => a === b];
   const at = windows ? win32.join : join;
   for (const dir of pathEnv.split(sep)) {
-    if (dir === "" || /[\\/]fnm_multishells[\\/]/.test(dir)) continue;
+    if (
+      dir === "" ||
+      (windows
+        ? /[\\/]fnm_multishells[\\/]/.test(dir)
+        : dir.includes("/fnm_multishells/"))
+    )
+      continue;
     try {
       realpath(at(dir, npx));
       if (same(realpath(at(dir, node)), execPath)) return dir;
