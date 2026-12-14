@@ -1131,6 +1131,9 @@ describe("review fixes: environment and positioning", () => {
     seen.delete("DEMOMAN_CLIENT");
     // DEMOMAN_BASE_URL lives inside the workflow setup --ci writes, passed to --base-url there.
     seen.delete("DEMOMAN_BASE_URL");
+    // DEMOMAN_PLATFORM_GATE is the Windows CI job's override while Windows is built:
+    // undocumented on purpose, and deleted in the change that opens the gate.
+    seen.delete("DEMOMAN_PLATFORM_GATE");
     // Premise: the walk found the ones the page always had, and DISPLAY.
     for (const v of [
       "DEMOMAN_HOME",
