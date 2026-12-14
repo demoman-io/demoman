@@ -70,19 +70,23 @@ jobs:
     defaults:
       run:
         shell: bash
+    # A failing step skips the later ones, so each check after setup runs
+    # whatever the one before did, and the job is red if any failed.
     steps:
       # Git on windows-2025 checks out CRLF, and the bundled recipe's section
       # markers then fail to parse (run 49238442220).
       - run: git config --global core.autocrlf false && git config --global core.eol lf
         shell: bash
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - id: setup
+        uses: ./.github/actions/setup
         with:
           browser: "true"
       # Without the override: the gate must hold on a real Windows. This is
       # the only check on the MCP server's own wiring (`demoman mcp` and
       # `demoman studio` refuse before starting anything).
       - name: The gate holds without the override
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         env:
           DEMOMAN_PLATFORM_GATE: ""
         run: |
@@ -102,8 +106,16 @@ jobs:
       # A `.cmd` shim stalled for real: cmd.exe, its node child and a
       # grandchild holding stdout. -t matches both "Windows .cmd" cases.
       - name: A stalled .cmd agent CLI is stopped
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         run: pnpm --filter @demoman/cli exec vitest run test/setup-deps.test.ts -t "Windows .cmd"
+      # The screen read's PowerShell script has only ever run here: it prints
+      # the JSON the reader parsed and fails on a refusal.
+      - name: The screen is read through PowerShell
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        run: |
+          node -e "import('./apps/runner/dist/display.js').then(m=>m.readDisplay()).then(r=>{console.log(JSON.stringify(r));if('failed' in r)process.exit(1)})"
       - name: The packed install (gate opened)
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         env:
           DEMOMAN_PLATFORM_GATE: open
         run: pnpm --filter @demoman/cli test:package

@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmod,
   mkdir,
@@ -42,6 +43,7 @@ import {
   FRAME_CACHE,
   revealFile,
   runTool,
+  spawnTool,
   TAKE_BUSY,
 } from "../../src/routes.js";
 import { folderBytes } from "../../src/sizes.js";
@@ -1646,10 +1648,12 @@ describe("reveal", () => {
 describe("revealFile", () => {
   const recording = () => {
     const ran: Array<[string, string[]]> = [];
-    const run = async (cmd: string, args: string[]) => {
+    const options: unknown[] = [];
+    const run = async (cmd: string, args: string[], o?: unknown) => {
       ran.push([cmd, args]);
+      options.push(o);
     };
-    return { ran, run };
+    return { ran, run, options };
   };
 
   it("selects the file in Finder on macOS", async () => {
@@ -1680,12 +1684,66 @@ describe("revealFile", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it("Windows is refused in words, and nothing is run", async () => {
-    const { ran, run } = recording();
-    await expect(revealFile("C:\\v\\out.mp4", "win32", run)).rejects.toThrow(
-      "not supported on Windows",
+  it('selects the file in Explorer on Windows as /select,"<path>", verbatim', async () => {
+    const { ran, run, options } = recording();
+    await revealFile("C:\\x\\a.mp4", "win32", run);
+    expect(ran).toEqual([["explorer.exe", ['/select,"C:\\x\\a.mp4"']]]);
+    expect(options).toEqual([{ windowsVerbatimArguments: true }]);
+  });
+
+  it("a path with a space or a comma is one quoted element", async () => {
+    for (const path of ["C:\\a b\\x.mp4", "C:\\v\\Checkout, v2.mp4"]) {
+      const { ran, run } = recording();
+      await revealFile(path, "win32", run);
+      expect(ran).toEqual([["explorer.exe", [`/select,"${path}"`]]]);
+    }
+  });
+
+  it("spawnTool hands windowsVerbatimArguments to the spawn options", async () => {
+    const seen: unknown[] = [];
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    const done = spawnTool(
+      "x",
+      [],
+      () => {},
+      ((_c: string, _a: string[], o: unknown) => {
+        seen.push(o);
+        return child;
+      }) as unknown as typeof spawn,
+      { windowsVerbatimArguments: true },
     );
-    expect(ran).toEqual([]);
+    child.emit("spawn");
+    await done;
+    expect(seen).toEqual([
+      { detached: true, stdio: "ignore", windowsVerbatimArguments: true },
+    ]);
+  });
+
+  it("spawnTool resolves on spawn though the tool exits 1", async () => {
+    await expect(
+      spawnTool(process.execPath, ["-e", "process.exit(1)"]),
+    ).resolves.toBeUndefined();
+  });
+
+  it("spawnTool: an error after spawn reaches onLate", async () => {
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    const late: Error[] = [];
+    const done = spawnTool(
+      "x",
+      [],
+      (e) => late.push(e),
+      (() => child) as unknown as typeof spawn,
+    );
+    child.emit("spawn");
+    await done;
+    child.emit("error", new Error("late boom"));
+    expect(late.map((e) => e.message)).toEqual(["late boom"]);
+  });
+
+  it("spawnTool rejects with the reason when the tool cannot start", async () => {
+    await expect(spawnTool("demoman-no-such-tool", [])).rejects.toThrow(
+      "ENOENT",
+    );
   });
 
   it("the real tool: one that fails after it settled is said, its stderr still read", async () => {

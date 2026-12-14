@@ -5,6 +5,7 @@ import {
   displayUnreadSentence,
   headlessDisplay,
   readDisplay,
+  WINDOWS_SCREEN_TIMEOUT_MS,
 } from "../src/display.js";
 
 describe("headlessDisplay", () => {
@@ -279,6 +280,195 @@ DP-1 disconnected (normal left inverted right x axis y axis)
 });
 
 // Spec 2026-11-13 part 2: the one place a headless run's scale is decided.
+describe("readDisplay on Windows", () => {
+  const ask = async (out: {
+    code: number;
+    stdout: string;
+    stderr?: string;
+  }) => {
+    const calls: Array<[string, string[]]> = [];
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async (cmd, args) => {
+          calls.push([cmd, args]);
+          return out;
+        },
+      },
+    );
+    return { got, calls };
+  };
+
+  it("asks powershell.exe with an encoded script and divides physical px by the scale", async () => {
+    const { got, calls } = await ask({
+      code: 0,
+      stdout: '{"w":2880,"h":1800,"dpi":144,"aware":2,"session":1}\r\n',
+    });
+    expect(got).toEqual({ width: 1920, height: 1200, scale: 1.5 });
+    expect(calls).toHaveLength(1);
+    const [cmd, args] = calls[0] ?? ["", []];
+    expect(cmd).toBe("powershell.exe");
+    expect(args.slice(0, 3)).toEqual([
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+    ]);
+    expect(args).toHaveLength(4);
+    const script = Buffer.from(args[3] ?? "", "base64").toString("utf16le");
+    expect(script).toContain(
+      "SetProcessDpiAwarenessContext([IntPtr]::new(-4))",
+    );
+    expect(script).toContain("GetDpiForMonitor");
+  });
+
+  it("rounds a fractional result to whole px, which scale back to the physical size", async () => {
+    for (const [w, h, dpi, ew, eh] of [
+      [2560, 1440, 168, 1463, 823],
+      [1366, 768, 120, 1093, 614],
+      [2256, 1504, 144, 1504, 1003],
+    ] as const) {
+      const { got } = await ask({
+        code: 0,
+        stdout: JSON.stringify({ w, h, dpi, aware: 2, session: 1 }),
+      });
+      expect(got).toEqual({ width: ew, height: eh, scale: dpi / 96 });
+      expect(Math.round(ew * (dpi / 96)), String(w)).toBe(w);
+    }
+  });
+
+  it("refuses a process that is not per-monitor aware, and one that does not say", async () => {
+    const one = await ask({
+      code: 0,
+      stdout: '{"w":1920,"h":1080,"dpi":96,"aware":1,"session":1}',
+    });
+    expect(one.got).toMatchObject({
+      failed: expect.stringContaining("not per-monitor DPI aware: awareness 1"),
+    });
+    const none = await ask({
+      code: 0,
+      stdout: '{"w":1920,"h":1080,"dpi":96,"session":1}',
+    });
+    expect(none.got).toMatchObject({
+      failed: expect.stringContaining("awareness undefined"),
+    });
+  });
+
+  it("says only the first line of stderr, split on CRLF", async () => {
+    const { got } = await ask({
+      code: 1,
+      stdout: "",
+      stderr: "Add-Type : blocked\r\nAt line:3 char:1\r\n",
+    });
+    expect(got).toMatchObject({ failed: expect.stringContaining("blocked") });
+    expect(JSON.stringify(got)).not.toContain("At line");
+  });
+
+  it("a session with no desktop is noWindow, a guessed screen never", async () => {
+    const { got } = await ask({
+      code: 0,
+      stdout: '{"w":1024,"h":768,"dpi":96,"aware":2,"session":0}',
+    });
+    expect(got).toMatchObject({
+      noWindow: true,
+      failed: expect.stringContaining("session 0"),
+    });
+  });
+
+  it("refuses an answer with no session id", async () => {
+    const { got } = await ask({
+      code: 0,
+      stdout: '{"w":1920,"h":1080,"dpi":96,"aware":2}',
+    });
+    expect(got).toMatchObject({
+      failed: expect.stringContaining("no session id"),
+    });
+    expect(got).not.toHaveProperty("noWindow");
+  });
+
+  it("asks powershell for the longer timeout, and says that same number on a timeout", async () => {
+    const seen: Array<number | undefined> = [];
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async (_c, _a, t) => {
+          seen.push(t);
+          throw Object.assign(new Error("x"), { killed: true });
+        },
+      },
+    );
+    expect(seen).toEqual([WINDOWS_SCREEN_TIMEOUT_MS]);
+    expect(WINDOWS_SCREEN_TIMEOUT_MS).toBeGreaterThan(10_000);
+    expect(got).toEqual({
+      failed: `powershell could not read the screen (powershell did not answer within ${WINDOWS_SCREEN_TIMEOUT_MS / 1000} s)`,
+    });
+  });
+
+  it("says a timed-out powershell did not answer, not its command line", async () => {
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async () => {
+          throw Object.assign(
+            new Error("Command failed: powershell.exe ABCDEF"),
+            {
+              killed: true,
+            },
+          );
+        },
+      },
+    );
+    expect(got).toEqual({
+      failed: `powershell could not read the screen (powershell did not answer within ${WINDOWS_SCREEN_TIMEOUT_MS / 1000} s)`,
+    });
+  });
+
+  it("says what a non-JSON answer was", async () => {
+    const { got } = await ask({ code: 0, stdout: "Welcome to PowerShell" });
+    expect(got).toMatchObject({
+      failed: expect.stringContaining("Welcome to PowerShell"),
+    });
+  });
+
+  it("says the exit code and stderr when powershell fails", async () => {
+    const { got } = await ask({
+      code: 1,
+      stdout: "",
+      stderr: "Add-Type blocked\n",
+    });
+    expect(got).toMatchObject({
+      failed: expect.stringMatching(/exited 1.*Add-Type blocked/),
+    });
+  });
+
+  it("refuses a missing or zero dpi", async () => {
+    for (const stdout of [
+      '{"w":1920,"h":1080}',
+      '{"w":1920,"h":1080,"dpi":0}',
+    ]) {
+      const { got } = await ask({ code: 0, stdout });
+      expect(got, stdout).toMatchObject({
+        failed: expect.stringContaining(stdout),
+      });
+    }
+  });
+
+  it("says when powershell cannot start", async () => {
+    const got = await readDisplay(
+      {},
+      {
+        platform: "win32",
+        run: async () => {
+          throw new Error("spawn powershell.exe ENOENT");
+        },
+      },
+    );
+    expect(got).toMatchObject({ failed: expect.stringContaining("ENOENT") });
+  });
+});
+
 describe("captureScale", () => {
   it("pins the constants the spec names", () => {
     expect(CAPTURE_SCALE).toEqual({ desktop: 2, tablet: 2, phone: 3 });

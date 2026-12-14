@@ -118,7 +118,11 @@ export const FRAME_CACHE = "private, max-age=31536000, immutable";
 const FOLDERS_MAX = 500;
 
 /** Runs a tool; rejects with its own words. */
-export type RunTool = (cmd: string, args: string[]) => Promise<void>;
+export type RunTool = (
+  cmd: string,
+  args: string[],
+  options?: { windowsVerbatimArguments?: boolean },
+) => Promise<void>;
 
 /** How long a reveal tool may run before it counts as showing the file.
  *  `open -R` and a desktop's `xdg-open` return at once; xdg-open's generic
@@ -174,20 +178,54 @@ export const runTool = (
     });
   });
 
+/** Starts a tool and resolves once it has spawned; rejects if it cannot
+ *  start (ENOENT). For Explorer, whose exit code says nothing: it is 1 on
+ *  success. No `windowsHide`, on purpose: Explorer's window is the thing
+ *  being shown, and SW_HIDE could hide it. This is the one Windows spawn
+ *  that does not pass it. */
+export const spawnTool = (
+  cmd: string,
+  args: string[],
+  onLate: (error: Error) => void = () => {},
+  start: typeof spawn = spawn,
+  options: { windowsVerbatimArguments?: boolean } = {},
+): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const child = start(cmd, args, {
+      detached: true,
+      stdio: "ignore",
+      ...options,
+    });
+    let spawned = false;
+    // Before spawn the error rejects; after it the request is answered, so
+    // it is said through `onLate`.
+    child.on("error", (error) => (spawned ? onLate(error) : reject(error)));
+    child.once("spawn", () => {
+      spawned = true;
+      child.unref();
+      resolve();
+    });
+  });
+
 /** Shows `path` in the file manager: selected in Finder (`open -R`) on
  *  macOS; elsewhere `xdg-open` has no "select", so it opens the folder. */
 export function revealFile(
   path: string,
   platform: NodeJS.Platform = process.platform,
-  run: RunTool = runTool,
+  // Not `runTool` itself: its third argument is a settle time, not options.
+  run: RunTool = (cmd, args) => runTool(cmd, args),
 ): Promise<void> {
   if (platform === "darwin") return run("open", ["-R", path]);
-  // shortcut: Windows has no xdg-open and is not supported yet; refused
-  // in words rather than as spawn ENOENT.
+  // Explorer parses its own command line and wants `/select,"<path>"`: left
+  // to node, an element with a space becomes `"/select,<path>"`, and a comma
+  // in the name splits it. So the quotes are ours and verbatim. A Windows
+  // path cannot hold `"`, so they cannot be closed early. Explorer exits 1
+  // even when it shows the file, so the production tool (`spawnTool`)
+  // resolves on spawn, not on exit.
   if (platform === "win32") {
-    return Promise.reject(
-      new Error("showing a file in its folder is not supported on Windows yet"),
-    );
+    return run("explorer.exe", [`/select,"${path}"`], {
+      windowsVerbatimArguments: true,
+    });
   }
   return run("xdg-open", [dirname(path)]);
 }
@@ -235,12 +273,23 @@ export function createRoutes(o: {
   const reveal =
     o.reveal ??
     ((path: string) =>
-      revealFile(path, process.platform, (cmd, args) =>
-        runTool(cmd, args, REVEAL_SETTLE_MS, (error) =>
-          log(
-            `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
-          ),
-        ),
+      revealFile(path, process.platform, (cmd, args, options) =>
+        process.platform === "win32"
+          ? spawnTool(
+              cmd,
+              args,
+              (error) =>
+                log(
+                  `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
+                ),
+              spawn,
+              options,
+            )
+          : runTool(cmd, args, REVEAL_SETTLE_MS, (error) =>
+              log(
+                `studio: ${cmd} failed after showing ${path}: ${messageOf(error)}`,
+              ),
+            ),
       ));
   const sceneWrites = createChains();
   // Who wrote each take's current revision; an answer only counts while the

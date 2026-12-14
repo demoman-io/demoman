@@ -138,7 +138,8 @@ export function displayArgs(display: Display): string[] {
   const h = Math.round(display.height * display.scale);
   return [
     `--screen-info={${w}x${h} devicePixelRatio=${display.scale}}`,
-    `--window-size=${display.width},${display.height}`,
+    // Whole px: Chrome refuses a fractional --window-size.
+    `--window-size=${Math.round(display.width)},${Math.round(display.height)}`,
   ];
 }
 

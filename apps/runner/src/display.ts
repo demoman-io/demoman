@@ -70,16 +70,23 @@ export type DisplayUnread = { failed: string; noWindow?: true };
 type RunCommand = (
   cmd: string,
   args: string[],
+  timeoutMs?: number,
 ) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
-const runCommand: RunCommand = (cmd, args) =>
+const runCommand: RunCommand = (cmd, args, timeoutMs = 10_000) =>
   new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 10_000 }, (error, stdout, stderr) => {
-      if (error === null) resolve({ code: 0, stdout, stderr });
-      else if (typeof error.code === "number") {
-        resolve({ code: error.code, stdout, stderr });
-      } else reject(error);
-    });
+    // windowsHide: a parent with no console would flash one per child.
+    execFile(
+      cmd,
+      args,
+      { timeout: timeoutMs, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error === null) resolve({ code: 0, stdout, stderr });
+        else if (typeof error.code === "number") {
+          resolve({ code: error.code, stdout, stderr });
+        } else reject(error);
+      },
+    );
   });
 
 /** An output's `<w>x<h>+x+y` on its `connected` line: the primary one, else
@@ -146,6 +153,140 @@ async function readXrandr(
   };
 }
 
+/** Reads the primary screen on Windows, run as `powershell.exe -NoProfile
+ *  -NonInteractive -EncodedCommand <base64 UTF-16LE of this>`. Encoded, so
+ *  the quotes and newlines in it never meet Node's Windows argv quoting.
+ *  The process opts into per-monitor v2 DPI awareness first, so
+ *  `Screen.Bounds` is physical pixels and `GetDpiForMonitor` is the
+ *  monitor's own effective DPI. Not `Win32_VideoController`: it answers one
+ *  row per graphics adapter, not the primary screen, and a laptop with two
+ *  adapters gives two, one empty. Not the registry's `AppliedDPI`: it is
+ *  fixed at sign-in for the whole system, so it is stale after a scaling
+ *  change and wrong on a second monitor. A failed `GetDpiForMonitor` answers
+ *  dpi 0, which the reader refuses. `aware` is the process's own DPI
+ *  awareness after the opt-in (2 is per-monitor): a refused opt-in leaves
+ *  the process unaware, with logical Bounds and a 96 dpi that would read as
+ *  a valid 1x screen. An exception writes its message alone to stderr (not
+ *  Windows PowerShell 5.1's CLIXML) and exits 1; progress is silenced for
+ *  the same reason. `session` is the Windows session id: 0 has no desktop.
+ *  This script cannot run on macOS: it is measured on a Windows PC in the
+ *  plan's Task 12. */
+const WINDOWS_SCREEN_SCRIPT = `$ProgressPreference = 'SilentlyContinue'
+try {
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DemomanScreen {
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+  [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(PT p, uint flags);
+  [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
+}
+'@
+[void][DemomanScreen]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
+$aware = [DemomanScreen]::GetAwarenessFromDpiAwarenessContext([DemomanScreen]::GetThreadDpiAwarenessContext())
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$m = [DemomanScreen]::MonitorFromPoint((New-Object DemomanScreen+PT), 1)
+[uint32]$x = 0
+[uint32]$y = 0
+$hr = [DemomanScreen]::GetDpiForMonitor($m, 0, [ref]$x, [ref]$y)
+if ($hr -ne 0) { $x = 0 }
+@{ w = $b.Width; h = $b.Height; dpi = $x; aware = $aware; session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId } | ConvertTo-Json -Compress
+} catch {
+[Console]::Error.WriteLine($_.Exception.Message)
+exit 1
+}`;
+
+/** The argv that runs `WINDOWS_SCREEN_SCRIPT`. */
+export const WINDOWS_SCREEN_ARGV = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-EncodedCommand",
+  Buffer.from(WINDOWS_SCREEN_SCRIPT, "utf16le").toString("base64"),
+];
+
+/** How long the Windows read may take: a cold Windows PowerShell 5.1 loads
+ *  WinForms and compiles `Add-Type` with csc, with Defender scanning both. */
+export const WINDOWS_SCREEN_TIMEOUT_MS = 30_000;
+
+/** The primary screen on Windows in CSS px: physical pixels divided by
+ *  `dpi / 96`, rounded to whole px (2560 at 1.75 is 1462.857, 1463): Chrome
+ *  refuses a fractional `--window-size`; or why it could not be read. */
+async function readPowerShell(
+  run: RunCommand,
+): Promise<Display | DisplayUnread> {
+  const cannot = (why: string) => ({
+    failed: `powershell could not read the screen (${why})`,
+  });
+  let out: Awaited<ReturnType<RunCommand>>;
+  try {
+    out = await run(
+      "powershell.exe",
+      WINDOWS_SCREEN_ARGV,
+      WINDOWS_SCREEN_TIMEOUT_MS,
+    );
+  } catch (error) {
+    // A timed-out execFile's message is the whole base64 command line.
+    if ((error as { killed?: boolean }).killed === true) {
+      return cannot(
+        `powershell did not answer within ${WINDOWS_SCREEN_TIMEOUT_MS / 1000} s`,
+      );
+    }
+    return cannot(error instanceof Error ? error.message : String(error));
+  }
+  if (out.code !== 0) {
+    const said = out.stderr?.trim().split(/\r?\n/)[0];
+    return cannot(`it exited ${out.code}${said ? `: ${said}` : ""}`);
+  }
+  let d: {
+    w?: unknown;
+    h?: unknown;
+    dpi?: unknown;
+    aware?: unknown;
+    session?: unknown;
+  };
+  try {
+    d = JSON.parse(out.stdout) as typeof d;
+  } catch (error) {
+    return cannot(
+      `it answered something that is not JSON (${String(error)}): ${out.stdout.trim()}`,
+    );
+  }
+  // Session 0 (a service, an SSH login) has no desktop: Windows answers a
+  // default virtual screen there, which is nobody's monitor. Said as
+  // `noWindow`, as Linux says its missing display.
+  if (typeof d?.session !== "number") {
+    return cannot(`it answered no session id: ${out.stdout.trim()}`);
+  }
+  if (d.session === 0) {
+    return {
+      failed:
+        "there is no desktop (this is Windows session 0, a service or an SSH login)",
+      noWindow: true,
+    };
+  }
+  const ok = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n > 0;
+  if (!ok(d?.w) || !ok(d.h) || !ok(d.dpi)) {
+    return cannot(`it answered ${out.stdout.trim()}`);
+  }
+  if (d.aware !== 2) {
+    return cannot(
+      `the process is not per-monitor DPI aware: awareness ${String(d.aware)}`,
+    );
+  }
+  const scale = d.dpi / 96;
+  return {
+    width: Math.round(d.w / scale),
+    height: Math.round(d.h / scale),
+    scale,
+  };
+}
+
 /** `DEMOMAN_DISPLAY`, as `<width>x<height>@<scale>` in CSS px, e.g.
  *  `1710x1107@2`. */
 const DISPLAY_SETTING = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/;
@@ -154,7 +295,8 @@ const DISPLAY_SETTING = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/;
  * The display a visible window would open on, for a headless launch to stand
  * in for (`launch`'s `display`). `DEMOMAN_DISPLAY` names one outright: where
  * it cannot be read (no window server) and where a test needs the same
- * display on every machine. Otherwise macOS is asked, or on Linux xrandr.
+ * display on every machine. Otherwise macOS is asked, on Linux xrandr, on
+ * Windows PowerShell.
  * Anything else is `{ failed }` with why, never a guess — a guessed screen
  * would film a size nobody has.
  */
@@ -191,9 +333,10 @@ export function readDisplay(
     }
     return readXrandr(env, deps.run ?? runCommand);
   }
+  if (platform === "win32") return readPowerShell(deps.run ?? runCommand);
   if (platform !== "darwin") {
     return Promise.resolve({
-      failed: `reading the display is macOS and Linux only, and this is ${platform}`,
+      failed: `reading the display is macOS, Linux and Windows only, and this is ${platform}`,
     });
   }
   return new Promise((resolve) => {
