@@ -76,7 +76,13 @@ export {
 export type { ExecutorOptions, LocalExecutor } from "./executor/types.js";
 export { chromiumDepsCommand, playwrightCliPath } from "./install-advice.js";
 export { type JoinAnswer, joinFlow } from "./join-flow.js";
-export { recorderPlatform, visibleWindowRefusal } from "./platform.js";
+export {
+  PLATFORM_GATE_ENV,
+  PLATFORM_OVERRIDE_SAID,
+  recorderPlatform,
+  visibleWindowRefusal,
+  windowsGate,
+} from "./platform.js";
 export {
   type SigninAccountDeps,
   type SigninDeps,

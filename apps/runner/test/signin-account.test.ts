@@ -61,6 +61,38 @@ beforeEach(async () => {
 });
 
 describe("signinAccount", () => {
+  it("refuses Windows x64 while it is being built, saving nothing", async () => {
+    const lines: string[] = [];
+    const env = boundTo({ DEMOMAN_SECRET_KL_SELLER: PASSWORD }, app.url);
+    const code = await signinAccount("seller", {
+      home,
+      projectDir: repo,
+      env,
+      out: (l) => lines.push(l),
+      platform: "win32",
+      arch: "x64",
+    });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain(
+      "Demoman does not record on Windows yet",
+    );
+    expect(
+      await readdir(home).catch(() => []),
+      "a refused sign-in saves no session",
+    ).toEqual([]);
+    // Premise: the same repo and env sign in on a machine the gate allows.
+    const ok = await signinAccount("seller", {
+      home,
+      projectDir: repo,
+      env,
+      out: () => undefined,
+      platform: "darwin",
+      arch: "arm64",
+    });
+    expect(ok).toBe(0);
+    expect((await readdir(home)).length).toBeGreaterThan(0);
+  }, 60_000);
+
   it("signs in from the repo's steps and says where it saved", async () => {
     const lines: string[] = [];
     const code = await signinAccount("seller", {

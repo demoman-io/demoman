@@ -71,4 +71,9 @@ export {
   loadedPlaywrightVersion,
 } from "./install-advice.js";
 export { listenOnLoopback } from "./loopback.js";
-export { visibleWindowRefusal } from "./platform.js";
+export {
+  PLATFORM_OVERRIDE_SAID,
+  recorderPlatform,
+  visibleWindowRefusal,
+  windowsGate,
+} from "./platform.js";

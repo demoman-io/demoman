@@ -31,7 +31,11 @@ import {
   sliceForSite,
 } from "./executor/sessions.js";
 import { type Launched, launch } from "./launch.js";
-import { visibleWindowRefusal } from "./platform.js";
+import {
+  PLATFORM_OVERRIDE_SAID,
+  visibleWindowRefusal,
+  windowsGate,
+} from "./platform.js";
 
 export interface SigninDeps {
   home: string;
@@ -46,6 +50,7 @@ export interface SigninDeps {
   now?: () => Date;
   /** The machine the window opens on; `process` unless a test stands in. */
   platform?: string;
+  arch?: string;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -70,10 +75,15 @@ export async function signin(url: string, deps: SigninDeps): Promise<number> {
     say(`${url} names no site`);
     return 2;
   }
-  const noWindow = visibleWindowRefusal(
-    deps.platform ?? process.platform,
-    deps.env ?? process.env,
-  );
+  const env = deps.env ?? process.env;
+  const platform = deps.platform ?? process.platform;
+  const recorder = windowsGate(platform, deps.arch ?? process.arch, env);
+  if (!recorder.ok) {
+    say(recorder.detail);
+    return 1;
+  }
+  if (recorder.overridden === true) say(PLATFORM_OVERRIDE_SAID);
+  const noWindow = visibleWindowRefusal(platform, env);
   if (noWindow !== null && deps.headless !== true) {
     say(
       `${noWindow}; sign in on a machine with a screen, or use a demo account (.demoman/accounts.json) with \`demoman signin --account <name>\``,
@@ -329,6 +339,9 @@ export interface SigninAccountDeps {
   out(line: string): void;
   executablePath?: string;
   installCommand?: string;
+  /** The machine the browser starts on; `process` unless a test stands in. */
+  platform?: string;
+  arch?: string;
 }
 
 const originOf = (site: string): string => {
@@ -351,6 +364,16 @@ export async function signinAccount(
 ): Promise<number> {
   const out = (line: string) => deps.out(printable(line));
   const say = (line: string) => out(`demoman signin: ${line}`);
+  const gate = windowsGate(
+    deps.platform ?? process.platform,
+    deps.arch ?? process.arch,
+    deps.env,
+  );
+  if (!gate.ok) {
+    say(gate.detail);
+    return 1;
+  }
+  if (gate.overridden === true) say(PLATFORM_OVERRIDE_SAID);
   // A --project that is not a folder is refused, never walked past to a
   // parent's accounts file (final review M7).
   const isFolder = await stat(deps.projectDir).then(

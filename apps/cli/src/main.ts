@@ -37,6 +37,7 @@ import {
   type KeepOutput,
   keepVideo,
   PAGE_ENTRIES,
+  PLATFORM_OVERRIDE_SAID,
   type RefreshResult,
   readRepo,
   refreshKept,
@@ -46,6 +47,7 @@ import {
   usePrebuiltPages,
   type VerifyDeps,
   verifySetup,
+  windowsGate,
   withApp,
 } from "@demoman/runner/package";
 import {
@@ -96,6 +98,21 @@ import { VERSION } from "./version.js";
 const log = (line: string): void => {
   process.stderr.write(`demoman: ${line}\n`);
 };
+
+/** Ends the process when this machine cannot record (Windows, while it is
+ *  being built), saying why on stderr: the agent host shows an MCP server's
+ *  stderr beside its failed start, and `demoman studio` would otherwise
+ *  start a server and a window that refuse every call. Windows only: other
+ *  unsupported machines keep answering each call by name. The override
+ *  (`DEMOMAN_PLATFORM_GATE=open`) says itself and goes on. */
+function refuseUnsupportedPlatform(): void {
+  const gate = windowsGate(process.platform, process.arch, process.env);
+  if (!gate.ok) {
+    log(gate.detail);
+    process.exit(1);
+  }
+  if (gate.overridden) log(PLATFORM_OVERRIDE_SAID);
+}
 /** The built-in wallpapers, shipped inside the studio pages, for every
  *  mode that can export (`ExportDeps.wallpapersDir`). */
 const WALLPAPERS_DIR = fileURLToPath(
@@ -186,6 +203,7 @@ async function mcp(args: string[]): Promise<void> {
     log(mode.error);
     process.exit(2);
   }
+  refuseUnsupportedPlatform();
   const here = fileURLToPath(new URL(".", import.meta.url));
   // Refuse at start, naming the file: a missing page bundle would otherwise
   // answer windowDidNotOpen on every call.
@@ -280,6 +298,10 @@ async function studio(args: string[]): Promise<void> {
     process.stderr.write(`demoman: ${parsed.message}\n\n${USAGE}`);
     process.exit(2);
   }
+  // Before any server starts: a Studio on a machine that cannot open its
+  // window would otherwise run on, refusing every open. Stopping one is
+  // not recording, so it stays allowed.
+  if (parsed.kind !== "stop") refuseUnsupportedPlatform();
   const home = demomanHome();
   if (parsed.kind === "stop") {
     const { stopped, cutShort, why } = await stopStudio({ home });

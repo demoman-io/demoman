@@ -17,17 +17,20 @@ export async function installPacked(): Promise<{
   cleanup(): Promise<void>;
 }> {
   const dir = await mkdtemp(join(tmpdir(), "demoman-packed-"));
+  // On Windows npm is npm.cmd, which execFile cannot start without a shell.
+  // Every argument is a path this test made, so no user input reaches it.
+  const shell = process.platform === "win32";
   const packed = execFileSync(
     "npm",
     ["pack", PKG, "--pack-destination", dir, "--silent"],
-    { encoding: "utf8" },
+    { encoding: "utf8", shell },
   );
   const tgz = packed.trim().split("\n").at(-1) as string;
   await writeFile(join(dir, "package.json"), JSON.stringify({ private: true }));
   execFileSync(
     "npm",
     ["install", join(dir, tgz), "--no-audit", "--no-fund", "--ignore-scripts"],
-    { cwd: dir, stdio: "pipe" },
+    { cwd: dir, stdio: "pipe", shell },
   );
   return {
     dir,

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { recorderPlatform, visibleWindowRefusal } from "../src/platform.js";
+import {
+  PLATFORM_GATE_ENV,
+  recorderPlatform,
+  visibleWindowRefusal,
+} from "../src/platform.js";
+
+const OPEN = { [PLATFORM_GATE_ENV]: "open" };
 
 describe("recorderPlatform", () => {
   it("records on macOS of either arch and on x86_64 Linux", () => {
@@ -15,9 +21,41 @@ describe("recorderPlatform", () => {
   });
 
   it("refuses any other platform, naming it and its arch", () => {
-    const r = recorderPlatform("win32", "x64");
+    const r = recorderPlatform("freebsd", "x64");
     expect(r).toMatchObject({ ok: false, reason: "unsupportedPlatform" });
+    expect(r.ok === false && r.detail).toContain("freebsd (x64)");
+  });
+
+  it("refuses Windows x64 while it is being built, naming it", () => {
+    const r = recorderPlatform("win32", "x64", {});
+    expect(r).toMatchObject({ ok: false, reason: "unsupportedPlatform" });
+    expect(r.ok === false && r.detail).toContain("Windows");
     expect(r.ok === false && r.detail).toContain("win32 (x64)");
+  });
+
+  it("the override opens Windows x64 and says so", () => {
+    expect(recorderPlatform("win32", "x64", OPEN)).toEqual({
+      ok: true,
+      overridden: true,
+    });
+  });
+
+  it("the override opens nothing else", () => {
+    const arm = recorderPlatform("linux", "arm64", OPEN);
+    expect(arm).toMatchObject({ ok: false, reason: "unsupportedPlatform" });
+    expect(arm.ok === false && arm.detail).toContain("no H.264 encoder");
+    expect(recorderPlatform("win32", "arm64", OPEN).ok).toBe(false);
+    expect(
+      recorderPlatform("win32", "x64", { [PLATFORM_GATE_ENV]: "1" }).ok,
+    ).toBe(false);
+  });
+
+  it("macOS and x86_64 Linux are not overridden", () => {
+    expect(recorderPlatform("darwin", "arm64", OPEN)).toEqual({ ok: true });
+    expect(recorderPlatform("darwin", "arm64", OPEN)).not.toHaveProperty(
+      "overridden",
+    );
+    expect(recorderPlatform("linux", "x64", OPEN)).toEqual({ ok: true });
   });
 });
 

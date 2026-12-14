@@ -23,7 +23,10 @@ import {
   PULL_REQUESTS_VALUES,
   type PullRequestsValue,
 } from "@demoman/run-core";
-import { recorderPlatform } from "@demoman/runner/package";
+import {
+  PLATFORM_OVERRIDE_SAID,
+  recorderPlatform,
+} from "@demoman/runner/package";
 import type { UserSettings } from "@demoman/runner/studio";
 import type { SettingKey } from "@demoman/studio";
 import {
@@ -165,8 +168,12 @@ const userRow = (
 
 // Node is the bin's to refuse (scripts/node-floor.mjs): an older one cannot
 // load this module at all.
-export function platformRefusal(platform: string, arch: string): string | null {
-  const recorder = recorderPlatform(platform, arch);
+export function platformRefusal(
+  platform: string,
+  arch: string,
+  env: NodeJS.ProcessEnv,
+): string | null {
+  const recorder = recorderPlatform(platform, arch, env);
   return recorder.ok ? null : recorder.detail;
 }
 
@@ -1217,10 +1224,13 @@ const opencode: Wire = (d, asks) => {
 
 async function steps(given: SetupDeps, flags: SetupFlags): Promise<number> {
   const d: SetupDeps = flags.yes === true ? { ...given, ask: null } : given;
-  const refusal = platformRefusal(d.platform, d.arch);
+  const refusal = platformRefusal(d.platform, d.arch, d.env);
   if (refusal !== null) {
     d.say(`Demoman setup stopped: ${refusal}.`);
     return 1;
+  }
+  if (recorderPlatform(d.platform, d.arch, d.env).overridden === true) {
+    d.say(`Demoman setup: ${PLATFORM_OVERRIDE_SAID}`);
   }
   d.say(`Demoman ${d.version} setup`);
   if (flags.browserOnly === true) return (await browser(d)) ? 0 : 1;

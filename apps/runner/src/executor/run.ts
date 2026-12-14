@@ -407,6 +407,7 @@ export async function runScript(
   if (!prepared.ok) return noTake(prepared.reason, prepared.detail);
   run.recording = prepared.recording;
   if (prepared.browser !== undefined) run.browser = prepared.browser;
+  if (deps.session.gateOverridden()) run.platformGate = "overridden";
   run.region = prepared.region;
   const { stage: launched, sessions, size } = prepared;
   const { page } = launched;

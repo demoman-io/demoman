@@ -2,7 +2,9 @@ import { join } from "node:path";
 import {
   type BrowserFailure,
   classifyLaunchError,
+  PLATFORM_OVERRIDE_SAID,
   visibleWindowRefusal,
+  windowsGate,
 } from "@demoman/runner/studio";
 import type { Refusal } from "@demoman/studio-protocol";
 import { type BrowserContext, chromium, type Page } from "playwright";
@@ -39,10 +41,10 @@ export type LaunchContext = (
 /** How long a window Demoman asked for may take to appear. */
 const PAGE_WAIT_MS = 10_000;
 
-/** The Studio's own launch never asks `recorderPlatform`, so a failure to
- *  open its window is one of these two. */
+/** A failure to open the Studio's window: the browser is missing, did not
+ *  come up, or `recorderPlatform` refused this machine before any launch. */
 type WindowFailure = BrowserFailure & {
-  reason: "browserMissing" | "windowDidNotOpen";
+  reason: "browserMissing" | "windowDidNotOpen" | "unsupportedPlatform";
 };
 
 const STOPPING: WindowFailure = {
@@ -77,7 +79,7 @@ export function createStudioWindow(o: {
   /** Tests: how long a window may take to appear (10 s). */
   pageWaitMs?: number;
   /** The machine the window opens on; `process` unless a test stands in. */
-  host?: { platform: string; env: NodeJS.ProcessEnv };
+  host?: { platform: string; arch: string; env: NodeJS.ProcessEnv };
 }): StudioWindow {
   const { log } = o;
   const pageWaitMs = o.pageWaitMs ?? PAGE_WAIT_MS;
@@ -242,6 +244,11 @@ export function createStudioWindow(o: {
     target: Parameters<StudioWindow["open"]>[0],
   ): ReturnType<StudioWindow["open"]> {
     const host = o.host ?? process;
+    const recorder = windowsGate(host.platform, host.arch, host.env);
+    if (!recorder.ok) {
+      return { reason: recorder.reason, detail: recorder.detail };
+    }
+    if (recorder.overridden === true) log(`studio: ${PLATFORM_OVERRIDE_SAID}`);
     const noWindow =
       o.headless === true
         ? null

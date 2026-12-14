@@ -10,6 +10,7 @@ import {
   AGENT_FLAGS,
   type Answers,
   parseSetupArgs,
+  platformRefusal,
   type Questions,
   type Ran,
   type SetupDeps,
@@ -200,6 +201,13 @@ describe("setup", () => {
     expect(await setup(windows.d)).toBe(1);
     expect(windows.calls).toEqual([]);
     expect(windows.out()).toContain("this machine is win32 (x64)");
+  });
+
+  it("platformRefusal opens Windows x64 only with the override", () => {
+    expect(platformRefusal("win32", "x64", {})).toContain("Windows");
+    expect(
+      platformRefusal("win32", "x64", { DEMOMAN_PLATFORM_GATE: "open" }),
+    ).toBeNull();
   });
 
   it("never test-launches Chromium or installs libraries on macOS", async () => {

@@ -542,6 +542,30 @@ it("never copies an account's signInUrl into the site's manual session", async (
   expect(manual.signInUrl, lines.join("\n")).toBeNull();
 }, 120_000);
 
+it("refuses Windows x64 while it is being built, launching nothing", async () => {
+  const lines: string[] = [];
+  let launches = 0;
+  const code = await signin(`${app.url}/app`, {
+    home,
+    out: (l) => lines.push(l),
+    enter: () => ({
+      done: new Promise(() => undefined),
+      cancel: () => undefined,
+    }),
+    platform: "win32",
+    arch: "x64",
+    env: {},
+    launchFn: async () => {
+      launches += 1;
+      throw new Error("launched");
+    },
+  });
+  expect(code).toBe(1);
+  // The premise: the launch stub is what a window would have used.
+  expect(launches).toBe(0);
+  expect(lines.join("\n")).toContain("Demoman does not record on Windows yet");
+});
+
 // SSH into a Linux box: a window cannot open, so signin says so at once,
 // naming the way that needs none, and never waits on a window.
 it("refuses on a Linux machine with no display, launching nothing", async () => {

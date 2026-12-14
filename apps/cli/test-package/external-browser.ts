@@ -20,10 +20,24 @@ const OPENERS = [
  * Chromium and nothing else. `calls()` is every line one was asked.
  */
 export async function watchExternalBrowser(): Promise<{
-  env: { PATH: string; BROWSER: string };
+  env: { PATH?: string; BROWSER?: string };
+  /** Set when this machine cannot be watched: `calls()` then says nothing
+   *  about what opened, and a caller must not read it as "opened nothing". */
+  skipped?: string;
   calls(): Promise<string[]>;
   cleanup(): Promise<void>;
 }> {
+  if (process.platform === "win32") {
+    // URLs open through ShellExecute (`start`, explorer, rundll32 in
+    // System32), which resolve before PATH, so no PATH entry can shadow them.
+    return {
+      env: {},
+      skipped:
+        "Windows opens URLs through ShellExecute, which no PATH stand-in can intercept",
+      calls: async () => [],
+      cleanup: async () => {},
+    };
+  }
   const dir = await mkdtemp(join(tmpdir(), "demoman-openers-"));
   const log = join(dir, "opened.log");
   for (const name of OPENERS) {

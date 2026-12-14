@@ -31,6 +31,7 @@ import {
 import { build } from "esbuild";
 import { binSource, NODE_ENGINES } from "./node-floor.mjs";
 import { checkStudioPages } from "./studio-pages.mjs";
+import { isThirdParty } from "./third-party.mjs";
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(app, "../..");
@@ -91,9 +92,7 @@ const thirdPartyExternal = {
   name: "third-party-external",
   setup(b) {
     b.onResolve({ filter: /^[^./]/ }, (args) =>
-      args.path.startsWith("@demoman/") || isBuiltin(args.path)
-        ? undefined
-        : { path: args.path, external: true },
+      isThirdParty(args.path) ? { path: args.path, external: true } : undefined,
     );
   },
 };
