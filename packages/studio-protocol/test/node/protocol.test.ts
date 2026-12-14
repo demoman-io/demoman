@@ -33,8 +33,8 @@ describe("matchRoute", () => {
     // 2026-11-05, with Part C's seven repo routes; 36 since 2026-11-06,
     // with repoFolders; 38 since 2026-11-23, with exportFolderGet and
     // exportFolderPut; 41 since 2026-11-24, with keepFootageGet,
-    // keepFootagePut and expiryGet.
-    expect(ids.length).toBe(41);
+    // keepFootagePut and expiryGet; 42 since 2026-12-14, with stop.
+    expect(ids.length).toBe(42);
     expect(ids).toEqual(
       expect.arrayContaining([
         "libraryViewGet",
@@ -44,6 +44,7 @@ describe("matchRoute", () => {
         "keepFootageGet",
         "keepFootagePut",
         "expiryGet",
+        "stop",
       ]),
     );
     // 10 since 2026-10-24: the two video routes carry :id, so 8 became 10.
