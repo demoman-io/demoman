@@ -212,7 +212,8 @@ export const spawnTool = (
 export function revealFile(
   path: string,
   platform: NodeJS.Platform = process.platform,
-  run: RunTool = runTool,
+  // Not `runTool` itself: its third argument is a settle time, not options.
+  run: RunTool = (cmd, args) => runTool(cmd, args),
 ): Promise<void> {
   if (platform === "darwin") return run("open", ["-R", path]);
   // Explorer parses its own command line and wants `/select,"<path>"`: left
