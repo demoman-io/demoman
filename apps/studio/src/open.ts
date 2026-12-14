@@ -508,8 +508,20 @@ export async function stopStudio(o: {
   // On Windows Node's SIGTERM is TerminateProcess, so the Studio's own
   // shutdown (finishing its queue, closing its browser) would never run:
   // it is asked through its route instead.
-  if (win) await call(found, "POST", "/api/stop", undefined, PING_TIMEOUT_MS);
-  else signal("SIGTERM");
+  let routeFailed: string | null = null;
+  if (win) {
+    const asked = await call(
+      found,
+      "POST",
+      "/api/stop",
+      undefined,
+      PING_TIMEOUT_MS,
+    );
+    if (!asked.ok) routeFailed = asked.error;
+    else if (asked.status !== 202) {
+      routeFailed = `it answered ${asked.status}`;
+    }
+  } else signal("SIGTERM");
   const deadline = Date.now() + (o.waitMs ?? 10_000);
   while (pidAlive(found.pid) && Date.now() < deadline) await sleep(40);
   if (pidAlive(found.pid)) {
@@ -522,7 +534,10 @@ export async function stopStudio(o: {
         return {
           stopped: false,
           cutShort: live.ping.queued,
-          why: `the Studio (pid ${found.pid}) ignored the stop request and could not be ended: ${ended.why}`,
+          why:
+            routeFailed === null
+              ? `the Studio (pid ${found.pid}) ignored the stop request and could not be ended: ${ended.why}`
+              : `the stop request to the Studio (pid ${found.pid}) failed (${routeFailed}), and it could not be ended: ${ended.why}`,
         };
       }
     } else signal("SIGKILL");

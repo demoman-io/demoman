@@ -516,7 +516,7 @@ describe("stopStudio", () => {
       const s = await readStudioState(home);
       if (s === null || "unreadable" in s) throw new Error("no state");
       const kill = vi.spyOn(process, "kill");
-      const endTree = vi.fn();
+      const endTree = vi.fn(async () => ({ gone: true as const }));
       try {
         const r = await stopStudio({
           home,
@@ -526,6 +526,11 @@ describe("stopStudio", () => {
         expect(r).toEqual({ stopped: true, cutShort: 0 });
         const signals = kill.mock.calls.filter(([, sig]) => sig !== 0);
         expect(signals, "a signal was sent").toEqual([]);
+        // The route ran the stop: the Studio's log says so, once.
+        const log = await readFile(join(home, "studio.log"), "utf8");
+        expect(log.match(/studio: stop request; stopping/g) ?? []).toHaveLength(
+          1,
+        );
       } finally {
         kill.mockRestore();
       }
@@ -576,6 +581,63 @@ describe("stopStudio", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("a stop route that fails and a tree that cannot be ended are both said", async () => {
+    const server = await listening((req, res) => {
+      res.statusCode = req.url === "/api/ping" ? 200 : 403;
+      res.end(JSON.stringify({ version: "v", pid: process.pid, queued: 0 }));
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "v",
+        }),
+      );
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree: async () => ({ gone: false, why: "access denied" }) },
+        waitMs: 100,
+      });
+      expect(r.stopped).toBe(false);
+      expect(r.why).toContain("it answered 403");
+      expect(r.why).toContain("access denied");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a Studio that never starts and cannot be ended says why", async () => {
+    const ended: number[] = [];
+    const r = await openStudio({
+      home,
+      version: "0.0.0-test",
+      serve: {
+        command: process.execPath,
+        args: ["-e", "setTimeout(() => {}, 20000)"],
+      },
+      waitMs: 300,
+      platform: "win32",
+      host: { platform: "linux", env: { DISPLAY: ":0" } },
+      deps: {
+        endTree: async (pid) => {
+          ended.push(pid);
+          process.kill(pid, "SIGKILL");
+          return { gone: false, why: "taskkill exit 1: Zugriff verweigert" };
+        },
+      },
+    });
+    expect(ended).toHaveLength(1);
+    expect(r).toMatchObject({ reason: "studioDidNotStart" });
+    expect((r as { detail: string }).detail).toContain(
+      "taskkill exit 1: Zugriff verweigert",
+    );
   });
 
   it("a tree that cannot be ended is said, not reported as stopped", async () => {
