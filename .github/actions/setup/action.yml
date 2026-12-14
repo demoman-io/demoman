@@ -12,6 +12,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # The runner image ships a Microsoft apt source that Demoman needs
+    # nothing from. When packages.microsoft.com answers 403, `apt-get
+    # update` fails and takes `install-deps` with it (three red jobs on
+    # 2026-12-14, two of them dropping a PR from the merge queue).
+    - if: runner.os == 'Linux'
+      run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+      shell: bash
     - uses: pnpm/action-setup@v4
     - uses: actions/setup-node@v4
       with:
