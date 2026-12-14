@@ -99,6 +99,10 @@ jobs:
             [ "$code" != 0 ] || { echo "::error::demoman $cmd exited 0 on Windows with the gate closed"; exit 1; }
             grep -q "Windows" <<<"$err" || { echo "::error::demoman $cmd did not name Windows in its stderr"; exit 1; }
           done
+      # A `.cmd` shim stalled for real: cmd.exe, its node child and a
+      # grandchild holding stdout. -t matches both "Windows .cmd" cases.
+      - name: A stalled .cmd agent CLI is stopped
+        run: pnpm --filter @demoman/cli exec vitest run test/setup-deps.test.ts -t "Windows .cmd"
       - name: The packed install (gate opened)
         env:
           DEMOMAN_PLATFORM_GATE: open

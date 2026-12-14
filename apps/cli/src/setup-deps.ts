@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { constants, homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, win32 } from "node:path";
 import {
   confirm,
   isCancel,
@@ -38,13 +38,19 @@ import {
   chromiumDepsCommand,
   DOCKER_INFO_MS,
   DOCKER_TIMED_OUT,
+  findGitBash,
   fullChromiumPath,
   launchFailure,
   playwrightCliPath,
 } from "@demoman/runner/package";
 import { readUserSettings } from "@demoman/runner/studio";
 import { writeSetting } from "@demoman/studio";
+import crossSpawn from "cross-spawn";
 import { chromium } from "playwright";
+import {
+  type SupervisedAnswer,
+  supervisedCommand,
+} from "./captured-supervisor.js";
 import type { CiAsk } from "./ci-command.js";
 import { defaultTrigger } from "./ci-setup.js";
 import type { Answers, Questions, Ran, SetupDeps } from "./setup.js";
@@ -74,17 +80,78 @@ function ran(
   };
 }
 
-/** A command whose output setup reads, stopped after timeoutMs. */
+/** A command whose output setup reads, stopped after timeoutMs. cross-spawn,
+ *  not spawnSync: Node refuses to spawn a `.cmd` without a shell (EINVAL since
+ *  20.12), and `claude`, `codex`, `opencode` and Cursor's CLIs are `.cmd` shims
+ *  on Windows. Escaping cmd.exe by hand is the BatBadBut class of bug. */
 export function runCaptured(
   command: string,
   args: string[],
   timeoutMs = CAPTURED_TIMEOUT_MS,
+  supervised = process.platform === "win32",
 ): Ran {
+  if (supervised) return runSupervised(command, args, timeoutMs);
   return ran(
     command,
-    spawnSync(command, args, { encoding: "utf8", timeout: timeoutMs }),
+    crossSpawn.sync(command, args, {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      windowsHide: true,
+    }),
     timeoutMs,
   );
+}
+
+/** The Windows path: see captured-supervisor.ts for why a `.cmd` needs a
+ *  process that can end its whole tree. The outer timeout is only a backstop
+ *  for a supervisor that itself stalls. */
+function runSupervised(
+  command: string,
+  args: string[],
+  timeoutMs: number,
+): Ran {
+  const sup = supervisedCommand(command, args, timeoutMs);
+  const r = spawnSync(sup.command, sup.args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
+    timeout: timeoutMs + 15_000,
+    windowsHide: true,
+  });
+  const line = (r.output as Array<string | null> | null)?.[3];
+  // A child that wrote more than spawnSync's buffer leaves a cut-off line
+  // (ENOBUFS): this one command's failure, as the plain path reports it.
+  const unsupervised = (why: string): Ran => ({
+    status: null,
+    stdout: "",
+    stderr: typeof r.stderr === "string" ? r.stderr : "",
+    error: `\`${command}\` could not be supervised (${why})`,
+  });
+  if (r.error !== undefined) return unsupervised(r.error.message);
+  if (typeof line !== "string" || line === "") {
+    return unsupervised(`it exited ${r.status} without answering`);
+  }
+  let a: SupervisedAnswer;
+  try {
+    a = JSON.parse(line) as SupervisedAnswer;
+  } catch (e) {
+    return unsupervised(`its answer could not be read: ${String(e)}`);
+  }
+  const stopped = `\`${command}\` had not finished after ${timeoutMs / 1000} s and was stopped`;
+  const error = a.timedOut
+    ? a.killFailed === undefined
+      ? stopped
+      : `${stopped}, but ending it failed (${a.killFailed}): it may still be running`
+    : a.errorCode === "ENOENT"
+      ? undefined
+      : a.error;
+  return {
+    status: a.status,
+    signal: (a.signal ?? null) as NodeJS.Signals | null,
+    stdout: a.stdout,
+    stderr: a.stderr,
+    ...(a.errorCode === "ENOENT" ? { notFound: true } : {}),
+    ...(error !== undefined ? { error } : {}),
+  };
 }
 
 /** One terminal row (a wrapped one would outlive the clear): the command
@@ -237,17 +304,34 @@ export function stableNodeBin(
   execPath: string,
   pathEnv: string,
   realpath: (p: string) => string,
+  platform: string = process.platform,
 ): string {
-  for (const dir of pathEnv.split(":")) {
-    if (dir === "" || dir.includes("/fnm_multishells/")) continue;
+  const windows = platform === "win32";
+  const [sep, npx, node, same] = windows
+    ? [
+        ";",
+        "npx.cmd",
+        "node.exe",
+        (a: string, b: string) => a.toLowerCase() === b.toLowerCase(),
+      ]
+    : [":", "npx", "node", (a: string, b: string) => a === b];
+  const at = windows ? win32.join : join;
+  for (const dir of pathEnv.split(sep)) {
+    if (
+      dir === "" ||
+      (windows
+        ? /[\\/]fnm_multishells[\\/]/.test(dir)
+        : dir.includes("/fnm_multishells/"))
+    )
+      continue;
     try {
-      realpath(join(dir, "npx"));
-      if (realpath(join(dir, "node")) === execPath) return dir;
+      realpath(at(dir, npx));
+      if (same(realpath(at(dir, node)), execPath)) return dir;
     } catch {
       // No npx or node in this folder: the next one may hold them.
     }
   }
-  return dirname(execPath);
+  return windows ? win32.dirname(execPath) : dirname(execPath);
 }
 
 /** The skill shipped beside cli.mjs (scripts/build.mjs, step 3c), or
@@ -265,9 +349,10 @@ export function readSkill(
 
 /** macOS's managed settings, which an admin's env block may use to turn
  *  every update off (code.claude.com/docs/en/settings); Linux's are under
- *  /etc. */
+ *  /etc, Windows' under %ProgramFiles%\ClaudeCode. */
 export const CLAUDE_MANAGED_SETTINGS =
   "/Library/Application Support/ClaudeCode/managed-settings.json";
+const CLAUDE_MANAGED_SETTINGS_WINDOWS = "ClaudeCode\\managed-settings.json";
 const CLAUDE_MANAGED_SETTINGS_LINUX = "/etc/claude-code/managed-settings.json";
 
 /** Where Claude Code keeps its settings and its user config: under
@@ -276,11 +361,14 @@ export function claudePaths(
   home: string,
   configDir: string | undefined,
   platform: string = process.platform,
+  env: Record<string, string | undefined> = process.env,
 ): { settings: string; config: string; managed: string } {
   const managed =
     platform === "linux"
       ? CLAUDE_MANAGED_SETTINGS_LINUX
-      : CLAUDE_MANAGED_SETTINGS;
+      : platform === "win32"
+        ? `${env.ProgramFiles || "C:\\Program Files"}\\${CLAUDE_MANAGED_SETTINGS_WINDOWS}`
+        : CLAUDE_MANAGED_SETTINGS;
   if (configDir === undefined || configDir === "") {
     return {
       settings: join(home, ".claude", "settings.json"),
@@ -383,7 +471,10 @@ export function realSetupDeps(
     // No timeout: a 190 MB download on a slow line is not a stall, and its
     // progress is on screen.
     runVisible: (command, args) =>
-      ran(command, spawnSync(command, args, { stdio: "inherit" })),
+      ran(
+        command,
+        crossSpawn.sync(command, args, { stdio: "inherit", windowsHide: true }),
+      ),
     // The runner's path, which every launch uses (`fullChromiumPath`): one
     // answer to "is it installed" for setup and for the first run.
     chromiumInstalled: () => existsSync(fullChromiumPath()),
@@ -394,10 +485,12 @@ export function realSetupDeps(
     codexHome: process.env.CODEX_HOME || join(home, ".codex"),
     env: process.env,
     claude: claudePaths(home, process.env.CLAUDE_CONFIG_DIR),
+    gitBash: () => findGitBash(),
     nodeBin: stableNodeBin(
       realpathSync(process.execPath),
       process.env.PATH ?? "",
       realpathSync,
+      process.platform,
     ),
     skill: readSkill(distDir),
     exists: (path) => existsSync(path),
@@ -435,17 +528,22 @@ export function realDocker(
 ): (args: string[]) => Promise<{ code: number }> {
   return (args) =>
     new Promise((done) =>
-      execFile(command, args, { timeout: timeoutMs }, (err) => {
-        if (err === null) return done({ code: 0 });
-        if (err.killed) return done({ code: DOCKER_TIMED_OUT });
-        if (err.signal) {
-          log(
-            `\`docker ${args.join(" ")}\` was stopped by ${err.signal}, so whether Docker answers is unknown`,
-          );
-          return done({ code: 128 + (constants.signals[err.signal] ?? 0) });
-        }
-        done({ code: typeof err.code === "number" ? err.code : 127 });
-      }),
+      execFile(
+        command,
+        args,
+        { timeout: timeoutMs, windowsHide: true },
+        (err) => {
+          if (err === null) return done({ code: 0 });
+          if (err.killed) return done({ code: DOCKER_TIMED_OUT });
+          if (err.signal) {
+            log(
+              `\`docker ${args.join(" ")}\` was stopped by ${err.signal}, so whether Docker answers is unknown`,
+            );
+            return done({ code: 128 + (constants.signals[err.signal] ?? 0) });
+          }
+          done({ code: typeof err.code === "number" ? err.code : 127 });
+        },
+      ),
     );
 }
 

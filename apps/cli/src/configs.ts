@@ -5,7 +5,7 @@
 // only Demoman's own entries, keeps everything else, and refuses — with a
 // reason the caller prints beside the block to paste by hand — a file it
 // cannot read, rather than overwriting it.
-import { basename } from "node:path";
+import { basename, win32 } from "node:path";
 import { ASKS_EACH_TIME, type ToolName } from "@demoman/mcp/annotations";
 import { parse } from "smol-toml";
 import {
@@ -272,7 +272,11 @@ export interface CursorEntry {
   type: "stdio";
   command: string;
   args: string[];
-  env: { PATH: string; DEMOMAN_CLIENT: "cursor" };
+  env: {
+    PATH: string;
+    DEMOMAN_CLIENT: "cursor";
+    CLAUDE_CODE_GIT_BASH_PATH?: string;
+  };
 }
 
 /** An absolute npx, so a Cursor launched from the Dock with a thin PATH
@@ -288,17 +292,58 @@ export interface CursorEntry {
 export const NPX_PREFIX = ["--prefix", "~/"];
 
 /** An entry's PATH: the npx it names is a node script, so that node first. */
-const entryPath = (nodeBin: string): string =>
-  `${nodeBin}:/usr/bin:/bin:/usr/sbin:/sbin`;
+const entryPath = (
+  nodeBin: string,
+  platform: string,
+  systemRoot: string,
+): string =>
+  platform === "win32"
+    ? `${nodeBin};${win32.join(systemRoot, "System32")};${systemRoot}`
+    : `${nodeBin}:/usr/bin:/bin:/usr/sbin:/sbin`;
 
-export function cursorEntry(nodeBin: string): CursorEntry {
+/** On Windows the server finds Git Bash from the PATH above, which holds no
+ *  Git: the bash.exe setup found travels in the entry, where findGitBash
+ *  reads it first. Absent elsewhere, so POSIX entries do not change. */
+const gitBashEnv = (
+  platform: string,
+  gitBash: string | undefined,
+): { CLAUDE_CODE_GIT_BASH_PATH?: string } =>
+  platform === "win32" && gitBash !== undefined
+    ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash }
+    : {};
+
+/** What an entry runs. On Windows node.exe and npm's npx-cli.js, not npx.cmd:
+ *  Cursor and OpenCode start a command with no shell, so a .cmd could not
+ *  start, and this path needs no cmd quoting. */
+const npxCommand = (
+  nodeBin: string,
+  platform: string,
+): { command: string; lead: string[] } =>
+  platform === "win32"
+    ? {
+        command: win32.join(nodeBin, "node.exe"),
+        lead: [win32.join(nodeBin, "node_modules", "npm", "bin", "npx-cli.js")],
+      }
+    : { command: `${nodeBin}/npx`, lead: [] };
+
+export function cursorEntry(
+  nodeBin: string,
+  platform: string = process.platform,
+  systemRoot = "C:\\Windows",
+  gitBash?: string,
+): CursorEntry {
+  const { command, lead } = npxCommand(nodeBin, platform);
   return {
     type: "stdio",
-    command: `${nodeBin}/npx`,
-    args: [...NPX_PREFIX, "-y", `${PACKAGE_NAME}@latest`, "mcp"],
+    command,
+    args: [...lead, ...NPX_PREFIX, "-y", `${PACKAGE_NAME}@latest`, "mcp"],
     // DEMOMAN_CLIENT tells the server it is Cursor's, so it keeps
     // ~/.cursor/skills/record-demo current (agent-skill.ts).
-    env: { PATH: entryPath(nodeBin), DEMOMAN_CLIENT: "cursor" },
+    env: {
+      PATH: entryPath(nodeBin, platform, systemRoot),
+      DEMOMAN_CLIENT: "cursor",
+      ...gitBashEnv(platform, gitBash),
+    },
   };
 }
 
@@ -313,19 +358,34 @@ export const opencodeDir = (
 export interface OpencodeEntry {
   type: "local";
   command: string[];
-  environment: { PATH: string; DEMOMAN_CLIENT: "opencode" };
+  environment: {
+    PATH: string;
+    DEMOMAN_CLIENT: "opencode";
+    CLAUDE_CODE_GIT_BASH_PATH?: string;
+  };
 }
-export function opencodeEntry(nodeBin: string): OpencodeEntry {
+export function opencodeEntry(
+  nodeBin: string,
+  platform: string = process.platform,
+  systemRoot = "C:\\Windows",
+  gitBash?: string,
+): OpencodeEntry {
+  const { command, lead } = npxCommand(nodeBin, platform);
   return {
     type: "local",
     command: [
-      `${nodeBin}/npx`,
+      command,
+      ...lead,
       ...NPX_PREFIX,
       "-y",
       `${PACKAGE_NAME}@latest`,
       "mcp",
     ],
-    environment: { PATH: entryPath(nodeBin), DEMOMAN_CLIENT: "opencode" },
+    environment: {
+      PATH: entryPath(nodeBin, platform, systemRoot),
+      DEMOMAN_CLIENT: "opencode",
+      ...gitBashEnv(platform, gitBash),
+    },
   };
 }
 
@@ -335,7 +395,12 @@ export function opencodeEntry(nodeBin: string): OpencodeEntry {
 function isOurCommand(command: unknown, args: unknown): boolean {
   return (
     typeof command === "string" &&
-    basename(command) === "npx" &&
+    (basename(command) === "npx" ||
+      // the Windows entry: node.exe running npm's npx-cli.js
+      (/(^|[\\/])node\.exe$/i.test(command) &&
+        Array.isArray(args) &&
+        typeof args[0] === "string" &&
+        /npx-cli\.js$/.test(args[0]))) &&
     Array.isArray(args) &&
     args.filter((a) => typeof a === "string" && /^demoman@\S+$/.test(a))
       .length === 1 &&

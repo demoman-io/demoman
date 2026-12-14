@@ -6,6 +6,7 @@
 // failure path is tested; setup-deps.ts supplies the real commands. A failed
 // browser stops everything; a failed agent stops only itself, and makes the
 // exit 1. Each agent says its own result, and no failure reads as success.
+import { win32 } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ASKS_EACH_TIME,
@@ -81,6 +82,8 @@ export interface SetupDeps {
   run(command: string, args: string[]): Ran;
   /** Output shown: the Chromium download, so its progress is visible. */
   runVisible(command: string, args: string[]): Ran;
+  /** Windows: Git for Windows' bash.exe, or why none was found. */
+  gitBash(): Promise<string | { refused: string }>;
   chromiumInstalled(): boolean;
   chromiumInstall: { command: string; args: string[] };
   /** Playwright's `install-deps chromium`: Linux system libraries, as root. */
@@ -849,6 +852,8 @@ function cursorApp(d: SetupDeps): { found: boolean; unread: string[] } {
   cursorAppSeen.set(d, got);
   return got;
 }
+/** The bash.exe steps() found on Windows, for the entries that carry it. */
+const gitBashFound = new WeakMap<SetupDeps, string>();
 const cursorAppSeen = new WeakMap<
   SetupDeps,
   { found: boolean; unread: string[] }
@@ -858,6 +863,23 @@ function lookForCursorApp(d: SetupDeps): {
   unread: string[];
 } {
   const installed = { found: true, unread: [] as string[] };
+  if (d.platform === "win32") {
+    // The per-user install, then the all-users one. A variable that is unset
+    // or empty is a place setup could not look, told apart from a place it
+    // looked and found nothing.
+    const unread: string[] = [];
+    const roots: Array<[string, string, string]> = [
+      ["LOCALAPPDATA", "Programs\\cursor\\Cursor.exe", "%LOCALAPPDATA%"],
+      ["ProgramFiles", "cursor\\Cursor.exe", "%ProgramFiles%"],
+    ];
+    for (const [name, rest, shown] of roots) {
+      const root = d.env[name];
+      if (root === undefined || root === "") {
+        unread.push(`${shown} (it is not set)`);
+      } else if (d.exists(`${root}\\${rest}`)) return installed;
+    }
+    return { found: false, unread };
+  }
   if (d.platform !== "linux")
     return {
       found: [
@@ -974,7 +996,12 @@ const cursor: Wire = (d, asks) => {
   if (!canWriteEntry(d, "Cursor", again)) return result("failed");
 
   const mcpPath = `${d.home}/.cursor/mcp.json`;
-  const entry = cursorEntry(d.nodeBin);
+  const entry = cursorEntry(
+    d.nodeBin,
+    d.platform,
+    d.env.SystemRoot || undefined,
+    gitBashFound.get(d),
+  );
   const pasteIn = `add this under "mcpServers" in ${mcpPath}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const file = d.readText(mcpPath);
   if ("error" in file) {
@@ -1082,10 +1109,17 @@ function canWriteEntry(d: SetupDeps, agent: AgentName, again: string): boolean {
     return false;
   }
   // Without it the agent could never start Demoman, whatever the file says.
-  const npx = `${d.nodeBin}/npx`;
-  if (!d.exists(npx)) {
+  const needed =
+    d.platform === "win32"
+      ? [
+          win32.join(d.nodeBin, "node_modules", "npm", "bin", "npx-cli.js"),
+          win32.join(d.nodeBin, "node.exe"),
+        ]
+      : [`${d.nodeBin}/npx`];
+  const missing = needed.find((p) => !d.exists(p));
+  if (missing) {
     d.say(
-      `${agent}: there is no npx beside the Node running setup (${npx}), so an entry naming it could not start — run setup with a Node that has npx`,
+      `${agent}: there is no ${win32.basename(missing.replaceAll("/", "\\"))} beside the Node running setup (${missing}), so an entry naming it could not start — run setup with a Node that has npx`,
     );
     return false;
   }
@@ -1158,7 +1192,12 @@ const opencode: Wire = (d, asks) => {
 
   const dir = opencodeDir(d.home, d.env);
   const config = `${dir}/opencode.json`;
-  const entry = opencodeEntry(d.nodeBin);
+  const entry = opencodeEntry(
+    d.nodeBin,
+    d.platform,
+    d.env.SystemRoot || undefined,
+    gitBashFound.get(d),
+  );
   const pasteIn = (file: string) =>
     `add this under "mcp" → "servers" in ${file}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const jsonc = `${dir}/opencode.jsonc`;
@@ -1231,6 +1270,17 @@ async function steps(given: SetupDeps, flags: SetupFlags): Promise<number> {
   }
   if (recorderPlatform(d.platform, d.arch, d.env).overridden === true) {
     d.say(`Demoman setup: ${PLATFORM_OVERRIDE_SAID}`);
+  }
+  if (d.platform === "win32") {
+    const bash = await d.gitBash();
+    if (typeof bash !== "string") {
+      d.say(
+        `Demoman setup stopped: Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run \`npx ${PACKAGE_NAME}@${d.version} setup\` again.`,
+      );
+      d.say(bash.refused);
+      return 1;
+    }
+    gitBashFound.set(d, bash);
   }
   d.say(`Demoman ${d.version} setup`);
   if (flags.browserOnly === true) return (await browser(d)) ? 0 : 1;

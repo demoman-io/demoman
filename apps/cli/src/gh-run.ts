@@ -13,12 +13,16 @@ export function realGh(cwd: string): Gh {
       // gh starts git in `cwd` itself (pr create counts uncommitted
       // changes): the guard has to travel in the environment.
       const env = guardedGitEnv(process.env);
-      const child = execFile("gh", args, { cwd, env }, (err, stdout, stderr) =>
-        done({
-          code: err ? (typeof err.code === "number" ? err.code : 127) : 0,
-          stdout,
-          stderr: err && typeof err.code !== "number" ? String(err) : stderr,
-        }),
+      const child = execFile(
+        "gh",
+        args,
+        { cwd, env, windowsHide: true },
+        (err, stdout, stderr) =>
+          done({
+            code: err ? (typeof err.code === "number" ? err.code : 127) : 0,
+            stdout,
+            stderr: err && typeof err.code !== "number" ? String(err) : stderr,
+          }),
       );
       // A gh that exits before reading stdin must not crash us with EPIPE.
       child.stdin?.on("error", () => {});

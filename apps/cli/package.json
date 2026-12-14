@@ -18,12 +18,14 @@
     "@demoman/run-core": "workspace:*",
     "@demoman/runner": "workspace:*",
     "@demoman/studio": "workspace:*",
+    "cross-spawn": "7.0.6",
     "playwright": "^1.62.1",
     "smol-toml": "1.9.0"
   },
   "devDependencies": {
     "@demoman/replay-engine": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.31.0",
+    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0",

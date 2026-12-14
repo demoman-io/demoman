@@ -318,7 +318,7 @@ describe("opencodeAsks", () => {
 });
 
 describe("connected readers", () => {
-  const entry = cursorEntry("/opt/node/bin");
+  const entry = cursorEntry("/opt/node/bin", "darwin");
   it("say no for an absent file", () => {
     for (const read of [
       claudeConnected,
@@ -362,7 +362,7 @@ describe("connected readers", () => {
         }),
       ),
     ).toBe(false);
-    const oc = opencodeEntry("/opt/node/bin");
+    const oc = opencodeEntry("/opt/node/bin", "darwin");
     expect(
       opencodeConnected(JSON.stringify({ mcp: { servers: { demoman: oc } } })),
     ).toBe(true);
@@ -560,10 +560,10 @@ describe("NPX_PREFIX", () => {
 });
 
 describe("cursorServer", () => {
-  const entry = cursorEntry("/opt/node/bin");
+  const entry = cursorEntry("/opt/node/bin", "darwin");
 
   it("cursorEntry runs the newest demoman through an absolute npx with its node on PATH", () => {
-    expect(cursorEntry("/opt/node/bin")).toEqual({
+    expect(cursorEntry("/opt/node/bin", "darwin")).toEqual({
       type: "stdio",
       command: "/opt/node/bin/npx",
       // Red without NPX_PREFIX: the folder Cursor starts in chooses what
@@ -574,6 +574,51 @@ describe("cursorServer", () => {
         DEMOMAN_CLIENT: "cursor",
       },
     });
+  });
+
+  it("cursorEntry on win32 runs node.exe on npm's npx-cli.js, no .cmd, no unix PATH tail", () => {
+    const win = cursorEntry("C:\\Program Files\\nodejs", "win32");
+    expect(win.command).toBe("C:\\Program Files\\nodejs\\node.exe");
+    expect(win.args.slice(0, 2)).toEqual([
+      "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+      "--prefix",
+    ]);
+    expect(win.env.PATH).toBe(
+      "C:\\Program Files\\nodejs;C:\\Windows\\System32;C:\\Windows",
+    );
+    expect(
+      cursorEntry("C:\\Program Files\\nodejs", "win32", "D:\\Win").env.PATH,
+    ).toBe("C:\\Program Files\\nodejs;D:\\Win\\System32;D:\\Win");
+    // setup must still recognise its own Windows entry on the next run.
+    const out = cursorServer(
+      JSON.stringify({ mcpServers: { demoman: win } }),
+      win,
+    );
+    expect(out).toMatchObject({ changed: false });
+  });
+
+  it("cursorEntry on win32 carries the Git Bash setup found, and only there", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const win = cursorEntry("C:\\nodejs", "win32", undefined, bash);
+    expect(win.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
+    expect(cursorEntry("/opt/node/bin", "darwin", undefined, bash)).toEqual(
+      cursorEntry("/opt/node/bin", "darwin"),
+    );
+    expect(
+      "CLAUDE_CODE_GIT_BASH_PATH" in cursorEntry("/opt/node/bin", "darwin").env,
+    ).toBe(false);
+    // A rerun with the same path is quiet; another path rewrites the entry.
+    const first = cursorServer(null, win);
+    expect(cursorServer(text(first), win)).toMatchObject({ changed: false });
+    const moved = cursorEntry(
+      "C:\\nodejs",
+      "win32",
+      undefined,
+      "D:\\Git\\bin\\bash.exe",
+    );
+    const again = cursorServer(text(first), moved);
+    expect(again).toMatchObject({ changed: true });
+    expect(text(again)).toContain("D:\\\\Git\\\\bin\\\\bash.exe");
   });
 
   it("adds demoman beside other servers, keeping them", () => {
@@ -677,13 +722,53 @@ describe("isOurSkill", () => {
 });
 
 describe("opencodeServer", () => {
-  const entry = opencodeEntry("/opt/node/bin");
+  const entry = opencodeEntry("/opt/node/bin", "darwin");
   // The README's paste-in block and the author's own hand-written entry:
   // OpenCode's older flat form, pinned.
   const flat = (version: string) => ({
     type: "local",
     command: ["npx", "-y", `demoman@${version}`, "mcp"],
     enabled: true,
+  });
+
+  it("opencodeEntry on win32 runs node.exe on npm's npx-cli.js, no unix PATH tail", () => {
+    const win = opencodeEntry("C:\\Program Files\\nodejs", "win32");
+    expect(win.command.slice(0, 2)).toEqual([
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+    ]);
+    expect(win.environment.PATH).toBe(
+      "C:\\Program Files\\nodejs;C:\\Windows\\System32;C:\\Windows",
+    );
+    expect(
+      opencodeEntry("C:\\Program Files\\nodejs", "win32", "D:\\Win").environment
+        .PATH,
+    ).toBe("C:\\Program Files\\nodejs;D:\\Win\\System32;D:\\Win");
+  });
+
+  it("opencodeEntry on win32 carries the Git Bash setup found, and only there", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const win = opencodeEntry("C:\\nodejs", "win32", undefined, bash);
+    expect(win.environment.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
+    expect(opencodeEntry("/opt/node/bin", "darwin", undefined, bash)).toEqual(
+      opencodeEntry("/opt/node/bin", "darwin"),
+    );
+    const first = opencodeServer(null, win);
+    expect(opencodeServer(text(first), win)).toMatchObject({ changed: false });
+    const moved = opencodeEntry(
+      "C:\\nodejs",
+      "win32",
+      undefined,
+      "D:\\Git\\bin\\bash.exe",
+    );
+    expect(opencodeServer(text(first), moved)).toMatchObject({ changed: true });
+  });
+
+  it("opencodeServer leaves its own win32 entry unchanged on a rerun", () => {
+    const win = opencodeEntry("C:\\Program Files\\nodejs", "win32");
+    const first = opencodeServer(null, win);
+    expect(first).toMatchObject({ changed: true });
+    expect(opencodeServer(text(first), win)).toMatchObject({ changed: false });
   });
 
   it("opencodeEntry runs the newest demoman through an absolute npx with its node on PATH", () => {

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { findGitBash } from "@demoman/runner/package";
 import { describe, expect, it } from "vitest";
 import {
   CODEX_APPROVAL_TABLE,
@@ -9,6 +10,7 @@ import {
 import {
   AGENT_FLAGS,
   type Answers,
+  foundAgents,
   parseSetupArgs,
   platformRefusal,
   type Questions,
@@ -17,6 +19,7 @@ import {
   setup,
 } from "../src/setup.js";
 
+const OPEN_GATE = { DEMOMAN_PLATFORM_GATE: "open" };
 const OK = (stdout = ""): Ran => ({ status: 0, stdout, stderr: "" });
 const FAIL = (stderr: string, status = 1): Ran => ({
   status,
@@ -90,6 +93,7 @@ function machine(
       command: "/opt/node/bin/node",
       args: ["/pw/cli.js", "install-deps", "chromium"],
     },
+    gitBash: async () => "C:\\Program Files\\Git\\bin\\bash.exe",
     browserLaunches: async () => {
       launchChecks.n++;
       return null;
@@ -201,6 +205,129 @@ describe("setup", () => {
     expect(await setup(windows.d)).toBe(1);
     expect(windows.calls).toEqual([]);
     expect(windows.out()).toContain("this machine is win32 (x64)");
+  });
+
+  it("on Windows, refuses without Git Bash before connecting any agent", async () => {
+    const win = { platform: "win32", arch: "x64", env: OPEN_GATE };
+    // The real refusal, built the way setup's real dependency builds it.
+    const refused = await findGitBash({
+      platform: "win32",
+      env: {},
+      exists: () => false,
+      run: async () => ({ code: 1, stdout: "", stderr: "" }),
+    });
+    expect(typeof refused).toBe("object");
+    const m = machine({ ...win, gitBash: async () => refused });
+    expect(await setup(m.d)).toBe(1);
+    expect(m.calls).toEqual([]);
+    expect(m.writes).toEqual([]);
+    const sentence =
+      "Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run `npx demoman@0.2.0 setup` again.";
+    expect(m.lines).toContain(`Demoman setup stopped: ${sentence}`);
+    expect(m.lines.filter((l) => l.includes(sentence))).toHaveLength(1);
+    expect(m.lines).toContain((refused as { refused: string }).refused);
+    // Positive control: the same machine with Git Bash found reaches the agents.
+    const ok = machine({
+      ...win,
+      gitBash: async () => "C:\\Program Files\\Git\\bin\\bash.exe",
+    });
+    await setup(ok.d);
+    expect(ok.calls).toContain("claude plugin marketplace list --json");
+  });
+
+  it("on Windows, Cursor needs node.exe and npx-cli.js beside setup's Node, and says which is missing", async () => {
+    const exe = "C:\\Users\\u\\AppData\\Local\\Programs\\cursor\\Cursor.exe";
+    const nodeBin = "C:\\Program Files\\nodejs";
+    const cli = `${nodeBin}\\node_modules\\npm\\bin\\npx-cli.js`;
+    const run = async (present: string[]) => {
+      const m = machine({
+        platform: "win32",
+        arch: "x64",
+        env: { ...OPEN_GATE, LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" },
+        nodeBin,
+      });
+      for (const f of [exe, ...present]) m.files.set(f, "");
+      await setup(m.d);
+      return m;
+    };
+    const without = await run([`${nodeBin}\\node.exe`]);
+    expect(without.out()).toContain(
+      `Cursor: there is no npx-cli.js beside the Node running setup (${cli})`,
+    );
+    // Positive control: with both present Cursor is not refused for this reason.
+    const noExe = await run([cli]);
+    expect(noExe.out()).toContain(
+      `Cursor: there is no node.exe beside the Node running setup (${nodeBin}\\node.exe)`,
+    );
+    const both = await run([`${nodeBin}\\node.exe`, cli]);
+    expect(both.out()).not.toContain("beside the Node running setup");
+  });
+
+  it("on Windows, writes the Git Bash it found into the Cursor and OpenCode entries", async () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const m = machine({
+      platform: "win32",
+      arch: "x64",
+      env: { ...OPEN_GATE, LOCALAPPDATA: "C:\\L" },
+      nodeBin: "C:\\nodejs",
+      gitBash: async () => bash,
+      answers: { "opencode --version": OK("opencode v2.0.32\n") },
+    });
+    m.files.set("C:\\L\\Programs\\cursor\\Cursor.exe", "");
+    m.files.set("C:\\nodejs\\node.exe", "");
+    m.files.set("C:\\nodejs\\node_modules\\npm\\bin\\npx-cli.js", "");
+    const code = await setup(m.d);
+    expect({ code, out: m.out() }).toMatchObject({ code: 0 });
+    const cursor = JSON.parse(m.files.get("/Users/u/.cursor/mcp.json") ?? "");
+    expect(cursor.mcpServers.demoman.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
+    const oc = JSON.parse(
+      m.files.get("/Users/u/.config/opencode/opencode.json") ?? "",
+    );
+    expect(oc.mcp.servers.demoman.environment.CLAUDE_CODE_GIT_BASH_PATH).toBe(
+      bash,
+    );
+  });
+
+  it("finds Cursor on Windows under %LOCALAPPDATA%", () => {
+    const exe = "C:\\Users\\u\\AppData\\Local\\Programs\\cursor\\Cursor.exe";
+    const env = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" };
+    const none = { answers: { "claude --version": NOT_FOUND } };
+    const there = machine({ platform: "win32", arch: "x64", env, ...none });
+    there.files.set(exe, "");
+    expect(foundAgents(there.d)).toEqual(["Cursor"]);
+    const absent = machine({ platform: "win32", arch: "x64", env, ...none });
+    expect(foundAgents(absent.d)).toEqual([]);
+  });
+
+  it("finds an all-users Cursor on Windows under %ProgramFiles%", () => {
+    const env = { LOCALAPPDATA: "C:\\L", ProgramFiles: "C:\\Program Files" };
+    const none = { answers: { "claude --version": NOT_FOUND } };
+    const m = machine({ platform: "win32", arch: "x64", env, ...none });
+    m.files.set("C:\\Program Files\\cursor\\Cursor.exe", "");
+    expect(foundAgents(m.d)).toEqual(["Cursor"]);
+  });
+
+  it("says when it could not look for Cursor on Windows, apart from not finding it", async () => {
+    const none = { answers: { "claude --version": NOT_FOUND } };
+    const m = machine({
+      platform: "win32",
+      arch: "x64",
+      env: OPEN_GATE,
+      ...none,
+    });
+    expect(await setup(m.d)).toBe(0);
+    expect(m.out()).toContain(
+      "Cursor: not installed (setup could not look in %LOCALAPPDATA% (it is not set); %ProgramFiles% (it is not set))",
+    );
+    const looked = machine({
+      platform: "win32",
+      arch: "x64",
+      env: { ...OPEN_GATE, LOCALAPPDATA: "C:\\L", ProgramFiles: "C:\\P" },
+      ...none,
+    });
+    expect(await setup(looked.d)).toBe(0);
+    expect(looked.out()).toContain("Cursor: not installed\n");
+    expect(looked.out()).not.toContain("could not look");
   });
 
   it("platformRefusal opens Windows x64 only with the override", () => {
@@ -1270,7 +1397,7 @@ describe("setup", () => {
       );
       expect(await setup(m.d)).toBe(0);
       expect(JSON.parse(m.files.get(MCP) ?? "")).toEqual({
-        mcpServers: { demoman: cursorEntry("/opt/node/bin") },
+        mcpServers: { demoman: cursorEntry("/opt/node/bin", "darwin") },
       });
       expect(m.files.get(SKILL_FILE)).toBe(SKILL);
       expect(m.calls).toContain("agent mcp enable demoman");
@@ -1412,7 +1539,7 @@ describe("setup", () => {
       m.files.set(APP, "");
       expect(await setup(m.d)).toBe(0);
       expect(JSON.parse(m.files.get(MCP) ?? "").mcpServers.demoman).toEqual(
-        cursorEntry("/opt/node/bin"),
+        cursorEntry("/opt/node/bin", "darwin"),
       );
       expect(m.out()).toContain(
         'Cursor: `/Users/u/.local/bin/agent --version` did not answer as Cursor\'s agent CLI (it said "agent 0.4.1")',
@@ -1466,7 +1593,7 @@ describe("setup", () => {
       expect(
         JSON.parse(m.files.get("/home/u/.cursor/mcp.json") ?? "").mcpServers
           .demoman,
-      ).toEqual(cursorEntry("/opt/node/bin"));
+      ).toEqual(cursorEntry("/opt/node/bin", "darwin"));
       expect(m.out()).toContain(
         "Cursor: Demoman is connected and updates itself, but in the Cursor app",
       );
@@ -1537,7 +1664,7 @@ describe("setup", () => {
       m.files.set(APP, "");
       expect(await setup(m.d)).toBe(0);
       expect(JSON.parse(m.files.get(MCP) ?? "").mcpServers.demoman).toEqual(
-        cursorEntry("/opt/node/bin"),
+        cursorEntry("/opt/node/bin", "darwin"),
       );
       expect(m.out()).toContain(
         "Cursor: Demoman is connected and updates itself, but in the Cursor app its tools may ask once each, because the app keeps its allow-list where setup cannot write it",
@@ -2003,7 +2130,7 @@ describe("setup's OpenCode step", () => {
   const DIR = "/Users/u/.config/opencode";
   const CONFIG = `${DIR}/opencode.json`;
   const SKILL_FILE = `${DIR}/skills/record-demo/SKILL.md`;
-  const ENTRY = opencodeEntry("/opt/node/bin");
+  const ENTRY = opencodeEntry("/opt/node/bin", "darwin");
   const withOpencode = (version = "opencode v2.0.32\n") =>
     machine({ answers: { "opencode --version": OK(version) } });
   const ASK_ATTACH = {

@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -41,6 +43,12 @@ afterAll(() => {
 // The real adapter's two failure shapes that the pure setup tests feed by
 // hand: a command that never finishes, and one a signal ends.
 describe("runCaptured", () => {
+  it("keeps the captured shape through cross-spawn", () => {
+    const r = runCaptured("node", ["-e", "process.stdout.write('ok')"]);
+    expect(r.stdout).toBe("ok");
+    expect(r.status).toBe(0);
+  });
+
   it("stops a command that does not finish, and says which and after how long", () => {
     const started = Date.now();
     const r = runCaptured(
@@ -53,6 +61,108 @@ describe("runCaptured", () => {
     expect(r.error).toBe(
       `\`${process.execPath}\` had not finished after 0.3 s and was stopped`,
     );
+  });
+
+  // The Windows shape, driven on POSIX: the shim's own children must go with
+  // it. A grandchild writes a marker after 1 s; ending only the child (what
+  // spawnSync's timeout does) leaves it running to write it.
+  const marker = () => join(tempDir("demoman-sup-"), "marker");
+  const WRITER = (file: string) => [
+    "-c",
+    `(sleep 1; touch '${file}') & echo started; sleep 30`,
+  ];
+  const settled = () => new Promise((r) => setTimeout(r, 2_500));
+  it("premise: ending only the child leaves its grandchild running", async () => {
+    const file = marker();
+    spawnSync("sh", WRITER(file), { encoding: "utf8", timeout: 300 });
+    await settled();
+    expect(existsSync(file)).toBe(true);
+  }, 20_000);
+
+  it("supervised: stops the whole tree of a stalled command, and says so", async () => {
+    const file = marker();
+    const started = Date.now();
+    const r = runCaptured("sh", WRITER(file), 300, true);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(r.error).toBe("`sh` had not finished after 0.3 s and was stopped");
+    expect(r.stdout).toBe("started\n");
+    await settled();
+    expect(existsSync(file)).toBe(false);
+  }, 20_000);
+
+  it("supervised: output past the buffer is this command's error, not a throw", () => {
+    const r = runCaptured(
+      process.execPath,
+      ["-e", "process.stdout.write('x'.repeat(4_000_000))"],
+      10_000,
+      true,
+    );
+    expect(r.error).toContain(
+      `\`${process.execPath}\` could not be supervised`,
+    );
+  });
+
+  // Real Windows only (the advisory Windows CI job runs this by its title):
+  // a `.cmd` shim runs as cmd.exe /d /s /c, and the stall is its node child's.
+  const shim = (supervised: boolean) => {
+    const dir = tempDir("demoman-cmd-");
+    const marker = join(dir, "marker");
+    writeFileSync(join(dir, "stall.cmd"), '@node "%~dp0stall.js" %*\r\n');
+    writeFileSync(
+      join(dir, "stall.js"),
+      `const { spawn } = require("child_process");
+spawn(process.execPath, ["-e", "setTimeout(() => require('fs').writeFileSync(process.argv[1], 'x'), 3000); setInterval(() => process.stdout.write('.'), 500)", process.argv[2]], { stdio: ["ignore", "inherit", "inherit"] });
+setInterval(() => process.stdout.write("."), 500);
+`,
+    );
+    const started = Date.now();
+    const r = runCaptured(join(dir, "stall.cmd"), [marker], 1500, supervised);
+    return { r, marker, took: Date.now() - started };
+  };
+  it.runIf(process.platform === "win32")(
+    "Windows .cmd: a stalled shim is stopped with its whole tree, and says so",
+    async () => {
+      const { r, marker, took } = shim(true);
+      expect(took).toBeLessThan(15_000);
+      expect(r.error).toMatch(/had not finished after 1\.5 s and was stopped$/);
+      expect(r.error).not.toContain("ending it failed");
+      await new Promise((done) => setTimeout(done, 5_000));
+      expect(existsSync(marker)).toBe(false);
+    },
+    40_000,
+  );
+  // Plain spawnSync on the same shim is not run: the stall holds its pipe, so
+  // it may not return at all. This premise runs the supervisor without
+  // killing it: the marker must appear when nothing ends the tree.
+  it.runIf(process.platform === "win32")(
+    "Windows .cmd: premise, a shim left alone writes its marker",
+    async () => {
+      const dir = tempDir("demoman-cmd-");
+      const marker = join(dir, "marker");
+      writeFileSync(join(dir, "stall.cmd"), '@node "%~dp0stall.js" %*\r\n');
+      writeFileSync(
+        join(dir, "stall.js"),
+        "setTimeout(() => require('fs').writeFileSync(process.argv[2], 'x'), 500);",
+      );
+      const r = runCaptured(join(dir, "stall.cmd"), [marker], 20_000, true);
+      expect(r.error).toBeUndefined();
+      expect(existsSync(marker)).toBe(true);
+    },
+    40_000,
+  );
+
+  it("supervised: keeps output, status and not-found as the plain path does", () => {
+    const ok = runCaptured(
+      process.execPath,
+      ["-e", "process.stdout.write('ok');process.exit(3)"],
+      5_000,
+      true,
+    );
+    expect(ok).toMatchObject({ stdout: "ok", status: 3 });
+    expect(ok.error).toBeUndefined();
+    expect(
+      runCaptured("demoman-no-such-cmd", ["--version"], 5_000, true),
+    ).toMatchObject({ notFound: true });
   });
 
   it("carries the signal that ended a command", () => {
@@ -79,6 +189,7 @@ describe("runCaptured", () => {
       version: "0.2.0",
       run: () => stalled,
       runVisible: () => ({ status: 0, stdout: "", stderr: "" }),
+      gitBash: async () => "bash",
       chromiumInstalled: () => true,
       chromiumInstall: { command: "node", args: [] },
       chromiumDeps: { command: "node", args: [] },
@@ -239,6 +350,28 @@ describe("stableNodeBin", () => {
     ).toBe("/opt/homebrew/bin");
   });
 
+  it("on Windows splits PATH on ; and finds node.exe and npx.cmd", () => {
+    const dir = "C:\\Program Files\\nodejs";
+    const real = "C:\\Users\\u\\nvm\\v22\\node.exe";
+    const win: Record<string, string> = {
+      [`${dir}\\npx.cmd`]: `${real}\\..\\npx.cmd`,
+      [`${dir}\\node.exe`]: real,
+    };
+    const resolve = (p: string): string => {
+      const to = win[p];
+      if (to !== undefined) return to;
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    };
+    // Premise: the symlinked folder's node.exe leads to the running one.
+    expect(resolve(`${dir}\\node.exe`)).toBe(real);
+    expect(stableNodeBin(real, `C:\\Windows;${dir}`, resolve, "win32")).toBe(
+      dir,
+    );
+    expect(stableNodeBin(real, "C:\\Windows", resolve, "win32")).toBe(
+      "C:\\Users\\u\\nvm\\v22",
+    );
+  });
+
   it("falls back to the running node's own folder", () => {
     expect(
       stableNodeBin(exec, "/usr/bin:/opt/homebrew/opt/node@18/bin", realpath),
@@ -265,6 +398,17 @@ describe("claudePaths", () => {
       // An admin's file: CLAUDE_CONFIG_DIR does not move it.
       managed: "/Library/Application Support/ClaudeCode/managed-settings.json",
     });
+  });
+
+  it("reads Windows' managed settings under %ProgramFiles%", () => {
+    expect(claudePaths("C:\\Users\\u", undefined, "win32", {}).managed).toBe(
+      "C:\\Program Files\\ClaudeCode\\managed-settings.json",
+    );
+    expect(
+      claudePaths("C:\\Users\\u", undefined, "win32", {
+        ProgramFiles: "D:\\Apps",
+      }).managed,
+    ).toBe("D:\\Apps\\ClaudeCode\\managed-settings.json");
   });
 
   // Linux keeps an admin's managed settings under /etc: reading the macOS
