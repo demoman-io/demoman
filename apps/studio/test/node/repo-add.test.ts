@@ -141,6 +141,7 @@ describe("adding a flow to its repo, and removing it", () => {
         exportsLeft: ["b.mp4"],
       }) as RemoveAnswer;
     handlers = buildHandlers({
+      stop: () => {},
       home,
       library,
       events: hub,
@@ -584,6 +585,7 @@ describe("ping's queued", () => {
       const jobs = createCiJobs({ events, log: () => {} });
       let applying = 0;
       const handlers = buildHandlers({
+        stop: () => {},
         home,
         library,
         events,

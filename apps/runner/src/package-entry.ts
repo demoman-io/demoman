@@ -83,6 +83,7 @@ export {
   visibleWindowRefusal,
   windowsGate,
 } from "./platform.js";
+export { endTree, type ProcessHost } from "./processes.js";
 export {
   type SigninAccountDeps,
   type SigninDeps,

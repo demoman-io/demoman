@@ -43,6 +43,18 @@ const serveFake = (version = "0.0.0-test") => ({
   command: process.execPath,
   args: [FAKE, home, version],
 });
+const listening = (
+  handler: Parameters<typeof createServer>[1] & object,
+): Promise<{ port: number; close: () => void }> =>
+  new Promise((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, "127.0.0.1", () =>
+      resolve({
+        port: (server.address() as { port: number }).port,
+        close: () => server.close(),
+      }),
+    );
+  });
 const servings = async (): Promise<number> =>
   (
     (await readFile(join(home, "studio.log"), "utf8")).match(
@@ -493,6 +505,123 @@ describe("stopStudio", () => {
         stopped: false,
         cutShort: 0,
       });
+    },
+    CASE_MS,
+  );
+
+  it(
+    "on Windows stopStudio asks the route, never a signal",
+    async () => {
+      await openStudio({ home, version: "0.0.0-test", serve: serveFake() });
+      const s = await readStudioState(home);
+      if (s === null || "unreadable" in s) throw new Error("no state");
+      const kill = vi.spyOn(process, "kill");
+      const endTree = vi.fn();
+      try {
+        const r = await stopStudio({
+          home,
+          platform: "win32",
+          deps: { endTree },
+        });
+        expect(r).toEqual({ stopped: true, cutShort: 0 });
+        const signals = kill.mock.calls.filter(([, sig]) => sig !== 0);
+        expect(signals, "a signal was sent").toEqual([]);
+      } finally {
+        kill.mockRestore();
+      }
+      // The route ended it: a gone process needs no tree ended.
+      expect(endTree).not.toHaveBeenCalled();
+      expect(() => process.kill(s.pid, 0)).toThrow();
+    },
+    CASE_MS,
+  );
+
+  it("a Studio that ignores the route is ended as a tree", async () => {
+    // A live process that answers the ping but not the stop: a bare server.
+    const server = await listening((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        req.url === "/api/ping"
+          ? JSON.stringify({
+              version: "0.0.0-test",
+              pid: process.pid,
+              queued: 3,
+            })
+          : "{}",
+      );
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "0.0.0-test",
+        }),
+      );
+      const endTree = vi.fn(async () => ({ gone: true as const }));
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree },
+        waitMs: 100,
+      });
+      expect(endTree).toHaveBeenCalledWith(process.pid, {
+        graceMs: 0,
+        waitMs: 5000,
+      });
+      expect(r).toEqual({ stopped: true, cutShort: 3 });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a tree that cannot be ended is said, not reported as stopped", async () => {
+    const server = await listening((_req, res) => {
+      res.end(JSON.stringify({ version: "v", pid: process.pid, queued: 0 }));
+    });
+    try {
+      await writeFile(
+        studioStatePath(home),
+        JSON.stringify({
+          pid: process.pid,
+          port: server.port,
+          token: "x",
+          startedAt: new Date().toISOString(),
+          version: "v",
+        }),
+      );
+      const r = await stopStudio({
+        home,
+        platform: "win32",
+        deps: { endTree: async () => ({ gone: false, why: "access denied" }) },
+        waitMs: 100,
+      });
+      expect(r.stopped).toBe(false);
+      expect(r.why).toContain("access denied");
+    } finally {
+      server.close();
+    }
+  });
+
+  it(
+    "the Studio starts with no console window",
+    async () => {
+      const seen: unknown[] = [];
+      const spawnSpy = ((...args: unknown[]) => {
+        seen.push(args[2]);
+        return (spawn as (...a: unknown[]) => unknown)(...args);
+      }) as unknown as typeof spawn;
+      await openStudio({
+        home,
+        version: "0.0.0-test",
+        serve: serveFake(),
+        deps: { spawn: spawnSpy },
+      });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ windowsHide: true });
     },
     CASE_MS,
   );

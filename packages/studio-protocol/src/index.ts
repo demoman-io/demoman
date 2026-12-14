@@ -92,6 +92,8 @@ export const ROUTES = {
   libraryViewGet: { method: "GET", path: "/api/settings/library-view" },
   libraryViewPut: { method: "PUT", path: "/api/settings/library-view" },
   reveal: { method: "POST", path: "/api/reveal" },
+  /** Ends the Studio as SIGTERM does: Windows has no such signal. */
+  stop: { method: "POST", path: "/api/stop" },
   window: { method: "POST", path: "/api/window" },
   events: { method: "GET", path: "/api/events" },
 } as const;

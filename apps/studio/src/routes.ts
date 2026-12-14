@@ -229,7 +229,7 @@ export function createRoutes(o: {
   now?: () => number;
 }): Omit<
   StudioHandlers,
-  "window" | "exportStart" | "repoAdd" | "repoRemove" | CiRoute
+  "window" | "stop" | "exportStart" | "repoAdd" | "repoRemove" | CiRoute
 > {
   const { library, home, log } = o;
   const reveal =
@@ -576,7 +576,7 @@ export function createRoutes(o: {
 
   const handlers: Omit<
     StudioHandlers,
-    "window" | "exportStart" | "repoAdd" | "repoRemove" | CiRoute
+    "window" | "stop" | "exportStart" | "repoAdd" | "repoRemove" | CiRoute
   > = {
     async ping() {
       const answer: PingAnswer = {
@@ -1550,7 +1550,7 @@ export function createRoutes(o: {
     Object.entries(handlers).map(([id, h]) => [id, guarded(h)]),
   ) as Omit<
     StudioHandlers,
-    "window" | "exportStart" | "repoAdd" | "repoRemove"
+    "window" | "stop" | "exportStart" | "repoAdd" | "repoRemove"
   >;
   return wrapped;
 }

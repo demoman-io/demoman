@@ -111,6 +111,8 @@ export function buildHandlers(o: {
   /** Told after each window that opened, so the lifetime knows. */
   onWindowOpened?: () => void;
   reveal?: (path: string) => Promise<void>;
+  /** What `POST /api/stop` runs: the same stop a SIGTERM runs. */
+  stop: () => void;
   /** `createRoutes`' own: join and expire now, as the server starts. */
   upkeepOnStart?: boolean;
   /** The CI routes; absent, they answer `routeNotFound`. */
@@ -161,6 +163,11 @@ export function buildHandlers(o: {
     }),
     ...ci.handlers,
 
+    async stop() {
+      // Answered first: stopping closes the server and its connections.
+      setImmediate(o.stop);
+      return json(202, { stopping: true });
+    },
     async window(req) {
       const body = await bodyOf(req);
       if (!body.ok) {
@@ -709,6 +716,7 @@ export async function runServe(o: ServeOptions): Promise<never> {
     upkeepOnStart: true,
     ci,
     tell: tellIfUnseen,
+    stop: () => onSignal("stop request")(),
     window: {
       open: async (t) => {
         opening += 1;

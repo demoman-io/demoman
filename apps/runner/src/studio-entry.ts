@@ -77,3 +77,4 @@ export {
   visibleWindowRefusal,
   windowsGate,
 } from "./platform.js";
+export { endTree } from "./processes.js";

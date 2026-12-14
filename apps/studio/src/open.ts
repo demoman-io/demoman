@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import {
   createLibrary,
+  endTree,
   LibraryError,
   pidAlive,
   takePidLock,
@@ -175,6 +176,12 @@ function isRefusal(v: unknown): v is Refusal {
   return typeof o.reason === "string" && typeof o.detail === "string";
 }
 
+/** Tests: stand-ins for the two process calls the Studio's start and stop make. */
+export interface StudioProcs {
+  spawn?: typeof spawn;
+  endTree?: typeof endTree;
+}
+
 interface Spawned {
   state: StudioState;
 }
@@ -185,6 +192,8 @@ async function startStudio(o: {
   home: string;
   serve: { command: string; args: string[] };
   waitMs: number;
+  platform: string;
+  deps: StudioProcs;
 }): Promise<Spawned | Refusal> {
   const logPath = join(o.home, "studio.log");
   try {
@@ -214,12 +223,14 @@ async function startStudio(o: {
   };
   let pid: number | undefined;
   try {
-    const child = spawn(o.serve.command, o.serve.args, {
+    const child = (o.deps.spawn ?? spawn)(o.serve.command, o.serve.args, {
       // The Demoman home, never the caller's folder, which can be one since
       // deleted (review of #35): the studio needs no working folder of its own.
       cwd: o.home,
       detached: true,
       stdio: ["ignore", "ignore", fd],
+      // A detached child on Windows otherwise opens a console window of its own.
+      windowsHide: true,
     });
     child.on("exit", (code, signal) => {
       ended.exit = code === null ? `signal ${signal}` : `code ${code}`;
@@ -249,10 +260,23 @@ async function startStudio(o: {
         : `did not write studio.json within ${Math.round(o.waitMs / 1000)} s`;
   if (pid !== undefined && ended.exit === null) {
     // It is still running and will not be used: do not leave it behind.
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      // already gone
+    if (o.platform === "win32") {
+      const ended = await (o.deps.endTree ?? endTree)(pid, {
+        graceMs: 0,
+        waitMs: 5000,
+      });
+      if (!ended.gone) {
+        return {
+          reason: "studioDidNotStart",
+          detail: `The Studio ${why}, and it could not be ended: ${ended.why}. The end of ${logPath}:\n${await lastLines(logPath)}`,
+        };
+      }
+    } else {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        // already gone
+      }
     }
   }
   return {
@@ -301,6 +325,10 @@ export async function openStudio(o: {
   waitMs?: number;
   /** Tests: the platform and environment a window would open in. */
   host?: { platform: string; env: NodeJS.ProcessEnv };
+  /** Tests: defaults to `process.platform`. */
+  platform?: string;
+  /** Tests: the process calls. */
+  deps?: StudioProcs;
 }): Promise<StudioAnswer> {
   if (o.takeId !== undefined) {
     // Before anything starts: an unknown take must not open the library in
@@ -385,6 +413,8 @@ export async function openStudio(o: {
           home: o.home,
           serve: o.serve,
           waitMs,
+          platform: o.platform ?? process.platform,
+          deps: o.deps ?? {},
         });
         if ("reason" in started) return started;
         state = started.state;
@@ -439,7 +469,14 @@ export async function openStudio(o: {
  * studio that answers as the pid its file names is signalled: a pid the
  * system has reused is left alone.
  */
-export async function stopStudio(o: { home: string }): Promise<{
+export async function stopStudio(o: {
+  home: string;
+  /** Tests: defaults to `process.platform`. */
+  platform?: string;
+  deps?: StudioProcs;
+  /** Tests: how long the Studio gets to end after it is asked. */
+  waitMs?: number;
+}): Promise<{
   stopped: boolean;
   cutShort: number;
   /** Set when nothing was stopped but something may still be running. */
@@ -467,11 +504,28 @@ export async function stopStudio(o: { home: string }): Promise<{
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
     }
   };
-  signal("SIGTERM");
-  const deadline = Date.now() + 10_000;
+  const win = (o.platform ?? process.platform) === "win32";
+  // On Windows Node's SIGTERM is TerminateProcess, so the Studio's own
+  // shutdown (finishing its queue, closing its browser) would never run:
+  // it is asked through its route instead.
+  if (win) await call(found, "POST", "/api/stop", undefined, PING_TIMEOUT_MS);
+  else signal("SIGTERM");
+  const deadline = Date.now() + (o.waitMs ?? 10_000);
   while (pidAlive(found.pid) && Date.now() < deadline) await sleep(40);
   if (pidAlive(found.pid)) {
-    signal("SIGKILL");
+    if (win) {
+      const ended = await (o.deps?.endTree ?? endTree)(found.pid, {
+        graceMs: 0,
+        waitMs: 5000,
+      });
+      if (!ended.gone) {
+        return {
+          stopped: false,
+          cutShort: live.ping.queued,
+          why: `the Studio (pid ${found.pid}) ignored the stop request and could not be ended: ${ended.why}`,
+        };
+      }
+    } else signal("SIGKILL");
     await removeStudioState(o.home, found.pid);
   }
   return { stopped: true, cutShort: live.ping.queued };
