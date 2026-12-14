@@ -339,6 +339,9 @@ export interface SigninAccountDeps {
   out(line: string): void;
   executablePath?: string;
   installCommand?: string;
+  /** The machine the browser starts on; `process` unless a test stands in. */
+  platform?: string;
+  arch?: string;
 }
 
 const originOf = (site: string): string => {
@@ -361,6 +364,16 @@ export async function signinAccount(
 ): Promise<number> {
   const out = (line: string) => deps.out(printable(line));
   const say = (line: string) => out(`demoman signin: ${line}`);
+  const gate = windowsGate(
+    deps.platform ?? process.platform,
+    deps.arch ?? process.arch,
+    deps.env,
+  );
+  if (!gate.ok) {
+    say(gate.detail);
+    return 1;
+  }
+  if (gate.overridden === true) say(PLATFORM_OVERRIDE_SAID);
   // A --project that is not a folder is refused, never walked past to a
   // parent's accounts file (final review M7).
   const isFolder = await stat(deps.projectDir).then(
