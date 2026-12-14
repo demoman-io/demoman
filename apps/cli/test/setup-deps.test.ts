@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -59,6 +61,47 @@ describe("runCaptured", () => {
     expect(r.error).toBe(
       `\`${process.execPath}\` had not finished after 0.3 s and was stopped`,
     );
+  });
+
+  // The Windows shape, driven on POSIX: the shim's own children must go with
+  // it. A grandchild writes a marker after 1 s; ending only the child (what
+  // spawnSync's timeout does) leaves it running to write it.
+  const marker = () => join(tempDir("demoman-sup-"), "marker");
+  const WRITER = (file: string) => [
+    "-c",
+    `(sleep 1; touch '${file}') & echo started; sleep 30`,
+  ];
+  const settled = () => new Promise((r) => setTimeout(r, 2_500));
+  it("premise: ending only the child leaves its grandchild running", async () => {
+    const file = marker();
+    spawnSync("sh", WRITER(file), { encoding: "utf8", timeout: 300 });
+    await settled();
+    expect(existsSync(file)).toBe(true);
+  }, 20_000);
+
+  it("supervised: stops the whole tree of a stalled command, and says so", async () => {
+    const file = marker();
+    const started = Date.now();
+    const r = runCaptured("sh", WRITER(file), 300, true);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(r.error).toBe("`sh` had not finished after 0.3 s and was stopped");
+    expect(r.stdout).toBe("started\n");
+    await settled();
+    expect(existsSync(file)).toBe(false);
+  }, 20_000);
+
+  it("supervised: keeps output, status and not-found as the plain path does", () => {
+    const ok = runCaptured(
+      process.execPath,
+      ["-e", "process.stdout.write('ok');process.exit(3)"],
+      5_000,
+      true,
+    );
+    expect(ok).toMatchObject({ stdout: "ok", status: 3 });
+    expect(ok.error).toBeUndefined();
+    expect(
+      runCaptured("demoman-no-such-cmd", ["--version"], 5_000, true),
+    ).toMatchObject({ notFound: true });
   });
 
   it("carries the signal that ended a command", () => {

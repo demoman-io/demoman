@@ -1,5 +1,5 @@
 // apps/cli/src/setup-deps.ts — the real commands behind setup.ts.
-import { execFile, type SpawnSyncReturns } from "node:child_process";
+import { execFile, type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -47,6 +47,10 @@ import { readUserSettings } from "@demoman/runner/studio";
 import { writeSetting } from "@demoman/studio";
 import crossSpawn from "cross-spawn";
 import { chromium } from "playwright";
+import {
+  type SupervisedAnswer,
+  supervisedCommand,
+} from "./captured-supervisor.js";
 import type { CiAsk } from "./ci-command.js";
 import { defaultTrigger } from "./ci-setup.js";
 import type { Answers, Questions, Ran, SetupDeps } from "./setup.js";
@@ -84,7 +88,9 @@ export function runCaptured(
   command: string,
   args: string[],
   timeoutMs = CAPTURED_TIMEOUT_MS,
+  supervised = process.platform === "win32",
 ): Ran {
+  if (supervised) return runSupervised(command, args, timeoutMs);
   return ran(
     command,
     crossSpawn.sync(command, args, {
@@ -94,6 +100,50 @@ export function runCaptured(
     }),
     timeoutMs,
   );
+}
+
+/** The Windows path: see captured-supervisor.ts for why a `.cmd` needs a
+ *  process that can end its whole tree. The outer timeout is only a backstop
+ *  for a supervisor that itself stalls. */
+function runSupervised(
+  command: string,
+  args: string[],
+  timeoutMs: number,
+): Ran {
+  const sup = supervisedCommand(command, args, timeoutMs);
+  const r = spawnSync(sup.command, sup.args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
+    timeout: timeoutMs + 15_000,
+    windowsHide: true,
+  });
+  const line = (r.output as Array<string | null> | null)?.[3];
+  if (typeof line !== "string" || line === "") {
+    const why = r.error?.message ?? `it exited ${r.status} without answering`;
+    return {
+      status: null,
+      stdout: "",
+      stderr: typeof r.stderr === "string" ? r.stderr : "",
+      error: `\`${command}\` could not be supervised (${why})`,
+    };
+  }
+  const a = JSON.parse(line) as SupervisedAnswer;
+  const stopped = `\`${command}\` had not finished after ${timeoutMs / 1000} s and was stopped`;
+  const error = a.timedOut
+    ? a.killFailed === undefined
+      ? stopped
+      : `${stopped}, but ending it failed (${a.killFailed}): it may still be running`
+    : a.errorCode === "ENOENT"
+      ? undefined
+      : a.error;
+  return {
+    status: a.status,
+    signal: (a.signal ?? null) as NodeJS.Signals | null,
+    stdout: a.stdout,
+    stderr: a.stderr,
+    ...(a.errorCode === "ENOENT" ? { notFound: true } : {}),
+    ...(error !== undefined ? { error } : {}),
+  };
 }
 
 /** One terminal row (a wrapped one would outlive the clear): the command
