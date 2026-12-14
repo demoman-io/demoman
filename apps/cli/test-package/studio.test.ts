@@ -115,13 +115,29 @@ it("opens the Studio on a take, exports a GIF through its API, and stops", async
 
   // The window is a real browser on the studio's own profile, whose argv
   // (any local user's `ps`) carries no entry ticket and no token.
-  // Windows has no `ps`; `tasklist` is its process list.
-  const processes =
-    process.platform === "win32"
-      ? execFileSync("tasklist", ["/V", "/FO", "CSV", "/NH"], {
-          encoding: "utf8",
-        })
-      : execFileSync("ps", ["-axo", "command"], { encoding: "utf8" });
+  // Windows has no `ps`, and `tasklist` carries no argv; the command lines
+  // come from PowerShell. A non-zero exit throws, with its stderr in the message.
+  let processes: string;
+  try {
+    processes =
+      process.platform === "win32"
+        ? execFileSync(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }",
+            ],
+            { encoding: "utf8", windowsHide: true },
+          )
+        : execFileSync("ps", ["-axo", "command"], { encoding: "utf8" });
+  } catch (e) {
+    const err = e as { status?: number; stderr?: string };
+    throw new Error(
+      `reading the process list exited ${err.status}: ${err.stderr ?? e}`,
+    );
+  }
   expect(processes.trim(), "the process list is empty").not.toBe("");
   const studioBrowser = processes
     .split("\n")
