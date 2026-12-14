@@ -81,6 +81,8 @@ export interface SetupDeps {
   run(command: string, args: string[]): Ran;
   /** Output shown: the Chromium download, so its progress is visible. */
   runVisible(command: string, args: string[]): Ran;
+  /** Windows: Git for Windows' bash.exe, or why none was found. */
+  gitBash(): Promise<string | { refused: string }>;
   chromiumInstalled(): boolean;
   chromiumInstall: { command: string; args: string[] };
   /** Playwright's `install-deps chromium`: Linux system libraries, as root. */
@@ -858,6 +860,16 @@ function lookForCursorApp(d: SetupDeps): {
   unread: string[];
 } {
   const installed = { found: true, unread: [] as string[] };
+  if (d.platform === "win32") {
+    const local = d.env.LOCALAPPDATA;
+    return {
+      found:
+        local !== undefined &&
+        local !== "" &&
+        d.exists(`${local}\\Programs\\cursor\\Cursor.exe`),
+      unread: [],
+    };
+  }
   if (d.platform !== "linux")
     return {
       found: [
@@ -1231,6 +1243,15 @@ async function steps(given: SetupDeps, flags: SetupFlags): Promise<number> {
   }
   if (recorderPlatform(d.platform, d.arch, d.env).overridden === true) {
     d.say(`Demoman setup: ${PLATFORM_OVERRIDE_SAID}`);
+  }
+  if (d.platform === "win32") {
+    const bash = await d.gitBash();
+    if (typeof bash !== "string") {
+      d.say(
+        `Demoman setup stopped: Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run \`npx ${PACKAGE_NAME}@${d.version} setup\` again (${bash.refused}).`,
+      );
+      return 1;
+    }
   }
   d.say(`Demoman ${d.version} setup`);
   if (flags.browserOnly === true) return (await browser(d)) ? 0 : 1;

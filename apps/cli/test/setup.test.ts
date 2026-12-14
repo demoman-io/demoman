@@ -9,6 +9,7 @@ import {
 import {
   AGENT_FLAGS,
   type Answers,
+  foundAgents,
   parseSetupArgs,
   platformRefusal,
   type Questions,
@@ -90,6 +91,7 @@ function machine(
       command: "/opt/node/bin/node",
       args: ["/pw/cli.js", "install-deps", "chromium"],
     },
+    gitBash: async () => "C:\\Program Files\\Git\\bin\\bash.exe",
     browserLaunches: async () => {
       launchChecks.n++;
       return null;
@@ -201,6 +203,32 @@ describe("setup", () => {
     expect(await setup(windows.d)).toBe(1);
     expect(windows.calls).toEqual([]);
     expect(windows.out()).toContain("this machine is win32 (x64)");
+  });
+
+  it("on Windows, refuses without Git Bash before connecting any agent", async () => {
+    const m = machine({
+      platform: "win32",
+      arch: "x64",
+      env: { DEMOMAN_PLATFORM_GATE: "open" },
+      gitBash: async () => ({ refused: "git could not be started" }),
+    });
+    expect(await setup(m.d)).toBe(1);
+    expect(m.calls).toEqual([]);
+    expect(m.out()).toContain(
+      "Demoman needs Git for Windows (its Git Bash runs your app's commands and the Claude Code hook): install it from https://git-scm.com/download/win, then run `npx demoman@0.2.0 setup` again",
+    );
+    expect(m.out()).toContain("git could not be started");
+  });
+
+  it("finds Cursor on Windows under %LOCALAPPDATA%", () => {
+    const exe = "C:\\Users\\u\\AppData\\Local\\Programs\\cursor\\Cursor.exe";
+    const env = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" };
+    const none = { answers: { "claude --version": NOT_FOUND } };
+    const there = machine({ platform: "win32", arch: "x64", env, ...none });
+    there.files.set(exe, "");
+    expect(foundAgents(there.d)).toEqual(["Cursor"]);
+    const absent = machine({ platform: "win32", arch: "x64", env, ...none });
+    expect(foundAgents(absent.d)).toEqual([]);
   });
 
   it("platformRefusal opens Windows x64 only with the override", () => {

@@ -1,5 +1,5 @@
 // apps/cli/src/setup-deps.ts — the real commands behind setup.ts.
-import { execFile, type SpawnSyncReturns, spawnSync } from "node:child_process";
+import { execFile, type SpawnSyncReturns } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -38,12 +38,14 @@ import {
   chromiumDepsCommand,
   DOCKER_INFO_MS,
   DOCKER_TIMED_OUT,
+  findGitBash,
   fullChromiumPath,
   launchFailure,
   playwrightCliPath,
 } from "@demoman/runner/package";
 import { readUserSettings } from "@demoman/runner/studio";
 import { writeSetting } from "@demoman/studio";
+import crossSpawn from "cross-spawn";
 import { chromium } from "playwright";
 import type { CiAsk } from "./ci-command.js";
 import { defaultTrigger } from "./ci-setup.js";
@@ -74,7 +76,10 @@ function ran(
   };
 }
 
-/** A command whose output setup reads, stopped after timeoutMs. */
+/** A command whose output setup reads, stopped after timeoutMs. cross-spawn,
+ *  not spawnSync: Node refuses to spawn a `.cmd` without a shell (EINVAL since
+ *  20.12), and `claude`, `codex`, `opencode` and Cursor's CLIs are `.cmd` shims
+ *  on Windows. Escaping cmd.exe by hand is the BatBadBut class of bug. */
 export function runCaptured(
   command: string,
   args: string[],
@@ -82,7 +87,11 @@ export function runCaptured(
 ): Ran {
   return ran(
     command,
-    spawnSync(command, args, { encoding: "utf8", timeout: timeoutMs }),
+    crossSpawn.sync(command, args, {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      windowsHide: true,
+    }),
     timeoutMs,
   );
 }
@@ -268,6 +277,7 @@ export function readSkill(
  *  /etc. */
 export const CLAUDE_MANAGED_SETTINGS =
   "/Library/Application Support/ClaudeCode/managed-settings.json";
+const CLAUDE_MANAGED_SETTINGS_WINDOWS = "ClaudeCode\\managed-settings.json";
 const CLAUDE_MANAGED_SETTINGS_LINUX = "/etc/claude-code/managed-settings.json";
 
 /** Where Claude Code keeps its settings and its user config: under
@@ -276,11 +286,14 @@ export function claudePaths(
   home: string,
   configDir: string | undefined,
   platform: string = process.platform,
+  env: Record<string, string | undefined> = process.env,
 ): { settings: string; config: string; managed: string } {
   const managed =
     platform === "linux"
       ? CLAUDE_MANAGED_SETTINGS_LINUX
-      : CLAUDE_MANAGED_SETTINGS;
+      : platform === "win32"
+        ? `${env.ProgramFiles || "C:\\Program Files"}\\${CLAUDE_MANAGED_SETTINGS_WINDOWS}`
+        : CLAUDE_MANAGED_SETTINGS;
   if (configDir === undefined || configDir === "") {
     return {
       settings: join(home, ".claude", "settings.json"),
@@ -383,7 +396,10 @@ export function realSetupDeps(
     // No timeout: a 190 MB download on a slow line is not a stall, and its
     // progress is on screen.
     runVisible: (command, args) =>
-      ran(command, spawnSync(command, args, { stdio: "inherit" })),
+      ran(
+        command,
+        crossSpawn.sync(command, args, { stdio: "inherit", windowsHide: true }),
+      ),
     // The runner's path, which every launch uses (`fullChromiumPath`): one
     // answer to "is it installed" for setup and for the first run.
     chromiumInstalled: () => existsSync(fullChromiumPath()),
@@ -394,6 +410,7 @@ export function realSetupDeps(
     codexHome: process.env.CODEX_HOME || join(home, ".codex"),
     env: process.env,
     claude: claudePaths(home, process.env.CLAUDE_CONFIG_DIR),
+    gitBash: () => findGitBash(),
     nodeBin: stableNodeBin(
       realpathSync(process.execPath),
       process.env.PATH ?? "",

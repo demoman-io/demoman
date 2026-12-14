@@ -79,6 +79,7 @@ describe("runCaptured", () => {
       version: "0.2.0",
       run: () => stalled,
       runVisible: () => ({ status: 0, stdout: "", stderr: "" }),
+      gitBash: async () => "bash",
       chromiumInstalled: () => true,
       chromiumInstall: { command: "node", args: [] },
       chromiumDeps: { command: "node", args: [] },
@@ -249,6 +250,14 @@ describe("stableNodeBin", () => {
 
 // Claude Code reads both files from CLAUDE_CONFIG_DIR when it is set
 // (/code-review, 2026-10-17); setup wrote ~/.claude regardless.
+describe("runCaptured", () => {
+  it("keeps the captured shape through cross-spawn", () => {
+    const r = runCaptured("node", ["-e", "process.stdout.write('ok')"]);
+    expect(r.stdout).toBe("ok");
+    expect(r.status).toBe(0);
+  });
+});
+
 describe("claudePaths", () => {
   it("follows CLAUDE_CONFIG_DIR, else ~/.claude and ~/.claude.json", () => {
     expect(claudePaths("/Users/u", undefined, "darwin")).toEqual({
@@ -265,6 +274,17 @@ describe("claudePaths", () => {
       // An admin's file: CLAUDE_CONFIG_DIR does not move it.
       managed: "/Library/Application Support/ClaudeCode/managed-settings.json",
     });
+  });
+
+  it("reads Windows' managed settings under %ProgramFiles%", () => {
+    expect(claudePaths("C:\\Users\\u", undefined, "win32", {}).managed).toBe(
+      "C:\\Program Files\\ClaudeCode\\managed-settings.json",
+    );
+    expect(
+      claudePaths("C:\\Users\\u", undefined, "win32", {
+        ProgramFiles: "D:\\Apps",
+      }).managed,
+    ).toBe("D:\\Apps\\ClaudeCode\\managed-settings.json");
   });
 
   // Linux keeps an admin's managed settings under /etc: reading the macOS
