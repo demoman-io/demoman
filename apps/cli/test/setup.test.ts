@@ -274,7 +274,10 @@ describe("setup", () => {
       answers: { "opencode --version": OK("opencode v2.0.32\n") },
     });
     m.files.set("C:\\L\\Programs\\cursor\\Cursor.exe", "");
-    expect(await setup(m.d)).toBe(0);
+    m.files.set("C:\\nodejs\\node.exe", "");
+    m.files.set("C:\\nodejs\\node_modules\\npm\\bin\\npx-cli.js", "");
+    const code = await setup(m.d);
+    expect({ code, out: m.out() }).toMatchObject({ code: 0 });
     const cursor = JSON.parse(m.files.get("/Users/u/.cursor/mcp.json") ?? "");
     expect(cursor.mcpServers.demoman.env.CLAUDE_CODE_GIT_BASH_PATH).toBe(bash);
     const oc = JSON.parse(
@@ -294,6 +297,37 @@ describe("setup", () => {
     expect(foundAgents(there.d)).toEqual(["Cursor"]);
     const absent = machine({ platform: "win32", arch: "x64", env, ...none });
     expect(foundAgents(absent.d)).toEqual([]);
+  });
+
+  it("finds an all-users Cursor on Windows under %ProgramFiles%", () => {
+    const env = { LOCALAPPDATA: "C:\\L", ProgramFiles: "C:\\Program Files" };
+    const none = { answers: { "claude --version": NOT_FOUND } };
+    const m = machine({ platform: "win32", arch: "x64", env, ...none });
+    m.files.set("C:\\Program Files\\cursor\\Cursor.exe", "");
+    expect(foundAgents(m.d)).toEqual(["Cursor"]);
+  });
+
+  it("says when it could not look for Cursor on Windows, apart from not finding it", async () => {
+    const none = { answers: { "claude --version": NOT_FOUND } };
+    const m = machine({
+      platform: "win32",
+      arch: "x64",
+      env: OPEN_GATE,
+      ...none,
+    });
+    expect(await setup(m.d)).toBe(0);
+    expect(m.out()).toContain(
+      "Cursor: not installed (setup could not look in %LOCALAPPDATA% (it is not set); %ProgramFiles% (it is not set))",
+    );
+    const looked = machine({
+      platform: "win32",
+      arch: "x64",
+      env: { ...OPEN_GATE, LOCALAPPDATA: "C:\\L", ProgramFiles: "C:\\P" },
+      ...none,
+    });
+    expect(await setup(looked.d)).toBe(0);
+    expect(looked.out()).toContain("Cursor: not installed\n");
+    expect(looked.out()).not.toContain("could not look");
   });
 
   it("platformRefusal opens Windows x64 only with the override", () => {
