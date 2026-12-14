@@ -77,3 +77,43 @@ describe("an executor on arm64 Linux", () => {
     expect(launches).toBe(0);
   });
 });
+
+describe("an executor on Windows x64", () => {
+  const windows = async (env: NodeJS.ProcessEnv) => {
+    const logs: string[] = [];
+    let opened = 0;
+    const exec = createLocalExecutor({
+      wallpapersDir: WALLPAPERS_DIR,
+      home,
+      headless: true,
+      outDir: join(home, "out"),
+      log: (l) => logs.push(l),
+      host: { platform: "win32", arch: "x64" },
+      env,
+      launchFn: async () => {
+        opened++;
+        throw new Error("launched");
+      },
+    });
+    const out = await exec.request("snapshot", {
+      url: "http://127.0.0.1:9/",
+      callId: "win-snapshot",
+    });
+    await exec.close();
+    return { out, logs, opened };
+  };
+
+  it("refuses by name without the override, launching nothing", async () => {
+    const { out, opened } = await windows({});
+    expect(JSON.stringify(out)).toContain('"reason":"unsupportedPlatform"');
+    expect(JSON.stringify(out)).toContain("Windows");
+    expect(opened).toBe(0);
+  });
+
+  it("with the override says so in the log and goes on to launch", async () => {
+    const { logs, opened } = await windows({ DEMOMAN_PLATFORM_GATE: "open" });
+    expect(logs.join("\n")).toContain("DEMOMAN_PLATFORM_GATE");
+    // The premise: the gate let the launch through (the stub then throws).
+    expect(opened).toBe(1);
+  });
+});

@@ -25,7 +25,7 @@ import {
   launchFailure,
   openCdpSession,
 } from "../launch.js";
-import { recorderPlatform } from "../platform.js";
+import { PLATFORM_OVERRIDE_SAID, recorderPlatform } from "../platform.js";
 import { messageOf } from "../report.js";
 import { heldClockAsked } from "./held.js";
 import { readScreen } from "./page-ops.js";
@@ -202,6 +202,9 @@ export interface BrowserSession {
   running(): boolean;
   /** `browser.version()` of the live browser, else null. */
   version(): string | null;
+  /** Whether this machine records only because `DEMOMAN_PLATFORM_GATE=open`
+   *  opened the platform gate: the run report says so. */
+  gateOverridden(): boolean;
   /**
    * Why the page's `screen` is not this computer's: headless could not read
    * the display it stands in for, so the page sees Chrome's own stand-in. A
@@ -293,6 +296,8 @@ export function createBrowserSession(options: {
   defaultScale?: number;
   /** The machine this records on; `process` unless a test stands in. */
   host?: { platform: string; arch: string };
+  /** Where `DEMOMAN_PLATFORM_GATE` is read; `process.env` unless a test stands in. */
+  env?: NodeJS.ProcessEnv;
 }): BrowserSession {
   const launchFn = options.launchFn ?? launch;
   const workWindow = options.workWindow ?? DEFAULT_WORK_WINDOW;
@@ -352,15 +357,18 @@ export function createBrowserSession(options: {
     }
   }
 
+  const gateEnv = options.env ?? process.env;
+
   async function start(): Promise<
     { ok: true; launched: Launched } | BrowserFailure
   > {
     const host = options.host ?? process;
-    const platform = recorderPlatform(host.platform, host.arch);
+    const platform = recorderPlatform(host.platform, host.arch, gateEnv);
     if (!platform.ok) {
       options.log(`${platform.reason} — ${platform.detail}`);
       return { ok: false, reason: platform.reason, detail: platform.detail };
     }
+    if (platform.overridden === true) options.log(PLATFORM_OVERRIDE_SAID);
     let launched: Launched;
     let display: Display | undefined;
     const scale = wantScale;
@@ -788,6 +796,12 @@ export function createBrowserSession(options: {
     running: () => live !== null && !pageClosed && live.browser.isConnected(),
     version: () =>
       live?.browser.isConnected() ? live.browser.version() : null,
+    gateOverridden: () => {
+      const host = options.host ?? process;
+      return (
+        recorderPlatform(host.platform, host.arch, gateEnv).overridden === true
+      );
+    },
     screenUnknown: () => screenUnknown,
     filmScale: () => filmScale,
     async close() {

@@ -243,6 +243,9 @@ export type StudioReason =
   | "libraryUnwritable"
   /** A request body past the server's cap, refused before it was read whole. */
   | "bodyTooLarge"
+  /** The Studio's window cannot open on this machine (Windows, while it is
+   *  being built); `detail` says which. */
+  | "unsupportedPlatform"
   /** A handler or the page server threw; `detail` is the error's message. */
   | "internalError";
 

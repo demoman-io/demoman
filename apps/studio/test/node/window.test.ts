@@ -88,7 +88,7 @@ function harness(
     listening?: number;
     answers?: number;
     gotoMs?: number;
-    host?: { platform: string; env: NodeJS.ProcessEnv };
+    host?: { platform: string; arch?: string; env: NodeJS.ProcessEnv };
   } = {},
 ) {
   let ctx: FakeContext | null = null;
@@ -108,7 +108,7 @@ function harness(
     pageWaitMs: 2_000,
     // A machine with a screen wherever the lane runs (a Linux runner has no
     // DISPLAY), unless a case names another.
-    host: o.host ?? { platform: "darwin", env: {} },
+    host: { arch: "x64", ...(o.host ?? { platform: "darwin", env: {} }) },
     launchContext: async (_dir, options) => {
       launches.push(options);
       const made = new FakeContext();
@@ -154,6 +154,30 @@ describe("a Linux machine with no display", () => {
     const h = harness({ host: { platform: "linux", env: { DISPLAY: ":0" } } });
     await h.window.open({});
     expect(h.launches).toHaveLength(1);
+  });
+});
+
+describe("Windows x64 while it is being built", () => {
+  it("refuses by name and never launches", async () => {
+    const h = harness({ host: { platform: "win32", arch: "x64", env: {} } });
+    const answer = await h.window.open({});
+    expect(answer).toMatchObject({ reason: "unsupportedPlatform" });
+    expect("detail" in answer && answer.detail).toContain("Windows");
+    // The premise: the launch stub is what would have opened a window.
+    expect(h.launches).toHaveLength(0);
+  });
+
+  it("with the override says so and opens", async () => {
+    const h = harness({
+      host: {
+        platform: "win32",
+        arch: "x64",
+        env: { DEMOMAN_PLATFORM_GATE: "open" },
+      },
+    });
+    await h.window.open({});
+    expect(h.launches).toHaveLength(1);
+    expect(h.logs.join("\n")).toContain("DEMOMAN_PLATFORM_GATE");
   });
 });
 
@@ -342,7 +366,7 @@ describe("the launch (R12)", () => {
       log: () => {},
       pageWaitMs: 2_000,
       // A machine with a screen wherever the lane runs, as the harness pins.
-      host: { platform: "darwin", env: {} },
+      host: { platform: "darwin", arch: "arm64", env: {} },
       launchContext: async (_dir, options) => {
         args = options.args ?? [];
         const ctx = new FakeContext();

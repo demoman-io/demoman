@@ -230,6 +230,10 @@ export interface RunReport {
      *  stopped before its stage was prepared, or when no browser was
      *  connected to ask (the run's log says so). */
     browser?: string;
+    /** Present when the run recorded only because `DEMOMAN_PLATFORM_GATE=open`
+     *  opened the platform gate: a run made past it never reads as an
+     *  ordinary one. */
+    platformGate?: "overridden";
     /** The time zone and locale the page had, and whose they were. Absent
      *  when the run stopped before its stage was prepared. */
     region?: RunRegion;
