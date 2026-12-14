@@ -1,0 +1,28 @@
+name: Windows Arm probe
+
+# Temporary: what Node reports on windows-11-arm under the x64 build that
+# setup-node installs (Windows design, part 9). Deleted with the gate-open PR.
+# `push` is limited to this file because workflow_dispatch alone cannot run a
+# workflow that is not on main yet.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows/pass]
+    paths:
+      - ".github/workflows/windows-arm-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: x64
+      - run: >-
+          node -e "const os=require('node:os');console.log('process.arch='+process.arch);console.log('os.machine()='+os.machine());console.log('PROCESSOR_ARCHITECTURE='+process.env.PROCESSOR_ARCHITECTURE);console.log('PROCESSOR_ARCHITEW6432='+process.env.PROCESSOR_ARCHITEW6432)"

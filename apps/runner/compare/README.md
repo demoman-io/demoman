@@ -253,3 +253,38 @@ swatch within 1/255. Ubuntu paints the span within 1/255 and the export's
 pure blue and green 12/255 off: Chromium draws BT.709 limited range on the
 CPU with libyuv's Cb weight on blue clamped (`BT709_FULL` says more), which
 is why spans, read back that way, are full range.
+
+## Windows pass
+
+`windows-pass.mjs` is the manual pass on a Windows PC before the platform gate
+opens (Windows design, part 10). It installs the packed tarball into a temp
+folder and drives it as an agent does, with `DEMOMAN_PLATFORM_GATE=open`. It
+uses the real `%USERPROFILE%` (setup writes the agents' configs, the export
+lands in Downloads). Each step prints `PASS <step>` or `FAIL <step>: <why>`,
+then `left behind: none` or the `tasklist` diff (image name and pid); a failed
+step does not stop the next, and the exit code is 1 when any failed. Exit
+codes decide PASS and FAIL; text is only quoted.
+
+Pack on the Mac or on the PC, then run from Git Bash in a built checkout
+(`pnpm -r build` first; `--repo` is what lets it time `readDisplay` and run
+`gpu-args.mjs`, since the packed CLI exposes neither):
+
+    pnpm --filter @demoman/cli build
+    npm pack apps/cli/pkg --pack-destination "$TEMP" --silent
+    node apps/runner/compare/windows-pass.mjs "$TEMP/demoman-<version>.tgz" --repo "$PWD" | tee windows-pass.txt
+
+(`pnpm test:package` packs the same way.) `node apps/runner/compare/windows-pass.mjs --self-test`
+runs anywhere; it goes red if the `tasklist` diff ignores pids or a path check
+misses a `\`. Paste `windows-pass.txt` back.
+
+Which line answers each item of part 10:
+
+- `npx demoman setup`, and each agent lists Demoman: `PASS setup`, then `PASS claude mcp list` and `PASS codex mcp list` (`SKIP … not found` when the CLI is absent; a FAIL quotes the line it printed, and a bare-`npx` failure in the plugin is the planned stop). Cursor and OpenCode are read, not started: `agent entry: …` prints whether `ComSpec` is in the entry and whether `PATH` holds a Git `bin` folder. Recording one take in each of the four agents is by hand.
+- `signin`: by hand (it opens a window).
+- An agent records and exports an app, the MP4 in Downloads: `PASS snapshot`, `PASS run`, `PASS export`, and `PASS the MP4 is in Downloads` with the line `Downloads resolved to:` (a policy-moved Downloads shows there).
+- The Studio opens, edits, reveals: `PASS studio, reveal, stop`, then by eye the line `CHECK by eye: Explorer opened with <file> selected, and no console window flashed`. Editing is by hand.
+- Keep, a refresh: `PASS keep, one refresh, and paths with no backslash` and its `path fields read: N` line (0 fails the step).
+- GPU flags: `PASS gpu-args` and the last lines of its summary.
+- The screen: `display: {...} in N ms` under `PASS the screen read`.
+- Processes left behind: the `left behind:` line after each step (the Studio's, after `--stop`, must say none), and the `a gentle taskkill (no /F)` line with its exit code and `process survived`.
+- Scaling at 150%, a scaling change without signing out, a second monitor, the look next to a Mac recording: by hand.
