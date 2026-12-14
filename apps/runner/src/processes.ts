@@ -236,14 +236,18 @@ export async function whoListens(
       const command = /^c(.+)$/m.exec(r.stdout)?.[1];
       return pid && command ? `${command} (pid ${pid})` : null;
     }
-    const net = await h.run("netstat", ["-ano", "-p", "TCP"]);
+    const net = await h.run("netstat", ["-ano"]);
     if (net.code !== 0) return null;
-    // Numeric columns only: headers and the state word are localized.
+    // No `-p TCP`: it lists IPv4 sockets only, and a server bound to
+    // `localhost` on Node 17+ may listen on [::1] alone. Rows are picked by
+    // the protocol column and numeric columns; headers and the state word
+    // are localized. UDP rows have four columns and `*:*`.
     let pid: string | undefined;
     for (const line of net.stdout.split(/\r?\n/)) {
       const c = line.trim().split(/\s+/);
       if (
         c.length >= 5 &&
+        c[0] === "TCP" &&
         c[1]?.endsWith(`:${port}`) &&
         (c[2] === "0.0.0.0:0" || c[2] === "[::]:0") &&
         /^\d+$/.test(c[c.length - 1] ?? "")

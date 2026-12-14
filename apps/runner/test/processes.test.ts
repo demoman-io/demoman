@@ -336,6 +336,10 @@ describe("whoListens", () => {
     "",
     "  Proto  Local Address          Foreign Address        State           PID",
     "  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1000",
+    "  TCP    127.0.0.1:3000         127.0.0.1:53000        ESTABLISHED     999",
+    "  TCP    [::]:5173              [::]:0                 LISTENING       4343",
+    "  TCP    [::1]:8080             [::]:0                 LISTENING       4444",
+    "  UDP    0.0.0.0:3000           *:*                                    777",
     "  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       4242",
     "  TCP    127.0.0.1:53000        127.0.0.1:3000         ESTABLISHED     999",
   ].join("\r\n");
@@ -358,7 +362,7 @@ describe("whoListens", () => {
     const f = win(NETSTAT_EN);
     expect(await whoListens(3000, f.host)).toBe("node.exe (pid 4242)");
     expect(f.runs).toEqual([
-      { cmd: "netstat", args: ["-ano", "-p", "TCP"] },
+      { cmd: "netstat", args: ["-ano"] },
       { cmd: "tasklist", args: ["/FI", "PID eq 4242", "/FO", "CSV", "/NH"] },
     ]);
   });
@@ -373,9 +377,38 @@ describe("whoListens", () => {
   });
 
   it("does not take a connection to the port for a listener", async () => {
-    expect(NETSTAT_EN).toContain("127.0.0.1:3000 ");
-    const f = win(NETSTAT_EN.replace(/^.*0\.0\.0\.0:3000.*$/m, ""));
-    expect(await whoListens(3000, f.host)).toBeNull();
+    // Premise: the server side of a connection on :3000 sits above the listener.
+    const server = "127.0.0.1:3000         127.0.0.1:53000";
+    expect(NETSTAT_EN.indexOf(server)).toBeGreaterThan(-1);
+    expect(NETSTAT_EN.indexOf(server)).toBeLessThan(
+      NETSTAT_EN.indexOf("0.0.0.0:3000 "),
+    );
+    expect(await whoListens(3000, win(NETSTAT_EN).host)).toBe(
+      "node.exe (pid 4242)",
+    );
+    const noListener = NETSTAT_EN.replace(
+      /^.*0\.0\.0\.0:3000 .*LISTENING.*$/m,
+      "",
+    );
+    expect(noListener).not.toContain("4242");
+    expect(await whoListens(3000, win(noListener).host)).toBeNull();
+    // Same for the German fixture: its connection row is the same shape.
+    const noListenerDe = NETSTAT_DE.replace(
+      /^.*0\.0\.0\.0:3000 .*ABHÖREN.*$/m,
+      "",
+    );
+    expect(noListenerDe).not.toContain("ABHÖREN         4242");
+    expect(await whoListens(3000, win(noListenerDe).host)).toBeNull();
+  });
+
+  it("finds IPv6 listeners, and ignores UDP on the same port", async () => {
+    const tl = (pid: string) =>
+      fake({
+        answer: (cmd) =>
+          cmd === "netstat" ? ok(NETSTAT_EN) : ok(`"n.exe","${pid}"\r\n`),
+      });
+    expect(await whoListens(5173, tl("4343").host)).toBe("n.exe (pid 4343)");
+    expect(await whoListens(8080, tl("4444").host)).toBe("n.exe (pid 4444)");
   });
 
   it("a port that is not listening is null", async () => {
