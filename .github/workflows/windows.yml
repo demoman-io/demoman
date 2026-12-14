@@ -1,0 +1,108 @@
+name: Windows
+
+# Demoman on Windows x64 (docs/superpowers/specs/2026-12-10-windows-design.md,
+# part 9): the packed install, run with the platform gate opened. Advisory
+# until the gate opens: `continue-on-error`, and no `gate` job, so nothing
+# requires it. Not in the merge queue either: the free plan caps concurrent
+# jobs at 20 org-wide and product runs already queue behind that cap.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/**"
+      - "brand/**"
+      - "apps/runner/**"
+      - "apps/mcp/**"
+      - "apps/studio/**"
+      - "apps/cli/**"
+      - "scripts/**"
+      - "pnpm-workspace.yaml"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "biome.json"
+      - "tsconfig.base.json"
+      - ".github/workflows/windows.yml"
+      - ".github/actions/**"
+  pull_request:
+  # The merge queue tests each PR merged onto main before it lands; its run
+  # reports the same required gates. changes.sh asks it the PR's question
+  # of the queue's own diff, so a change outside product paths skips the
+  # product jobs there too.
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      product: ${{ steps.diff.outputs.product }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: bash .github/actions/changes.sh .github/workflows/windows.yml
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.product == 'true' && github.event_name != 'merge_group'
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          browser: "true"
+      # Without the override: the gate must hold on a real Windows. This is
+      # the only check on the MCP server's own wiring (`demoman mcp` and
+      # `demoman studio` refuse before starting anything).
+      - name: The gate holds without the override
+        env:
+          DEMOMAN_PLATFORM_GATE: ""
+        run: |
+          dir=$(mktemp -d)
+          npm pack apps/cli/pkg --pack-destination "$dir" --silent
+          (cd "$dir" && echo '{"private":true}' > package.json && npm install ./demoman-*.tgz --no-audit --no-fund --ignore-scripts)
+          bin="$dir/node_modules/demoman/dist/demoman.mjs"
+          for cmd in mcp studio; do
+            set +e
+            err=$(node "$bin" "$cmd" </dev/null 2>&1 >/dev/null)
+            code=$?
+            set -e
+            echo "demoman $cmd: exit $code, stderr: $err"
+            [ "$code" != 0 ] || { echo "::error::demoman $cmd exited 0 on Windows with the gate closed"; exit 1; }
+            grep -q "Windows" <<<"$err" || { echo "::error::demoman $cmd did not name Windows in its stderr"; exit 1; }
+          done
+      - name: The packed install (gate opened)
+        env:
+          DEMOMAN_PLATFORM_GATE: open
+        run: pnpm --filter @demoman/cli test:package
+      - if: failure()
+        env:
+          MSYS_NO_PATHCONV: "1" # Git Bash would turn /V into a path
+        run: tasklist /V > windows-tasklist.txt
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package-failure
+          path: windows-tasklist.txt
+          if-no-files-found: ignore
+          retention-days: 7

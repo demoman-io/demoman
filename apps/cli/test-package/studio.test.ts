@@ -115,9 +115,14 @@ it("opens the Studio on a take, exports a GIF through its API, and stops", async
 
   // The window is a real browser on the studio's own profile, whose argv
   // (any local user's `ps`) carries no entry ticket and no token.
-  const processes = execFileSync("ps", ["-axo", "command"], {
-    encoding: "utf8",
-  });
+  // Windows has no `ps`; `tasklist` is its process list.
+  const processes =
+    process.platform === "win32"
+      ? execFileSync("tasklist", ["/V", "/FO", "CSV", "/NH"], {
+          encoding: "utf8",
+        })
+      : execFileSync("ps", ["-axo", "command"], { encoding: "utf8" });
+  expect(processes.trim(), "the process list is empty").not.toBe("");
   const studioBrowser = processes
     .split("\n")
     .filter((l) => l.includes(join(home, "profiles", "studio")));
