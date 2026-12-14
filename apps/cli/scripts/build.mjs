@@ -370,6 +370,10 @@ writeJson(join(plugin, ".mcp.json"), {
 // pinned Demoman as the MCP server.
 const hook = {
   type: "command",
+  // Pins Claude Code's own default rather than changing it: on Windows that is
+  // Git Bash, PowerShell only when Git Bash is missing, which setup refuses.
+  // Source: code.claude.com/docs/en/hooks.
+  shell: "bash",
   command: `sh "\${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use.sh" ${version}`,
   timeout: 30,
 };

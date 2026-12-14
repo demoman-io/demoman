@@ -5,7 +5,7 @@
 // only Demoman's own entries, keeps everything else, and refuses — with a
 // reason the caller prints beside the block to paste by hand — a file it
 // cannot read, rather than overwriting it.
-import { basename } from "node:path";
+import { basename, win32 } from "node:path";
 import { ASKS_EACH_TIME, type ToolName } from "@demoman/mcp/annotations";
 import { parse } from "smol-toml";
 import {
@@ -288,17 +288,38 @@ export interface CursorEntry {
 export const NPX_PREFIX = ["--prefix", "~/"];
 
 /** An entry's PATH: the npx it names is a node script, so that node first. */
-const entryPath = (nodeBin: string): string =>
-  `${nodeBin}:/usr/bin:/bin:/usr/sbin:/sbin`;
+const entryPath = (nodeBin: string, platform: string): string =>
+  // shortcut: System32 assumed at C:\\Windows, read %SystemRoot% if a drive differs.
+  platform === "win32"
+    ? `${nodeBin};C:\\Windows\\System32;C:\\Windows`
+    : `${nodeBin}:/usr/bin:/bin:/usr/sbin:/sbin`;
 
-export function cursorEntry(nodeBin: string): CursorEntry {
+/** What an entry runs. On Windows node.exe and npm's npx-cli.js, not npx.cmd:
+ *  Cursor and OpenCode start a command with no shell, so a .cmd could not
+ *  start, and this path needs no cmd quoting. */
+const npxCommand = (
+  nodeBin: string,
+  platform: string,
+): { command: string; lead: string[] } =>
+  platform === "win32"
+    ? {
+        command: win32.join(nodeBin, "node.exe"),
+        lead: [win32.join(nodeBin, "node_modules", "npm", "bin", "npx-cli.js")],
+      }
+    : { command: `${nodeBin}/npx`, lead: [] };
+
+export function cursorEntry(
+  nodeBin: string,
+  platform: string = process.platform,
+): CursorEntry {
+  const { command, lead } = npxCommand(nodeBin, platform);
   return {
     type: "stdio",
-    command: `${nodeBin}/npx`,
-    args: [...NPX_PREFIX, "-y", `${PACKAGE_NAME}@latest`, "mcp"],
+    command,
+    args: [...lead, ...NPX_PREFIX, "-y", `${PACKAGE_NAME}@latest`, "mcp"],
     // DEMOMAN_CLIENT tells the server it is Cursor's, so it keeps
     // ~/.cursor/skills/record-demo current (agent-skill.ts).
-    env: { PATH: entryPath(nodeBin), DEMOMAN_CLIENT: "cursor" },
+    env: { PATH: entryPath(nodeBin, platform), DEMOMAN_CLIENT: "cursor" },
   };
 }
 
@@ -315,17 +336,25 @@ export interface OpencodeEntry {
   command: string[];
   environment: { PATH: string; DEMOMAN_CLIENT: "opencode" };
 }
-export function opencodeEntry(nodeBin: string): OpencodeEntry {
+export function opencodeEntry(
+  nodeBin: string,
+  platform: string = process.platform,
+): OpencodeEntry {
+  const { command, lead } = npxCommand(nodeBin, platform);
   return {
     type: "local",
     command: [
-      `${nodeBin}/npx`,
+      command,
+      ...lead,
       ...NPX_PREFIX,
       "-y",
       `${PACKAGE_NAME}@latest`,
       "mcp",
     ],
-    environment: { PATH: entryPath(nodeBin), DEMOMAN_CLIENT: "opencode" },
+    environment: {
+      PATH: entryPath(nodeBin, platform),
+      DEMOMAN_CLIENT: "opencode",
+    },
   };
 }
 
@@ -335,7 +364,12 @@ export function opencodeEntry(nodeBin: string): OpencodeEntry {
 function isOurCommand(command: unknown, args: unknown): boolean {
   return (
     typeof command === "string" &&
-    basename(command) === "npx" &&
+    (basename(command) === "npx" ||
+      // the Windows entry: node.exe running npm's npx-cli.js
+      (/(^|[\\/])node\.exe$/i.test(command) &&
+        Array.isArray(args) &&
+        typeof args[0] === "string" &&
+        /npx-cli\.js$/.test(args[0]))) &&
     Array.isArray(args) &&
     args.filter((a) => typeof a === "string" && /^demoman@\S+$/.test(a))
       .length === 1 &&

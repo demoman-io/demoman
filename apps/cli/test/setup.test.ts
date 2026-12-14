@@ -235,6 +235,30 @@ describe("setup", () => {
     expect(ok.calls).toContain("claude plugin marketplace list --json");
   });
 
+  it("on Windows, Cursor needs node.exe and npx-cli.js beside setup's Node, and says which is missing", async () => {
+    const exe = "C:\\Users\\u\\AppData\\Local\\Programs\\cursor\\Cursor.exe";
+    const nodeBin = "C:\\Program Files\\nodejs";
+    const cli = `${nodeBin}\\node_modules\\npm\\bin\\npx-cli.js`;
+    const run = async (present: string[]) => {
+      const m = machine({
+        platform: "win32",
+        arch: "x64",
+        env: { ...OPEN_GATE, LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" },
+        nodeBin,
+      });
+      for (const f of [exe, ...present]) m.files.set(f, "");
+      await setup(m.d);
+      return m;
+    };
+    const without = await run([`${nodeBin}\\node.exe`]);
+    expect(without.out()).toContain(
+      `Cursor: there is no node.exe and npm's npx-cli.js beside the Node running setup (${cli})`,
+    );
+    // Positive control: with both present Cursor is not refused for this reason.
+    const both = await run([`${nodeBin}\\node.exe`, cli]);
+    expect(both.out()).not.toContain("beside the Node running setup");
+  });
+
   it("finds Cursor on Windows under %LOCALAPPDATA%", () => {
     const exe = "C:\\Users\\u\\AppData\\Local\\Programs\\cursor\\Cursor.exe";
     const env = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" };

@@ -6,6 +6,7 @@
 // failure path is tested; setup-deps.ts supplies the real commands. A failed
 // browser stops everything; a failed agent stops only itself, and makes the
 // exit 1. Each agent says its own result, and no failure reads as success.
+import { win32 } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ASKS_EACH_TIME,
@@ -986,7 +987,7 @@ const cursor: Wire = (d, asks) => {
   if (!canWriteEntry(d, "Cursor", again)) return result("failed");
 
   const mcpPath = `${d.home}/.cursor/mcp.json`;
-  const entry = cursorEntry(d.nodeBin);
+  const entry = cursorEntry(d.nodeBin, d.platform);
   const pasteIn = `add this under "mcpServers" in ${mcpPath}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const file = d.readText(mcpPath);
   if ("error" in file) {
@@ -1094,10 +1095,17 @@ function canWriteEntry(d: SetupDeps, agent: AgentName, again: string): boolean {
     return false;
   }
   // Without it the agent could never start Demoman, whatever the file says.
-  const npx = `${d.nodeBin}/npx`;
-  if (!d.exists(npx)) {
+  const needed =
+    d.platform === "win32"
+      ? [
+          win32.join(d.nodeBin, "node_modules", "npm", "bin", "npx-cli.js"),
+          win32.join(d.nodeBin, "node.exe"),
+        ]
+      : [`${d.nodeBin}/npx`];
+  const missing = needed.find((p) => !d.exists(p));
+  if (missing) {
     d.say(
-      `${agent}: there is no npx beside the Node running setup (${npx}), so an entry naming it could not start — run setup with a Node that has npx`,
+      `${agent}: there is no ${d.platform === "win32" ? "node.exe and npm's npx-cli.js" : "npx"} beside the Node running setup (${missing}), so an entry naming it could not start — run setup with a Node that has npx`,
     );
     return false;
   }
@@ -1170,7 +1178,7 @@ const opencode: Wire = (d, asks) => {
 
   const dir = opencodeDir(d.home, d.env);
   const config = `${dir}/opencode.json`;
-  const entry = opencodeEntry(d.nodeBin);
+  const entry = opencodeEntry(d.nodeBin, d.platform);
   const pasteIn = (file: string) =>
     `add this under "mcp" → "servers" in ${file}, then ${again}:\n\n"demoman": ${JSON.stringify(entry, null, 2)}\n`;
   const jsonc = `${dir}/opencode.jsonc`;

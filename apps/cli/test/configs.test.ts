@@ -576,6 +576,23 @@ describe("cursorServer", () => {
     });
   });
 
+  it("cursorEntry on win32 runs node.exe on npm's npx-cli.js, no .cmd, no unix PATH tail", () => {
+    const win = cursorEntry("C:\\Program Files\\nodejs", "win32");
+    expect(win.command).toBe("C:\\Program Files\\nodejs\\node.exe");
+    expect(win.args.slice(0, 2)).toEqual([
+      "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+      "--prefix",
+    ]);
+    expect(win.env.PATH.startsWith("C:\\Program Files\\nodejs;")).toBe(true);
+    expect(win.env.PATH).not.toContain("/usr/bin");
+    // setup must still recognise its own Windows entry on the next run.
+    const out = cursorServer(
+      JSON.stringify({ mcpServers: { demoman: win } }),
+      win,
+    );
+    expect(out).toMatchObject({ changed: false });
+  });
+
   it("adds demoman beside other servers, keeping them", () => {
     const other = { command: "uvx", args: ["other"] };
     const out = cursorServer(JSON.stringify({ mcpServers: { other } }), entry);
@@ -684,6 +701,18 @@ describe("opencodeServer", () => {
     type: "local",
     command: ["npx", "-y", `demoman@${version}`, "mcp"],
     enabled: true,
+  });
+
+  it("opencodeEntry on win32 runs node.exe on npm's npx-cli.js, no unix PATH tail", () => {
+    const win = opencodeEntry("C:\\Program Files\\nodejs", "win32");
+    expect(win.command.slice(0, 2)).toEqual([
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+    ]);
+    expect(win.environment.PATH.startsWith("C:\\Program Files\\nodejs;")).toBe(
+      true,
+    );
+    expect(win.environment.PATH).not.toContain("/usr/bin");
   });
 
   it("opencodeEntry runs the newest demoman through an absolute npx with its node on PATH", () => {
