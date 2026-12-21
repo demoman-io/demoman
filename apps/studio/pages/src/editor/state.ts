@@ -95,7 +95,7 @@ export function commandOn(
   }
   // Read off `next`, already decided: of it the rule reads only the
   // smoothness, which deciding does not move.
-  const decided = cameraRuleOf(command, state.scene, next);
+  const decided = cameraRuleOf(command, state.scene, next, bundle);
   return {
     scene: next,
     past: [

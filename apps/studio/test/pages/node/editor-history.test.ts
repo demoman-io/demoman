@@ -4,6 +4,7 @@ import { proceduralBundle } from "../../../../../packages/compositor/test/fixtur
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
 import {
   applyCommand,
+  decideBy,
   decideCameraAgain,
   decidePairsAgain,
   type EditCommand,
@@ -762,5 +763,102 @@ describe("labelOf", () => {
     for (const command of ONE_OF_EACH) {
       expect(labelOf(command), command.kind).toMatch(/^[a-z]/);
     }
+  });
+});
+
+// Spec 2026-12 camera zones, open question 6 A: a zones take's undo decides
+// by zones too. The entry records the rule its command ran, and an undo
+// that cannot bring the records back decides them again by that rule.
+describe("per-command undo on a zones take", () => {
+  const bundle = proceduralBundle();
+  const L = { x: 320, y: 400 };
+  const R = { x: 1100, y: 400 };
+  const zoom = (
+    id: string,
+    offsetMs: number,
+    point: { x: number; y: number },
+  ) => ({
+    id,
+    kind: "zoom" as const,
+    point,
+    marker: { actionId: id === "z-1" ? "act-1" : "act-2", offsetMs },
+    scale: 1.8,
+    arrives: id === "z-1" ? ("return" as const) : ("pan" as const),
+  });
+  /** Records the zone rule would not make: decided again, z-2 and z-4
+   *  hold and z-3 returns (asserted in the premise). */
+  const four = (): SceneDocument =>
+    SceneDocumentSchema.parse({
+      ...readonlyScene(),
+      cameraRules: "zones",
+      arrivesFinal: true,
+      camera: [
+        zoom("z-1", 0, L),
+        zoom("z-2", -1000, L),
+        zoom("z-3", 0, R),
+        zoom("z-4", 500, R),
+      ],
+    });
+  const all = ["z-1", "z-2", "z-3", "z-4"];
+  /** Only the pairs round a zoom taken away between z-2 and z-3, decided
+   *  by zones: z-3 returns, and z-2 and z-4 keep their records. */
+  const UNDONE_BY_ZONES = ["return", "pan", "return", "pan"];
+
+  it("the fixture's premise: zones and the clock each disagree with the records", () => {
+    const zones = decideBy("zonesAll", four(), four(), bundle, []);
+    expect(arrivesOf(zones, all)).toEqual(["return", "hold", "return", "hold"]);
+    expect(arrivesOf(four(), all)).toEqual(["return", "pan", "pan", "pan"]);
+    // The clock's answer is neither: the last case tells the three apart.
+    expect(arrivesOf(decideCameraAgain(four(), bundle), all)).not.toEqual(
+      UNDONE_BY_ZONES,
+    );
+  });
+
+  // Red if a level edit's entry records no rule: the undo then leaves the
+  // records the edit decided on a zoom that is back at its old level.
+  it("a level edit's undo brings back the records the edit decided", () => {
+    const scene = four();
+    const scaled = runCommand(
+      initEditor(scene),
+      { kind: "setZoomScale", id: "z-3", scale: 1.3 },
+      ids(),
+      bundle,
+    );
+    // Premise: the edit decided by zones, and moved a record.
+    expect(scaled.error).toBeNull();
+    expect(scaled.past.at(-1)?.decided).toBe("zones");
+    expect(arrivesOf(scaled.scene, all)).not.toEqual(arrivesOf(scene, all));
+
+    const back = undo(scaled, bundle);
+    expect(back.error).toBeNull();
+    expect(back.scene).toEqual(scene);
+  });
+
+  // Red if the undo decides by the clock (every record stays a pan) or
+  // decides every pair (z-2 would hold): only the pairs round the zoom the
+  // undo takes away are decided, by zones.
+  it("an undo that cannot restore the records decides its own pairs by zones", () => {
+    const added = runCommand(
+      initEditor(four()),
+      {
+        kind: "addZoom",
+        marker: { actionId: "act-2", offsetMs: -500 },
+        target: { kind: "point", x: L.x, y: L.y },
+        scale: 1.8,
+      },
+      ids(),
+      bundle,
+    );
+    expect(added.error).toBeNull();
+    expect(added.past.at(-1)?.decided).toBe("zones");
+    // Another writer moves z-4, so the old records cannot come back.
+    const other = elsewhere(added, (s) =>
+      withZoom(s, "z-4", { marker: { actionId: "act-2", offsetMs: 600 } }),
+    );
+
+    const back = undo(other, bundle);
+    expect(back.error).toBeNull();
+    expect(back.scene.cameraRules).toBe("zones");
+    expect(arrivesOf(back.scene, all)).toEqual(UNDONE_BY_ZONES);
   });
 });

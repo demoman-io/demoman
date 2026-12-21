@@ -639,83 +639,98 @@ export function applyCommand(
   hints: TimeSpan[] = [],
 ): SceneDocument {
   const next = reduce(scene, command, newId);
-  // The take's own rule decides (spec 2026-12 camera zones, open question
-  // 6 A): an edit changes what it touches, and nothing else moves.
-  if (cameraRulesOf(scene, bundle) === "zones") {
-    return SceneDocumentSchema.parse(
-      decideZonesOn(scene, next, command, bundle, hints),
-    );
-  }
-  const rule = cameraRuleOf(command, scene, next);
   return SceneDocumentSchema.parse(
-    rule === "all"
-      ? decideCameraAgain(next, bundle, hints)
-      : rule === "pairs"
-        ? decidePairsAgain(scene, next, bundle, hints)
-        : next,
+    decideBy(
+      cameraRuleOf(command, scene, next, bundle),
+      scene,
+      next,
+      bundle,
+      hints,
+    ),
   );
 }
 
-/** Every pan or return decided again (`decideCameraAgain`), or only the
- *  pairs whose beats moved (`decidePairsAgain`). */
-export type CameraRule = "all" | "pairs";
+/** How an edit decides the camera. On an older take: every pan or return
+ *  again (`decideCameraAgain`), or only the pairs whose beats moved
+ *  (`decidePairsAgain`). On a zones take: the pairs either side of the
+ *  zooms it changed, or every pair (`decideZonesAgain`). */
+export type CameraRule = "all" | "pairs" | "zones" | "zonesAll";
+
+const drawnCoverOf = (take: SceneDocument, bundle: FrameBundle | null) =>
+  drawnCover(
+    take.meta.capture.viewport,
+    { aspect: take.canvas.aspect, branding: take.branding },
+    bundle,
+  );
 
 /**
  * Which rule `applyCommand` decides the camera by when `command` takes
  * `scene` to `next` (before any decision), or null for none. Recorded on
  * the command's undo entry, so an undo that cannot bring the records back
  * decides them again by the same rule (`history.ts`).
+ *
+ * The take's own rules decide (spec 2026-12 camera zones, open question
+ * 6 A, §B4). On a zones take a zoom edit decides the pairs either side of
+ * the zoom it changed, a level included, since a zoom's level sizes the
+ * window the next is decided in; an aspect that changes the frame the
+ * camera is drawn in decides every pair, since every window changed; a
+ * beat or smoothness edit decides nothing, since it moves time, not
+ * targets (a return it leaves short draws squeezed).
  */
 export function cameraRuleOf(
   command: EditCommand,
   scene: SceneDocument,
   next: SceneDocument,
+  bundle: FrameBundle | null,
 ): CameraRule | null {
+  if (cameraRulesOf(scene, bundle) === "zones") {
+    if (ZOOM_SET_EDITS.has(command.kind) || command.kind === "setZoomScale")
+      return "zones";
+    return command.kind === "setAspect" &&
+      JSON.stringify(drawnCoverOf(scene, bundle)) !==
+        JSON.stringify(drawnCoverOf(next, bundle))
+      ? "zonesAll"
+      : null;
+  }
   if (ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next))
     return "all";
   return BEAT_EDITS.has(command.kind) ? "pairs" : null;
 }
 
 /**
- * A zones take's edit (spec 2026-12 camera zones, §B4): a zoom edit decides
- * again the pairs either side of the zoom it changed (`decideZonesAgain`),
- * a level included, since a zoom's level sizes the window the next is
- * decided in; an aspect that changes the frame the camera is drawn in
- * decides every pair, since every window changed; a beat or smoothness
- * edit decides nothing, since it moves time, not targets (a return it
- * leaves short draws squeezed). With no frames, an edit that has a pair to
- * decide is refused, saying why, as on any take with records.
+ * `next` with its camera decided by `rule`, `scene` being what the edit
+ * (or the undo) started from. The one place a rule becomes a decision, for
+ * a command and for the undo of one. With no frames, a zones edit that has
+ * a pair to decide is refused, saying why, as on any take with records.
  */
-function decideZonesOn(
+export function decideBy(
+  rule: CameraRule | null | undefined,
   scene: SceneDocument,
   next: SceneDocument,
-  command: EditCommand,
   bundle: FrameBundle | null,
   hints: TimeSpan[],
 ): SceneDocument {
-  const zoomEdit =
-    ZOOM_SET_EDITS.has(command.kind) || command.kind === "setZoomScale";
-  const cover = (take: SceneDocument) =>
-    drawnCover(
-      take.meta.capture.viewport,
-      { aspect: take.canvas.aspect, branding: take.branding },
-      bundle,
-    );
-  const frameMoved =
-    command.kind === "setAspect" &&
-    JSON.stringify(cover(scene)) !== JSON.stringify(cover(next));
-  if (!zoomEdit && !frameMoved) return next;
-  if (bundle === null) {
-    refuseWithoutFrames(next, true);
-    return next;
+  switch (rule) {
+    case "all":
+      return decideCameraAgain(next, bundle, hints);
+    case "pairs":
+      return decidePairsAgain(scene, next, bundle, hints);
+    case "zones":
+    case "zonesAll":
+      if (bundle === null) {
+        refuseWithoutFrames(next, true);
+        return next;
+      }
+      return decideZonesAgain(
+        next,
+        bundle,
+        rule === "zonesAll" ? null : scene,
+        drawnCoverOf(next, bundle),
+        hints,
+      );
+    default:
+      return next;
   }
-  return decideZonesAgain(
-    next,
-    bundle,
-    frameMoved ? null : scene,
-    cover(next),
-    hints,
-  );
 }
 
 /**
