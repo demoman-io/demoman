@@ -331,6 +331,30 @@ describe("flowTakeOf", () => {
     });
   });
 
+  // The author can add a second zoom on a step in the Studio, and a
+  // receipt naming a step twice is refused whole on the next refresh. Red
+  // if each zoom gets an entry, or the later one's side is the step's.
+  it("keeps one side per step, the earliest zoom's, when a step has two zooms", async () => {
+    const twice = {
+      cameraRules: "zones",
+      camera: [
+        zoom("ac-1", { arrives: "return" }),
+        zoom("ac-2", { arrives: "pan" }),
+        {
+          ...zoom("ac-2", { arrives: "hold" }),
+          marker: { actionId: "ac-2", offsetMs: 400 },
+        },
+      ],
+    };
+    const { library } = flow([take("t")], { scene: twice, skeleton });
+    const read = await takeCameraOf(library, "t");
+    if (!("camera" in read)) throw new Error(`unread: ${read.unread}`);
+    expect(read.camera.zooms).toEqual([
+      { step: 0, arrives: "return" },
+      { step: 2, arrives: "pan" },
+    ]);
+  });
+
   // Red if a script whose steps changed reads as the same one.
   it("tells another script from this one", async () => {
     const { store, library } = flow([take("t")], { scene, skeleton });

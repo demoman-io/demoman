@@ -255,18 +255,33 @@ async function readTakeCamera(
       "actionId" in s && s.actionId !== null ? [[s.actionId, i]] : [],
     ),
   );
-  const zooms: ReceiptCamera["zooms"] = [];
+  // One side per step, as a receipt keeps it (`parseCamera` refuses a step
+  // named twice) and as the band asks it: how the camera came to the step,
+  // which is the side of the earliest zoom on it. A second zoom on a step
+  // is the author's, added in the Studio after the click's.
+  const earliest = new Map<number, (typeof scene.camera)[number]>();
   for (const c of scene.camera) {
     const step = stepOf.get(c.marker.actionId);
     // A zoom with no side recorded has none to remember.
     if (c.kind !== "zoom" || step === undefined || c.arrives === undefined)
       continue;
-    zooms.push({
-      step,
-      arrives: c.arrives,
-      ...(c.banded === undefined ? {} : { banded: c.banded }),
-    });
+    const held = earliest.get(step);
+    if (held === undefined || c.marker.offsetMs < held.marker.offsetMs)
+      earliest.set(step, c);
   }
+  const zooms: ReceiptCamera["zooms"] = [...earliest]
+    .sort(([a], [b]) => a - b)
+    .flatMap(([step, c]) =>
+      c.arrives === undefined
+        ? []
+        : [
+            {
+              step,
+              arrives: c.arrives,
+              ...(c.banded === undefined ? {} : { banded: c.banded }),
+            },
+          ],
+    );
   return {
     camera: {
       // The bundle says only whether an unstamped take was held.

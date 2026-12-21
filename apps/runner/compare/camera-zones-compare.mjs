@@ -206,13 +206,8 @@ function page(results) {
     if (off === null || off === undefined) return "";
     if (off.length === 0) return " · pointer on every press";
     return ` · <span class="warn">pointer check: ${esc(
-      off
-        .map((o) =>
-          "unchecked" in o
-            ? `${o.presses ?? "?"} press(es) unchecked (${o.unchecked})`
-            : `${o.distancePx} px off (allowed ${o.boundPx})`,
-        )
-        .join("; "),
+      // The export's own sentences (`cursorOffPressNotes`), one per press.
+      off.join("; "),
     )}</span>`;
   };
   const cell = (name, col) => {
