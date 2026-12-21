@@ -411,16 +411,23 @@ describe("solveCamera draws a hold", () => {
   });
 
   // A point target fits a 86 px window at 1.79x (`fitScaleFor`: 86 / 48),
-  // so a fit narrows both zooms' scales.
-  const chainOf = (arrives: "hold" | "pan") =>
+  // so a fit narrows both zooms' scales. Its window there is 48 px wide
+  // (86 / 1.79), 276 to 324: `stepPx` 10 keeps every target in the first
+  // zoom's, 100 puts the later two outside it.
+  const chainOf = (arrives: "hold" | "pan", stepPx = 10) =>
     solveCamera(
       [
         zoom({ id: "a", point: { x: 300, y: 500 }, scale: 2 }),
-        zoom({ id: "b", offsetMs: 500, point: { x: 400, y: 500 }, arrives }),
+        zoom({
+          id: "b",
+          offsetMs: 500,
+          point: { x: 300 + stepPx, y: 500 },
+          arrives,
+        }),
         zoom({
           id: "c",
           offsetMs: 1000,
-          point: { x: 500, y: 500 },
+          point: { x: 300 + 2 * stepPx, y: 500 },
           scale: 2.5,
           arrives,
         }),
@@ -445,11 +452,29 @@ describe("solveCamera draws a hold", () => {
     ]);
     // Control: as pans, each goes to its own target and reports its own fit.
     const pan = chainOf("pan");
-    expect(sampleCamera(pan.keys, bMs).center).toEqual({ x: 500, y: 500 });
+    expect(sampleCamera(pan.keys, bMs).center).toEqual({ x: 320, y: 500 });
     expect(pan.segments.map((s) => s.fitted)).toEqual([
       { from: 2, to: 1.79, cap: null },
       { from: 2, to: 1.79, cap: null },
       { from: 2.5, to: 1.79, cap: null },
     ]);
+  });
+
+  // A hold was decided in the take's own frame. An output drawn in a
+  // narrower one (a landscape take kept as 9:16) may not show the target
+  // in the zoom before's window there. Red if the hold stands: the press
+  // at 500 would be played outside a window that ends at 324.
+  it("draws a hold as the pan when this output's window does not show the target", () => {
+    const far = chainOf("hold", 100);
+    expect(sampleCamera(far.keys, bMs)).toEqual(
+      sampleCamera(chainOf("pan", 100).keys, bMs),
+    );
+    expect(sampleCamera(far.keys, bMs).center).toEqual({ x: 500, y: 500 });
+    // Control: in the take's own frame the same records hold (`pairOf`
+    // above, whose 100 px step is inside the viewport's window at 2x).
+    expect(sampleCamera(pairOf("hold"), bMs).center).toEqual({
+      x: 300,
+      y: 500,
+    });
   });
 });

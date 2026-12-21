@@ -811,8 +811,14 @@ export function resolvePlan(
     hints,
     cameraFitWindow,
   );
-  const missing =
-    givenScene?.arrivesFinal === true ? new Set(first.cameraUnrecorded) : null;
+  // A zones take's records are final whether or not assembly stamped it
+  // (a trim plan that failed leaves it unstamped): they were decided by
+  // where things are, and the clock's rule over them would draw the pan
+  // across the page that zones exist to remove.
+  const final =
+    givenScene?.arrivesFinal === true ||
+    (givenScene !== undefined && cameraRulesOf(givenScene, given) === "zones");
+  const missing = final ? new Set(first.cameraUnrecorded) : null;
   const records = new Map(
     [...first.cameraDecided].filter(
       ([id]) => missing === null || missing.has(id),
@@ -828,8 +834,8 @@ export function resolvePlan(
     records,
   );
   // A stamped take should carry every record, so the ones the clock had to
-  // decide are said. An unstamped take is decided by the legacy rule
-  // throughout, by design: nothing to say.
+  // decide are said. An unstamped take of the older rules is decided by the
+  // legacy rule throughout, by design: nothing to say.
   return missing === null
     ? drawn
     : { ...drawn, cameraUnrecorded: first.cameraUnrecorded };

@@ -524,7 +524,25 @@ export function solveCamera(
     // first one's. Its own hold and pull-out still count from its arrival.
     // Its own fit is not drawn, so it reports none: the window's fit is the
     // zoom before's, reported there.
-    if (before !== undefined && seed.arrives === "hold") {
+    //
+    // The record was decided in the take's own frame, and an output can be
+    // drawn in another (a landscape take kept as 9:16). Where this frame's
+    // window of the zoom before does not show the target, the hold is drawn
+    // as the pan it would otherwise be, so the press is never off screen:
+    // geometry of this output alone, nothing measured in time.
+    if (
+      before !== undefined &&
+      seed.arrives === "hold" &&
+      shows(
+        zoomWindow(
+          { x: before.center.x, y: before.center.y, width: 0, height: 0 },
+          before.scale,
+          fitWindow ?? viewport,
+          viewport,
+        ),
+        seed.target,
+      )
+    ) {
       seed.center = before.center;
       seed.scale = before.scale;
       seed.fitted = null;
@@ -731,6 +749,13 @@ export const PAN_REACH = 0.75;
 export const ZONE_BAND = 0.05;
 
 type Box = { x: number; y: number; width: number; height: number };
+
+/** Whether `window` shows all of `target`, to the half pixel. */
+const shows = (window: Box, target: Box): boolean =>
+  target.x >= window.x - 0.5 &&
+  target.y >= window.y - 0.5 &&
+  target.x + target.width <= window.x + window.width + 0.5 &&
+  target.y + target.height <= window.y + window.height + 0.5;
 
 /**
  * The CSS window a zoom at `scale` aimed at `rect` shows: `drawn` (the

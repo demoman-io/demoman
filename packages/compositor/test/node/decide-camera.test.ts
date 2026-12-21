@@ -258,6 +258,19 @@ describe("decideCamera on a zones take", () => {
     expect(squeezedReturns(decided, bundle)).toEqual(["z2"]);
   });
 
+  // Assembly leaves a zones take unstamped when its trim plan fails. Red
+  // if the upcast then decides it by the clock: the return would be drawn
+  // as the legacy rule's pan.
+  it("an unstamped zones take is drawn from its records, not upcast by the clock", () => {
+    const scene = zones("return");
+    expect(scene.arrivesFinal).toBeUndefined(); // premise
+    const stamped = { ...scene, arrivesFinal: true as const };
+    expect(keysOf(scene)).toEqual(keysOf(stamped));
+    // Premise: the clock's answer is another camera.
+    const beats = { ...scene, cameraRules: "beats" as const };
+    expect(keysOf(beats)).not.toEqual(keysOf(stamped));
+  });
+
   // The control: only a recorded return can be squeezed.
   it("names nothing where the record is a pan", () => {
     expect(squeezedReturns(decideCamera(zones("pan"), bundle), bundle)).toEqual(
