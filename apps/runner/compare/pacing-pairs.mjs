@@ -2,7 +2,7 @@
 // One recording and export per script, headless, with a checkout's built
 // runner: the old/new pairs of the pacing fit (README, "Pacing pairs").
 //
-//   node apps/runner/compare/pacing-pairs.mjs --repo <checkout> --out <dir> [--side <label>] [--sample <index.html>] <script.json>...
+//   node apps/runner/compare/pacing-pairs.mjs --repo <checkout> --out <dir> [--side <label>] [--sample <index.html>] [--reduced] <script.json>...
 //
 // Run it once per checkout (`main` is today's pacing, a branch with
 // `scene.pacing` is the planned one) into different --out folders. `{sample}`
@@ -13,7 +13,9 @@
 // display stands in for a Linux runner). Prints one JSON line per script,
 // with the export's size, the zooms the render cut to the frames' detail
 // (`detail`) and each still's width; exits 1, with the reason, if a run or an
-// export does not succeed.
+// export does not succeed. `--reduced` also exports each take with reduced
+// motion (`<script>-<side>-reduced.mp4`, `reducedMp4` on its line); a
+// checkout older than reduced motion refuses that export, and the run says so.
 import {
   copyFileSync,
   mkdirSync,
@@ -34,6 +36,7 @@ const { values, positionals } = parseArgs({
     out: { type: "string" },
     sample: { type: "string" },
     side: { type: "string" },
+    reduced: { type: "boolean" },
   },
   allowPositionals: true,
 });
@@ -160,6 +163,22 @@ for (const scriptPath of positionals) {
     }
     const mp4 = join(out, `${name}-${side}.mp4`);
     copyFileSync(answer.file.path, mp4);
+    let reducedMp4 = null;
+    if (values.reduced) {
+      const red = await executor.request("export", {
+        takeId,
+        motion: "reduced",
+        callId: `pacing-pairs-export-reduced-${name}`,
+      });
+      const redAnswer = red.ok ? red.value : red;
+      if (redAnswer.outcome !== "saved" || redAnswer.motion !== "reduced") {
+        throw new Error(
+          `reduced export ${redAnswer.outcome ?? "refused"}: ${JSON.stringify(redAnswer).slice(0, 500)}`,
+        );
+      }
+      reducedMp4 = join(out, `${name}-${side}-reduced.mp4`);
+      copyFileSync(redAnswer.file.path, reducedMp4);
+    }
 
     const library = createLibrary(home);
     const scene = await library.getScene(takeId);
@@ -199,6 +218,9 @@ for (const scriptPath of positionals) {
         side,
         outcome,
         mp4,
+        reducedMp4,
+        cameraRules: scene?.cameraRules ?? null,
+        cursorOffPress: answer.warnings?.cursorOffPress ?? null,
         videoMs: mp4DurationMs(mp4),
         wallMs,
         pacing: film?.pacing ?? null,
