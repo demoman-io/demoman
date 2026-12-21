@@ -24,9 +24,9 @@ import { cameraDecisionTakes } from "../../../../../packages/compositor/test/fix
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
 import {
   applyCommand,
-  mayDecideCamera,
   type EditCommand,
   GoneError,
+  mayDecideCamera,
 } from "../../../pages/src/editor/commands";
 import { initEditor, runCommand, undo } from "../../../pages/src/editor/state";
 
@@ -1553,9 +1553,7 @@ describe("a zones take's edits decide only the pairs they moved", () => {
     for (const command of [level, aspect, padding]) {
       expect(mayDecideCamera(command, four()), command.kind).toBe(true);
       // An older take's level or frame edit decides nothing, as before.
-      expect(mayDecideCamera(command, four("beats")), command.kind).toBe(
-        false,
-      );
+      expect(mayDecideCamera(command, four("beats")), command.kind).toBe(false);
     }
   });
 
