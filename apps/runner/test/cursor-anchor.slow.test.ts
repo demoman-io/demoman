@@ -36,10 +36,12 @@ import { ownVideo, WALLPAPERS_DIR } from "./fixture.js";
 import { keepOnFailure } from "./keep-on-failure.js";
 import { mp4FrameTimes, readMp4CropSets } from "./mp4-probe.js";
 
-// x5 for CI (fff4505): two runs of about 12 s on the Mac, and each export
-// and read about 15 s.
+// Two runs of about 12 s on the Mac, and each export and read about 15 s.
+// The export is drawn on the CPU on the Linux runner: about 120 s there,
+// and past 200 s on a runner that ran every file in the shard about twice
+// as slow (2026-12-21), so x5 of the Mac's timed out.
 const RUN_MS = 150_000;
-const EXPORT_MS = 200_000;
+const EXPORT_MS = 480_000;
 /** The most the finder may read the arrow's tip from the pointer's own
  *  position, in output px at 1920 wide: measured on the Mac at 0.50 (0.66 at
  *  2560) resting on the last press and 0.32 (0.43) resting on #rest, so 2x

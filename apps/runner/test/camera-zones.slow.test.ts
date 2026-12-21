@@ -55,14 +55,17 @@ import {
   zonesPage,
 } from "./zones-fixture.js";
 
-// x5 for CI (fff4505): three runs of about 10 s each on the Mac, and each
-// export with its read about 25 s.
+// Measured on the Linux runner, not scaled from the Mac (three runs of
+// about 10 s there, each export with its read about 25 s): the runs took
+// 29 to 57 s, and one export with its read 180.8 s on one runner and
+// 465.5 s on another that ran every file in the shard about twice as slow
+// (2026-12-21). An export drawn on the CPU at 2560 x 1758 is 7 to 18 times
+// the Mac's, so x5 timed out. Each limit is the slow runner's number with
+// room over it.
 const RUN_MS = 180_000;
-const EXPORT_MS = 300_000;
-// The first case exports and reads two takes. On the Linux runner that took
-// 180.8 s and then 153 to 167 s (2026-12-21), 334 s against 300: its first
-// attempt timed out and only the retry, with the first export done, passed.
-const TWO_EXPORTS_MS = 600_000;
+const EXPORT_MS = 720_000;
+// The first case exports and reads two takes.
+const TWO_EXPORTS_MS = 1_200_000;
 /** How far a still camera's painted feature wanders between frames, in
  *  pixels of the 640-wide read: picture-checks.slow.test.ts's bound for the
  *  cursor at rest (1-3 px on ubuntu-latest). */
