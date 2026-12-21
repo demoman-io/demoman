@@ -222,6 +222,11 @@ const decidedFrom = (scene: SceneDocument): unknown => ({
   holds: scene.edits.holds,
   removed: scene.edits.removed,
   trim: scene.edits.trim,
+  // A zones take's records were decided in its frame (`drawnCover`).
+  frame:
+    scene.cameraRules === "zones"
+      ? [scene.canvas.aspect, scene.branding.padding]
+      : null,
 });
 
 // Removals first, then additions at their recorded indexes in order, so an

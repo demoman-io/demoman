@@ -650,6 +650,19 @@ export function applyCommand(
   );
 }
 
+// What decides pairs on a zones take: an edit that changes a zoom, or which
+// zooms are drawn (`cameraRuleOf`).
+const ZONES_EDITS: ReadonlySet<EditCommand["kind"]> = new Set([
+  "addZoom",
+  "setZoomRange",
+  "removeZoom",
+  "setZoomTarget",
+  "setZoomScale",
+  "removePiece",
+  "restorePiece",
+  "setRemovedEdge",
+]);
+
 /** How an edit decides the camera. On an older take: every pan or return
  *  again (`decideCameraAgain`), or only the pairs whose beats moved
  *  (`decidePairsAgain`). On a zones take: the pairs either side of the
@@ -672,10 +685,12 @@ const drawnCoverOf = (take: SceneDocument, bundle: FrameBundle | null) =>
  * The take's own rules decide (spec 2026-12 camera zones, open question
  * 6 A, §B4). On a zones take a zoom edit decides the pairs either side of
  * the zoom it changed, a level included, since a zoom's level sizes the
- * window the next is decided in; an aspect that changes the frame the
- * camera is drawn in decides every pair, since every window changed; a
- * beat or smoothness edit decides nothing, since it moves time, not
- * targets (a return it leaves short draws squeezed).
+ * window the next is decided in, and so does an edit to the removed
+ * pieces, since a zoom whose step is cut is not drawn and the zoom after it
+ * gets another before it; an edit that changes the frame the camera is
+ * drawn in (the aspect, a 9:16 take's padding) decides every pair, since
+ * every window changed; a pause or smoothness edit decides nothing, since
+ * it moves time, not targets (a return it leaves short draws squeezed).
  */
 export function cameraRuleOf(
   command: EditCommand,
@@ -684,13 +699,13 @@ export function cameraRuleOf(
   bundle: FrameBundle | null,
 ): CameraRule | null {
   if (cameraRulesOf(scene, bundle) === "zones") {
-    if (ZOOM_SET_EDITS.has(command.kind) || command.kind === "setZoomScale")
-      return "zones";
-    return command.kind === "setAspect" &&
+    // Whatever moved the frame (the aspect, or a 9:16 take's padding).
+    if (
       JSON.stringify(drawnCoverOf(scene, bundle)) !==
-        JSON.stringify(drawnCoverOf(next, bundle))
-      ? "zonesAll"
-      : null;
+      JSON.stringify(drawnCoverOf(next, bundle))
+    )
+      return "zonesAll";
+    return ZONES_EDITS.has(command.kind) ? "zones" : null;
   }
   if (ZOOM_SET_EDITS.has(command.kind) || smoothnessChanged(scene, next))
     return "all";
@@ -737,7 +752,8 @@ export function decideBy(
  * Whether `command` can decide pan or return again in `applyCommand` on
  * `scene`: a zoom-set edit, a smoothness change (only `setMotion` moves
  * it), or a beat edit on a take with a record at stake (`decidePairsAgain`
- * decides nothing on one with none). The session waits for the motion
+ * decides nothing on one with none), or on a zones take any edit that
+ * decides a pair or can move the frame. The session waits for the motion
  * hints being detected only for these; any other edit reads none, and
  * decides nothing with them.
  */
@@ -749,7 +765,12 @@ export function mayDecideCamera(
     ZOOM_SET_EDITS.has(command.kind) ||
     (BEAT_EDITS.has(command.kind) &&
       scene.camera.some((c) => c.arrives !== undefined)) ||
-    (command.kind === "setMotion" && command.patch.smoothness !== undefined)
+    (command.kind === "setMotion" && command.patch.smoothness !== undefined) ||
+    // A zones take: what `cameraRuleOf` may answer for, without the frames.
+    (scene.cameraRules === "zones" &&
+      (ZONES_EDITS.has(command.kind) ||
+        command.kind === "setAspect" ||
+        command.kind === "setBranding"))
   );
 }
 

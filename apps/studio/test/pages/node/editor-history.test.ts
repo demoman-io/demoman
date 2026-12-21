@@ -861,4 +861,34 @@ describe("per-command undo on a zones take", () => {
     expect(back.scene.cameraRules).toBe("zones");
     expect(arrivesOf(back.scene, all)).toEqual(UNDONE_BY_ZONES);
   });
+
+  // The records were decided in the take's frame. Red if the undo puts
+  // them back into another one: z-4 would get its old pan back, where in
+  // any frame the rule holds it (its target is z-3's).
+  it("an undo across another writer's aspect change decides, and restores nothing", () => {
+    const moved = runCommand(
+      initEditor(four()),
+      { kind: "setZoomTarget", id: "z-4", point: { x: R.x, y: R.y + 40 } },
+      ids(),
+      bundle,
+    );
+    // Premise: the edit decided z-4 away from its record.
+    expect(moved.error).toBeNull();
+    expect(arrivesOf(four(), ["z-4"])).toEqual(["pan"]);
+    expect(arrivesOf(moved.scene, ["z-4"])).toEqual(["hold"]);
+    const other = elsewhere(moved, (s) => ({
+      ...s,
+      canvas: { ...s.canvas, aspect: "9:16" as const },
+    }));
+
+    const back = undo(other, bundle);
+    expect(back.error).toBeNull();
+    // The target is back; its record is the rule's, not the old one.
+    const z4 = (s: SceneDocument) => ({
+      ...s.camera.find((c) => c.id === "z-4"),
+      arrives: undefined,
+    });
+    expect(z4(back.scene)).toEqual(z4(four()));
+    expect(arrivesOf(back.scene, ["z-4"])).toEqual(["hold"]);
+  });
 });

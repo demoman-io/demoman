@@ -24,6 +24,7 @@ import { cameraDecisionTakes } from "../../../../../packages/compositor/test/fix
 import { readonlyScene } from "../../../../../packages/replay-engine/test/helpers/scenes";
 import {
   applyCommand,
+  mayDecideCamera,
   type EditCommand,
   GoneError,
 } from "../../../pages/src/editor/commands";
@@ -1482,6 +1483,80 @@ describe("a zones take's edits decide only the pairs they moved", () => {
   ] as const)("%s decides nothing again", (_name, command) => {
     const after = applyCommand(four(), command, ids(), bundle);
     expect(arrives(after)).toEqual(arrives(four()));
+  });
+
+  // A zoom whose step is cut is not drawn, so the zoom after it gets
+  // another zoom before it, and a hold would keep a window nobody draws.
+  // Red if a removed piece decides nothing on a zones take.
+  it("removePiece over a zoomed step decides the zoom after it again", () => {
+    const three = take([
+      zoom("z-1", "act-1", 0, L, "return"),
+      zoom("z-a", "act-2", 0, R, "return"),
+      // 800 ms after act-2's click, on a step of its own.
+      zoom("z-b", "act-3", -5000, R, "hold"),
+    ]);
+    // Premise: the records are the rule's own, z-b holding in z-a's window.
+    expect(arrives(decideZonesAgain(three, bundle, null, null))).toEqual(
+      arrives(three),
+    );
+    const cut = applyCommand(
+      three,
+      {
+        kind: "removePiece",
+        start: { actionId: "act-2", sourceOffsetMs: -300 },
+        end: { actionId: "act-2", sourceOffsetMs: 300 },
+      },
+      ids(),
+      bundle,
+    );
+    // Premise: the piece holds act-2's click, so z-a is not drawn.
+    expect(cut.edits.removed).toHaveLength(1);
+    expect(arrives(cut)["z-b"]).not.toBe("hold");
+    expect(arrives(cut)["z-1"]).toBe("return");
+  });
+
+  // A 9:16 take's crop is the frame less its padding, so the padding moves
+  // the window every pair was decided in. Red if only `setAspect` counts as
+  // moving the frame.
+  it("a padding change on a 9:16 take decides every pair in the new crop", () => {
+    const tall = SceneDocumentSchema.parse({
+      ...four(),
+      canvas: { ...four().canvas, aspect: "9:16" },
+    });
+    const padded = { ...tall.branding, padding: tall.branding.padding + 0.1 };
+    const viewport = tall.meta.capture.viewport;
+    const cover = (branding: typeof padded) =>
+      drawnCover(viewport, { aspect: "9:16", branding }, bundle);
+    // Premise: the padding moves the crop, and the records are not the
+    // rule's own in the new one.
+    expect(cover(padded)).not.toEqual(cover(tall.branding));
+    const after = applyCommand(
+      tall,
+      { kind: "setBranding", patch: { padding: padded.padding } },
+      ids(),
+      bundle,
+    );
+    expect(after.branding.padding).toBe(padded.padding);
+    expect(arrives(after)).not.toEqual(arrives(tall));
+    expect(arrives(after)).toEqual(
+      arrives(decideZonesAgain(after, bundle, null, cover(padded))),
+    );
+  });
+
+  // The session waits for the motion hints only for an edit this names,
+  // and a zones edit decides on the timeline they shape. Red if a level
+  // or frame edit on a zones take decides without them.
+  it("every edit that can decide a zones take waits for the motion hints", () => {
+    const level = { kind: "setZoomScale", id: "z-2", scale: 1.3 } as const;
+    const aspect = { kind: "setAspect", aspect: "9:16" } as const;
+    const padding = { kind: "setBranding", patch: { padding: 0.1 } } as const;
+    for (const command of [level, aspect, padding]) {
+      expect(mayDecideCamera(command, four()), command.kind).toBe(true);
+      // An older take's level or frame edit decides nothing, as before.
+      expect(mayDecideCamera(command, four("beats")), command.kind).toBe(
+        false,
+      );
+    }
   });
 
   // Red if a zones zoom edit with no frames decides on nothing.
