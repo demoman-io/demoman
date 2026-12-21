@@ -18,9 +18,12 @@ import { ownVideo, WALLPAPERS_DIR } from "./fixture.js";
 import { sampleMp4 } from "./mp4-probe.js";
 
 // Measured locally (2026-11-21, Mac): the run about 5 s, the export about 5 s
-// (the whole file 10.7 s); the timeouts are x5 for CI (fff4505) with margin.
+// (the whole file 10.7 s). The export is drawn on the CPU on the Linux
+// runner, so its limit is measured there, not scaled: the file took 248 to
+// 278 s on three runners and ran past 420 s on one that ran its whole shard
+// 1.6 times as slow (2026-12-21).
 const RUN_MS = 120_000;
-const EXPORT_MS = 300_000;
+const EXPORT_MS = 780_000;
 const VIEWPORT = { width: 1280, height: 800 };
 const BLUE: [number, number, number] = [0x1a, 0x73, 0xe8];
 const GREEN: [number, number, number] = [0x16, 0xa3, 0x4a];
