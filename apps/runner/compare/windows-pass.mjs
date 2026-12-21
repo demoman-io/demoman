@@ -10,7 +10,7 @@
 // does not stop the next. Exit 1 when any step failed.
 // Exit codes decide PASS and FAIL for every Windows tool; text is only
 // quoted. The exceptions are the two agents' lists, whose job is to say
-// whether `demoman` is listed as connected, and the MCP answers (JSON).
+// whether `demoman` is listed (Claude Code: as connected), and the MCP answers (JSON).
 // It uses the real %USERPROFILE%: setup writes the agents' configs and the
 // export lands in Downloads, which is what is being checked.
 import { spawn, spawnSync } from "node:child_process";
@@ -189,10 +189,20 @@ if (args.includes("--self-test")) {
 }
 const repoAt = args.indexOf("--repo");
 const repo = repoAt >= 0 ? resolve(args[repoAt + 1] ?? "") : null;
-const tarball = args.find((a, i) => !a.startsWith("--") && i !== repoAt + 1);
+const tarball = args.find(
+  (a, i) => !a.startsWith("--") && (repoAt < 0 || i !== repoAt + 1),
+);
 if (tarball === undefined || !tarball.endsWith(".tgz")) {
   console.error(
     "usage: windows-pass.mjs <demoman-X.Y.Z.tgz> [--repo <built checkout>] | --self-test",
+  );
+  process.exit(2);
+}
+// An unmatched `demoman-*.tgz` glob arrives literally, and every step after
+// the install would fail for that one reason.
+if (!existsSync(tarball)) {
+  console.error(
+    `no tarball at ${tarball}: did \`npm pack apps/cli/pkg --pack-destination "$TEMP" --silent\` write one?`,
   );
   process.exit(2);
 }
@@ -246,15 +256,39 @@ const unfinished = (r, what) => {
     return `${what} was killed by ${r.signal} (limit ${r.limit / 1000} s)`;
   return null;
 };
-const quote = (s) => `"${String(s).trim().slice(0, 500)}"`;
+/** Long output keeps its end too: a failure's reason is usually last (the
+ *  author's second pass cut refresh's after a warning). */
+const quote = (s) => {
+  const t = String(s).trim();
+  return `"${t.length <= 1200 ? t : `${t.slice(0, 300)} … ${t.slice(-900)}`}"`;
+};
 const say = (line) => console.log(line);
 
-function tasklist() {
-  const r = run("tasklist", ["/FO", "CSV", "/NH"]);
+/** This user's processes only: Windows' own services (TiWorker, svchost,
+ *  SearchFilterHost…) come and go as SYSTEM during a step. */
+const me = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`;
+function tasklistOnce() {
+  const r = run("tasklist", ["/FI", `USERNAME eq ${me}`, "/FO", "CSV", "/NH"]);
   const why = unfinished(r, "tasklist");
-  return why === null && r.status === 0
-    ? { set: parseTasklist(r.stdout) }
-    : { why: why ?? `tasklist exit ${r.status}: ${quote(r.stderr)}` };
+  if (why !== null || r.status !== 0)
+    return { why: why ?? `tasklist exit ${r.status}: ${quote(r.stderr)}` };
+  const set = parseTasklist(r.stdout);
+  // A filter that matched no one would read as "left behind: none".
+  if (![...set].some((p) => p.endsWith(` ${process.pid}`)))
+    return {
+      why: `tasklist /FI "USERNAME eq ${me}" did not list this script (pid ${process.pid})`,
+    };
+  return { set };
+}
+/** Each tasklist lists itself and its conhost.exe, with new pids every call
+ *  (the author's first pass named both after every step): only what two
+ *  calls both list counts. */
+function tasklist() {
+  const a = tasklistOnce();
+  if (a.set === undefined) return a;
+  const b = tasklistOnce();
+  if (b.set === undefined) return b;
+  return { set: new Set([...a.set].filter((p) => b.set.has(p))) };
 }
 
 let failed = 0;
@@ -471,6 +505,15 @@ for (const cliName of ["claude", "codex"]) {
       );
     if (line === undefined)
       throw new Error(`${cliName} mcp list names no demoman: ${quote(text)}`);
+    // `codex mcp list` prints the config (Name, Command, Args, Env) and
+    // starts nothing, so whether Codex can start the entry is by hand.
+    if (cliName === "codex") {
+      say(`  ${line.trim()}`);
+      say(
+        "CHECK by hand: in Codex, /mcp lists demoman with its tools (the entry starts bare npx)",
+      );
+      return;
+    }
     if (!/connected|✓/i.test(line) || /fail|not connected/i.test(line))
       throw new Error(
         `${cliName} lists demoman without connecting it: ${quote(line)}`,

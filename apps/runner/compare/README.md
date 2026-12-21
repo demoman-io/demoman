@@ -261,7 +261,7 @@ opens (Windows design, part 10). It installs the packed tarball into a temp
 folder and drives it as an agent does, with `DEMOMAN_PLATFORM_GATE=open`. It
 uses the real `%USERPROFILE%` (setup writes the agents' configs, the export
 lands in Downloads). Each step prints `PASS <step>` or `FAIL <step>: <why>`,
-then `left behind: none` or the `tasklist` diff (image name and pid); a failed
+then `left behind: none` or the diff of this user's processes (image name and pid, from two `tasklist` calls each time); a failed
 step does not stop the next, and the exit code is 1 when any failed. Exit
 codes decide PASS and FAIL; text is only quoted.
 
@@ -279,7 +279,7 @@ misses a `\`. Paste `windows-pass.txt` back.
 
 Which line answers each item of part 10:
 
-- `npx demoman setup`, and each agent lists Demoman: `PASS setup`, then `PASS claude mcp list` and `PASS codex mcp list` (`SKIP … not found` when the CLI is absent; a FAIL quotes the line it printed, and a bare-`npx` failure in the plugin is the planned stop). Cursor and OpenCode are read, not started: `agent entry: …` prints whether `ComSpec` is in the entry and whether `PATH` holds a Git `bin` folder. Recording one take in each of the four agents is by hand.
+- `npx demoman setup`, and each agent lists Demoman: `PASS setup`, then `PASS claude mcp list` and `PASS codex mcp list` (`SKIP … not found` when the CLI is absent; a FAIL quotes the line it printed). `codex mcp list` prints the config and starts nothing, so under it `CHECK by hand:` asks for `/mcp` in Codex; a bare-`npx` failure there or in Claude Code's list is the planned stop. Cursor and OpenCode are read, not started: `agent entry: …` prints whether `ComSpec` is in the entry and whether `PATH` holds a Git `bin` folder. Recording one take in each of the four agents is by hand.
 - `signin`: by hand (it opens a window).
 - An agent records and exports an app, the MP4 in Downloads: `PASS snapshot`, `PASS run`, `PASS export`, and `PASS the MP4 is in Downloads` with the line `Downloads resolved to:` (a policy-moved Downloads shows there).
 - The Studio opens, edits, reveals: `PASS studio, reveal, stop`, then by eye the line `CHECK by eye: Explorer opened with <file> selected, and no console window flashed`. Editing is by hand.
