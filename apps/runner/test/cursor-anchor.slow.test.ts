@@ -259,32 +259,40 @@ function boxCentre(frame: Grey, g: number, near: Vec | null) {
   };
 }
 
-/** Dark pixels that are not the pointer's may be this share of its own
- *  ink at most: more is a second dark thing in the frame, and the finder
- *  would be reading the larger of the two by luck. */
+/** Dark pixels in shapes that are not the pointer's may be this share of
+ *  its own ink at most: more is a second dark thing in the frame, and the
+ *  finder would be reading the larger of the two by luck. */
 const STRAY_INK_MAX = 0.1;
 
 /**
  * The pointer's ink: the largest connected group of pixels darker than
- * `INK_MAX`. Connected, because on Linux the frame's rounded corners carry
- * a few single dark pixels (11 in a 2560 px frame, measured on the CI
- * film of 2026-12-21), and read with them the arrow's tip was a frame
- * corner and a fingertip's ring the whole frame.
+ * `INK_MAX` that is a shape, more than 2 px both ways. On Linux the frame
+ * the recording sits in is drawn with dark pixels of its own, none of them
+ * a shape (measured on the CI films of 2026-12-21, at 2560 px wide): single
+ * pixels along its rounded corners (11 at full frame), and under a zoom a
+ * line 1 px high along its top edge (2372 px long). Read with them, the
+ * arrow's tip was a frame corner and a fingertip's ring the whole frame.
  */
 function inkOf(frame: Grey): Vec[] {
   const { width } = frame;
   const dark = new Set<number>();
   for (let i = 0; i < frame.grey.length; i++)
     if ((frame.grey[i] as number) < INK_MAX) dark.add(i);
-  const total = dark.size;
   let largest: number[] = [];
+  let shaped = 0;
   while (dark.size > 0) {
     const [start] = dark as unknown as [number];
     dark.delete(start);
     const group = [start];
+    let [x0, x1, y0, y1] = [width, -1, frame.height, -1];
     for (let at = 0; at < group.length; at++) {
       const i = group[at] as number;
       const x = i % width;
+      const y = Math.floor(i / width);
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
       for (const dy of [-width, 0, width]) {
         for (const dx of [-1, 0, 1]) {
           if (x + dx < 0 || x + dx >= width) continue;
@@ -293,12 +301,15 @@ function inkOf(frame: Grey): Vec[] {
         }
       }
     }
+    // A speck or a hairline is the frame's, never a pointer's.
+    if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+    shaped += group.length;
     if (group.length > largest.length) largest = group;
   }
-  // The claim above, asserted: what was left out is a few stray pixels.
-  if (total - largest.length > STRAY_INK_MAX * largest.length) {
+  // The claim above, asserted: no other dark shape stands in the frame.
+  if (shaped - largest.length > STRAY_INK_MAX * largest.length) {
     throw new Error(
-      `the frame has ${total} dark pixels and the largest group only ${largest.length}: more than the pointer is dark`,
+      `the frame's dark shapes hold ${shaped} pixels and the largest only ${largest.length}: more than the pointer is dark`,
     );
   }
   return largest.map((i) => ({ x: i % width, y: Math.floor(i / width) }));
