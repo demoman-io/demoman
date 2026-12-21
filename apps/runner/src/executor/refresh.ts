@@ -1318,6 +1318,11 @@ async function deliverOne(
     notes.push(note);
     deps.log(`refresh: "${kept.name}": ${note}`);
   }
+  // A replaced video whose camera rules differ from the committed one's, or
+  // whose committed rules could not be read, as its run report says it. A
+  // camera change alone never replaces a video: only changed screens do.
+  const rules = report.cameraRulesChanged?.sentence ?? report.cameraRulesUnread;
+  if (same !== true && rules !== undefined) notes.push(rules);
   const outcome =
     same === null
       ? predates

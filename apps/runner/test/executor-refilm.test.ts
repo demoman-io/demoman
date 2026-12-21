@@ -45,6 +45,7 @@ let home: string;
 let executor: LocalExecutor;
 let firstTake: string;
 let videoId: string;
+let url: string;
 
 const runOf = async (args: Record<string, unknown>) => {
   const out = await executor.request("run", args);
@@ -82,7 +83,7 @@ beforeAll(async () => {
     res.end(APP);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   home = await mkdtemp(join(tmpdir(), "demoman-refilm-"));
   executor = createLocalExecutor({
     wallpapersDir: WALLPAPERS_DIR,
@@ -211,5 +212,67 @@ describe("re-filming a take whose typed text was edited", () => {
       ).toEqual([700, 1200]);
     },
     RUN_MS + 3 * EXPORT_MS,
+  );
+});
+
+// Spec 2026-12 camera zones §B7: the first new video of a flow whose last
+// one was made by older camera rules says so in its run report, read
+// through the band's one reader (`flowTakeOf`). Red if the executor stops
+// handing the run report the flow's earlier take.
+describe("re-recording a flow whose last video used older camera rules", () => {
+  it(
+    "says the camera changed once, and not on the next re-record",
+    async () => {
+      const library = createLibrary(home);
+      const first = await runOf({
+        callId: "rules-first",
+        video: { new: "Camera rules" },
+        script: {
+          scriptVersion: 1,
+          name: "Camera rules",
+          target: url,
+          viewport: { width: 1280, height: 800 },
+          steps: [
+            { do: "waitForLoad" },
+            { do: "click", on: { stableId: "red" } },
+          ],
+        },
+      });
+      const take = first.provenance.takeId;
+      if (first.outcome !== "complete" || take === null)
+        throw new Error(JSON.stringify(first));
+      // Premise: a flow's first video says nothing, and this build stamps
+      // its takes zones.
+      expect(first.cameraRules).toBe("zones");
+      expect(first.cameraRulesChanged).toBeUndefined();
+      expect(first.cameraRulesUnread).toBeUndefined();
+      const flow = first.videoVersion?.id;
+      if (flow === undefined) throw new Error(JSON.stringify(first));
+      // The flow's video as an older Demoman made it: stamped beats.
+      const scene = await library.getScene(take);
+      if (scene === null) throw new Error("the first take is gone");
+      await library.putScene({ ...scene, cameraRules: "beats" });
+
+      const second = await runOf({
+        callId: "rules-second",
+        video: { id: flow },
+      });
+      expect(second.outcome, JSON.stringify(second.stopped)).toBe("complete");
+      expect(second.rerecord?.from).toBe(take);
+      expect(second.cameraRulesChanged).toEqual({
+        from: "beats",
+        to: "zones",
+        sentence:
+          "This video frames the camera by where each step is on screen. Earlier videos of this flow decided it by the time between clicks, and still look as they did.",
+      });
+
+      const third = await runOf({ callId: "rules-third", video: { id: flow } });
+      expect(third.outcome, JSON.stringify(third.stopped)).toBe("complete");
+      // Premise: built from the second, the zones one.
+      expect(third.rerecord?.from).toBe(second.provenance.takeId);
+      expect(third.cameraRulesChanged).toBeUndefined();
+      expect(third.cameraRulesUnread).toBeUndefined();
+    },
+    3 * RUN_MS,
   );
 });

@@ -144,6 +144,9 @@ let servedRegion: Record<string, unknown> | undefined;
 let noStoredReport: boolean;
 /** Every line refresh logged. */
 let logged: string[];
+/** What the fake run's answer says of the camera's rules against the
+ *  flow's earlier video (`cameraRulesChanged`, `cameraRulesUnread`). */
+let servedCamera: Record<string, unknown>;
 
 beforeEach(async () => {
   repo = await mkdtemp(join(tmpdir(), "demoman-receipt-"));
@@ -179,6 +182,7 @@ beforeEach(async () => {
   servedRegion = undefined;
   noStoredReport = false;
   logged = [];
+  servedCamera = {};
 });
 afterEach(() => rm(repo, { recursive: true, force: true }));
 
@@ -231,6 +235,7 @@ const deps = (): RefreshDeps => ({
               ...(typeof args.pinnedNow === "string" && !dropPin
                 ? { pinnedNow: args.pinnedNow }
                 : {}),
+              ...servedCamera,
             },
           };
         }
@@ -1271,6 +1276,49 @@ describe("pinned dates", () => {
       logged.some((l) => l.includes(NAME) && l.includes("Dec 4, 2026")),
       said,
     ).toBe(true);
+  });
+
+  // Spec 2026-12 camera zones §B7: a refresh opens a pull request only when
+  // the picture changed, and when the replaced video's camera rules differ
+  // from the committed one's, its body says so beside the changed steps.
+  // Red if refresh drops the run report's sentence from the video's notes.
+  describe("a replaced video under other camera rules", () => {
+    const CHANGED =
+      "This video frames the camera by where each step is on screen. Earlier videos of this flow decided it by the time between clicks, and still look as they did.";
+    const UNREAD =
+      "This video frames the camera by where each step is on screen. The flow's earlier video could not be read to say whether it did too (x keeps no record); if it did not, this one looks different, and the earlier one still looks as it did.";
+
+    it("says the camera changed in the pull request's notes", async () => {
+      await writeWithScreens();
+      same = false;
+      servedCamera = {
+        cameraRulesChanged: { from: "beats", to: "zones", sentence: CHANGED },
+      };
+      const v = await one();
+      const said = JSON.stringify(v);
+      expect(v.outcome, said).toBe("changed");
+      expect(v.notes, said).toContain(CHANGED);
+    });
+
+    it("says an earlier video whose rules could not be read, as itself", async () => {
+      await writeWithScreens();
+      same = false;
+      servedCamera = { cameraRulesUnread: UNREAD };
+      const v = await one();
+      expect(v.outcome, JSON.stringify(v)).toBe("changed");
+      expect(v.notes, JSON.stringify(v)).toContain(UNREAD);
+    });
+
+    it("says nothing when the picture is the same: no video was replaced", async () => {
+      await writeWithScreens();
+      same = true;
+      servedCamera = {
+        cameraRulesChanged: { from: "beats", to: "zones", sentence: CHANGED },
+      };
+      const v = await one();
+      expect(v.outcome, JSON.stringify(v)).toBe("unchanged");
+      expect(v.notes.join(" ")).not.toContain("frames the camera");
+    });
   });
 
   it("no note when the page showed no dates", async () => {

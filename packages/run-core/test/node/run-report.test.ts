@@ -2079,6 +2079,66 @@ describe("RunReport opening, trim and zoom notes", () => {
     expect(report.cameraRules).toBe("beats");
   });
 
+  // Spec 2026-12 camera zones §B7: the first new video of a flow whose last
+  // one was made by older rules says so. Red if `buildRunReport` stops
+  // comparing the flow's earlier take with the new stamp.
+  describe("a flow's earlier video under other camera rules", () => {
+    const zones = () => {
+      const built = opening({});
+      if (!("walk" in built) || built.scene === null)
+        throw new Error("walked, with a scene");
+      return {
+        ...built,
+        scene: { ...built.scene, cameraRules: "zones" as const },
+      };
+    };
+    const earlier = (cameraRules: "clock" | "beats" | "zones") => ({
+      cameraRules,
+      sameScript: true,
+      zooms: new Map(),
+    });
+
+    it("a zones video after a beats one says the camera changed, and how", () => {
+      const report = buildRunReport({ ...zones(), earlier: earlier("beats") });
+      expect(report.cameraRulesChanged).toEqual({
+        from: "beats",
+        to: "zones",
+        sentence:
+          "This video frames the camera by where each step is on screen. Earlier videos of this flow decided it by the time between clicks, and still look as they did.",
+      });
+      expect(report.cameraRulesUnread).toBeUndefined();
+    });
+
+    it("a second zones video, and a flow's first, say nothing", () => {
+      const again = buildRunReport({ ...zones(), earlier: earlier("zones") });
+      expect(again.cameraRulesChanged).toBeUndefined();
+      expect(again.cameraRulesUnread).toBeUndefined();
+      const first = buildRunReport({ ...zones(), earlier: { none: true } });
+      expect(first.cameraRulesChanged).toBeUndefined();
+      expect(first.cameraRulesUnread).toBeUndefined();
+      // Two older rules decide alike: the camera did not change its way.
+      const older = buildRunReport({
+        ...zones(),
+        scene: { ...zones().scene, cameraRules: "beats" },
+        earlier: earlier("clock"),
+      });
+      expect(older.cameraRulesChanged).toBeUndefined();
+    });
+
+    // CLAUDE.md "Report before you forgive": an earlier take that cannot be
+    // read is said as itself, never as the same rules.
+    it("an earlier video that cannot be read says so, with why", () => {
+      const report = buildRunReport({
+        ...zones(),
+        earlier: { unread: "video t-1 is missing" },
+      });
+      expect(report.cameraRulesChanged).toBeUndefined();
+      expect(report.cameraRulesUnread).toBe(
+        "This video frames the camera by where each step is on screen. The flow's earlier video could not be read to say whether it did too (video t-1 is missing); if it did not, this one looks different, and the earlier one still looks as it did.",
+      );
+    });
+  });
+
   it("a start trim whose step never ran says so", () => {
     const report = buildRunReport(
       opening({

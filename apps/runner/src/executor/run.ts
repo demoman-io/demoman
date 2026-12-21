@@ -728,6 +728,8 @@ export async function runScript(
     script,
     ...(detail === undefined ? {} : { detail }),
     size,
+    // The same read the band used, so the two never disagree on it.
+    ...(deps.earlierTake === undefined ? {} : { earlier: deps.earlierTake }),
   });
   times.mark("store");
   // After the take is whole (scene, frames muxed): the film as it exports.

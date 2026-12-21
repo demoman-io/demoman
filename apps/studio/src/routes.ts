@@ -522,6 +522,26 @@ export function createRoutes(o: {
     return null;
   }
 
+  /** What the video's run report said of its camera rules against its
+   *  flow's earlier video (`cameraRulesChanged`, `cameraRulesUnread`), as
+   *  the take's note; null when it said nothing, or there is no report (a
+   *  video recorded before reports). A report that will not read is said. */
+  async function cameraRulesNoteOf(takeId: string): Promise<string | null> {
+    const report = await library
+      .getJson(takeId, "report.json")
+      .catch((e: unknown) => ({ unreadable: messageOf(e) }));
+    if ("missing" in report) return null;
+    if ("unreadable" in report)
+      return `Whether this video's camera rules differ from its flow's earlier video's could not be read: ${report.unreadable}`;
+    const value = report.value as {
+      cameraRulesChanged?: { sentence?: unknown };
+      cameraRulesUnread?: unknown;
+    } | null;
+    const said =
+      value?.cameraRulesChanged?.sentence ?? value?.cameraRulesUnread;
+    return typeof said === "string" ? said : null;
+  }
+
   /** Every video and which take is which version of which; a video that
    *  will not read is a row saying so, never a missing card. */
   async function videoListing(
@@ -712,7 +732,14 @@ export function createRoutes(o: {
       const recorded = sceneWriters.get(id);
       const writtenBy =
         recorded?.revision === read.revision ? recorded.writer : null;
-      const answer: SceneAnswer = { ...read, videoId, videoError, writtenBy };
+      const camera = await cameraRulesNoteOf(id);
+      const answer: SceneAnswer = {
+        ...read,
+        notes: camera === null ? read.notes : [...read.notes, camera],
+        videoId,
+        videoError,
+        writtenBy,
+      };
       return json(200, answer);
     },
 

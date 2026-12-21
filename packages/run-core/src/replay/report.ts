@@ -34,6 +34,7 @@ import { zoomSkippedNote } from "../auto-zoom.js";
 import type { RunLook } from "../brand-kit.js";
 import type { RecordingFrameRate } from "../recording-frame-rate.js";
 import type { RefilmInfo } from "../refilm/merge.js";
+import type { EarlierTake } from "../room.js";
 import type { EndPage } from "../snapshot-walk.js";
 import { scrubUrl } from "../url.js";
 import type { RecordingReport } from "./fidelity.js";
@@ -517,6 +518,18 @@ export interface RunReport {
   /** Which rules made the take's zoom records (`SceneDocument.cameraRules`).
    *  Absent when there is no take. */
   cameraRules?: "clock" | "beats" | "zones";
+  /** The flow's earlier video was made by other camera rules than this
+   *  one (`EarlierTake`), so its camera can differ: both rules and the
+   *  sentence that says so (spec 2026-12 camera zones §B7). Absent for a
+   *  flow's first video, and when the rules agree. */
+  cameraRulesChanged?: {
+    from: "clock" | "beats" | "zones";
+    to: "clock" | "beats" | "zones";
+    sentence: string;
+  };
+  /** The flow's earlier video could not be read to say which rules made
+   *  its camera, in a sentence with why: never read as the same rules. */
+  cameraRulesUnread?: string;
 }
 
 /**
@@ -636,6 +649,9 @@ export type BuildArgs =
        *  Absent on the older sampled re-shoot, which has none:
        *  no opening is claimed. A re-record has one. */
       script?: DemoScript;
+      /** The flow's earlier video as its camera recorded it (`flowTakeOf`),
+       *  for `cameraRulesChanged`. Absent: a run into no flow. */
+      earlier?: EarlierTake;
     });
 
 /** What a hidden step's `intent.text` reads instead of the value. */
@@ -1318,6 +1334,45 @@ export function buildRunReport(args: BuildArgs): RunReport {
     ...(args.scene?.cameraRules === undefined
       ? {}
       : { cameraRules: args.scene.cameraRules }),
+    ...cameraRulesChangedOf(args.earlier, args.scene?.cameraRules),
+  };
+}
+
+/** How each rule decides the camera, as `cameraRulesChangedOf` says it. */
+const FRAMES = {
+  zones: "frames the camera by where each step is on screen",
+  older: "decides the camera by the time between clicks",
+};
+const FRAMED = {
+  zones: "framed it by where each step is on screen",
+  older: "decided it by the time between clicks",
+};
+
+/**
+ * Whether this video's camera rules differ from the flow's earlier video's
+ * (spec 2026-12 camera zones §B7, "Copy"), or that those could not be read.
+ * Only a change to or from `zones` is said: the clock and the beats decide
+ * pan or return by the same rule.
+ */
+function cameraRulesChangedOf(
+  earlier: EarlierTake | undefined,
+  to: SceneDocument["cameraRules"],
+): Pick<RunReport, "cameraRulesChanged" | "cameraRulesUnread"> {
+  if (earlier === undefined || to === undefined || "none" in earlier) return {};
+  const way = (r: "clock" | "beats" | "zones") =>
+    r === "zones" ? "zones" : "older";
+  if ("unread" in earlier)
+    return {
+      cameraRulesUnread: `This video ${FRAMES[way(to)]}. The flow's earlier video could not be read to say whether it did too (${earlier.unread}); if it did not, this one looks different, and the earlier one still looks as it did.`,
+    };
+  const from = earlier.cameraRules;
+  if (way(from) === way(to)) return {};
+  return {
+    cameraRulesChanged: {
+      from,
+      to,
+      sentence: `This video ${FRAMES[way(to)]}. Earlier videos of this flow ${FRAMED[way(from)]}, and still look as they did.`,
+    },
   };
 }
 

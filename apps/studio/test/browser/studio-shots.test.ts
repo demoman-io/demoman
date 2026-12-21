@@ -6153,6 +6153,279 @@ describe("the Studio's screenshot set", () => {
     LANE_MS,
   );
 
+  // Spec 2026-12 camera zones §B7 and B8.7: a video whose flow's earlier one
+  // used older camera rules says so in its notes, and a zoom the camera holds
+  // for says "holds" in the Zoom lane and its inspector. The control is a
+  // take with neither: no report, and its second zoom a pan. Shot at
+  // 1440x900 and stacked at 900x800, dark, each asserted on its paint: the
+  // note and the inspector's line painted, on screen and clear of `#stage`
+  // and the timeline (`#dock`); the lane's label painted in its own block
+  // and clear of `#stage`.
+  it.runIf(process.platform === "darwin")(
+    "shoots a video's camera rules note and a zoom that holds, beside a take with neither, each asserted on its paint",
+    async () => {
+      const home = await mkdtemp(join(tmpdir(), "studio-shots-rules-"));
+      homes.push(home);
+      await seedHome(home);
+      await mkdir(SHOTS, { recursive: true });
+      const library = createLibrary(home);
+      const [subject, control] = PLAIN as [PlainTake, PlainTake];
+      const SENTENCE =
+        "This video frames the camera by where each step is on screen. Earlier videos of this flow decided it by the time between clicks, and still look as they did.";
+      const HOLDS =
+        "The camera stays on the shot of the zoom before this one, so the video shows that zoom's level, not this one's.";
+      /** Two zones zooms with final records on the take's first two steps,
+       *  the second recorded `second`. */
+      const stamp = async (id: string, second: "hold" | "pan") => {
+        const scene = await library.getScene(id);
+        if (scene === null) throw new Error(`${id} was not seeded`);
+        const steps = scene.actions.filter((a) => a.anchorId !== null);
+        expect(
+          steps.length,
+          `${id}: premise: two steps with something on screen`,
+        ).toBeGreaterThanOrEqual(2);
+        await library.putScene({
+          ...scene,
+          cameraRules: "zones",
+          arrivesFinal: true,
+          camera: steps.slice(0, 2).map((a, i) => ({
+            id: `cam-${i + 1}`,
+            kind: "zoom" as const,
+            anchorId: a.anchorId as string,
+            marker: { actionId: a.id, offsetMs: 0 },
+            scale: 1.8,
+            ...(i === 0 ? {} : { arrives: second }),
+          })),
+        });
+      };
+      await stamp(subject.id, "hold");
+      await stamp(control.id, "pan");
+      await library.putJson(subject.id, "report.json", {
+        cameraRules: "zones",
+        cameraRulesChanged: { from: "beats", to: "zones", sentence: SENTENCE },
+      });
+
+      const studio = await startStudio(home, join(home, "out"));
+      running = studio;
+      const opened = await api(studio, "/api/window", {
+        method: "POST",
+        body: {},
+      });
+      expect(opened.status, `${opened.text}\n${studio.logs.join("\n")}`).toBe(
+        200,
+      );
+      const context = studio.context();
+      const page = context.pages()[0] as Page;
+      const console_ = watchConsole(page);
+
+      /** What the editor paints of the note, the lane's labels and the
+       *  inspector's hold line: each one's words, whether the point at its
+       *  centre lands on it, whether it is on screen, and whether it
+       *  overlaps `#stage` or `#dock` by its box or at its inset corners.
+       *  A rect alone is not the paint (CLAUDE.md). */
+      const shown = () =>
+        page.evaluate((sentence) => {
+          const stage = document.getElementById("stage");
+          const dock = document.getElementById("dock");
+          if (stage === null || dock === null) return null;
+          const overlaps = (a: DOMRect, b: DOMRect) =>
+            a.left < b.right &&
+            b.left < a.right &&
+            a.top < b.bottom &&
+            b.top < a.bottom;
+          const paint = (e: Element) => {
+            const r = e.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              r.left + r.width / 2,
+              r.top + r.height / 2,
+            );
+            const corners = [
+              [r.left + 1, r.top + 1],
+              [r.right - 1, r.top + 1],
+              [r.left + 1, r.bottom - 1],
+              [r.right - 1, r.bottom - 1],
+            ].map(([x, y]) => {
+              const at = document.elementFromPoint(x as number, y as number);
+              return at === null
+                ? "nothing"
+                : stage.contains(at)
+                  ? "stage"
+                  : dock.contains(at)
+                    ? "dock"
+                    : "other";
+            });
+            return {
+              text: e.textContent,
+              painted: hit !== null && e.contains(hit),
+              onScreen:
+                r.top >= 0 &&
+                r.left >= 0 &&
+                r.bottom <= innerHeight &&
+                r.right <= innerWidth &&
+                r.height > 8,
+              overlapsStage: overlaps(r, stage.getBoundingClientRect()),
+              overlapsDock: overlaps(r, dock.getBoundingClientRect()),
+              corners,
+              clipped:
+                (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth,
+            };
+          };
+          const note = [
+            ...document.querySelectorAll("[data-take-notice]"),
+          ].find((n) => n.textContent === sentence);
+          const labels = [
+            ...document.querySelectorAll('[data-track="zoom"] [data-segment]'),
+          ]
+            .sort(
+              (a, b) =>
+                a.getBoundingClientRect().left - b.getBoundingClientRect().left,
+            )
+            .map((seg) => {
+              const label = seg.querySelector(".seg-label");
+              return label === null
+                ? null
+                : { ...paint(label), inItsBlock: seg.contains(label) };
+            });
+          const holds = document.querySelector("[data-zoom-holds]");
+          return {
+            note: note === undefined ? null : paint(note),
+            labels,
+            holds: holds === null ? null : paint(holds),
+          };
+        }, SENTENCE);
+      type Shown = NonNullable<Awaited<ReturnType<typeof shown>>>;
+      /** Opens `id`'s editor, waits for both zooms in the lane, and selects
+       *  the second by a real pointer. */
+      const open = async (id: string, at: string): Promise<Shown> => {
+        await page.goto(`${studio.origin}/editor.html?scene=${id}`);
+        await page.waitForFunction(
+          () =>
+            document.querySelectorAll('[data-track="zoom"] [data-segment]')
+              .length === 2,
+          undefined,
+          { timeout: PAINT_MS },
+        );
+        await settle(page, at);
+        const second = page.locator(
+          '[data-track="zoom"] [data-segment="cam-2"]',
+        );
+        await second.click();
+        await page.locator("[data-zoom-panel]").waitFor({ timeout: PAINT_MS });
+        const got = await shown();
+        if (got === null) throw new Error(`${at}: no #stage or #dock`);
+        return got;
+      };
+      /** Painted, whole, on screen, clear of the stage and the timeline by
+       *  its box, and nothing of either painted over its corners. */
+      const PAINTED = {
+        painted: true,
+        onScreen: true,
+        clipped: false,
+        overlapsStage: false,
+        overlapsDock: false,
+        corners: ["other", "other", "other", "other"],
+      };
+
+      for (const theme of THEMES) {
+        for (const size of [
+          { width: 1440, height: 900 },
+          { width: 900, height: 800 },
+        ]) {
+          const at = `camera rules ${size.width}x${size.height} ${theme}`;
+          await sizeWindow(context, page, size.width, size.height);
+          let got = await open(subject.id, at);
+          // The inspector sits under the dock when stacked: scrolled to.
+          const scrollTo = (sel: string) =>
+            page.evaluate(
+              (q) =>
+                document
+                  .querySelector(q)
+                  ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+              sel,
+            );
+          await scrollTo("[data-zoom-holds]");
+          const holds = (await shown())?.holds ?? null;
+          await page.screenshot({
+            path: join(
+              SHOTS,
+              `editor-zoom-holds-${size.width}x${size.height}-${theme}.png`,
+            ),
+          });
+          // The notes are a popover off the header's button: opened by a
+          // real pointer, as an author opens them.
+          await page.locator("#notes-open").click();
+          await page.locator("#notes").waitFor({ timeout: PAINT_MS });
+          got = (await shown()) ?? got;
+          const said = `${at}: ${JSON.stringify({ ...got, holds })}`;
+          // The notes are a popover drawn above the page (`#notes`), so its
+          // box may cross the stage's: clear means nothing of the stage or
+          // the timeline paints over it, at its centre or its corners.
+          expect(got.note, `${said} (the note)`).toEqual({
+            text: SENTENCE,
+            ...PAINTED,
+            overlapsStage: expect.any(Boolean),
+          });
+          expect(holds, `${said} (the inspector)`).toEqual({
+            text: HOLDS,
+            ...PAINTED,
+          });
+          // The lane's label is in the timeline by design: painted in its
+          // own block, whole, and clear of the stage.
+          expect(
+            got.labels.map(
+              (l) =>
+                l && [
+                  l.text,
+                  l.painted,
+                  l.inItsBlock,
+                  l.overlapsStage,
+                  l.clipped,
+                ],
+            ),
+            `${said} (the lane)`,
+          ).toEqual([
+            ["1.8x", true, true, false, false],
+            ["holds", true, true, false, false],
+          ]);
+          await page.screenshot({
+            path: join(
+              SHOTS,
+              `editor-camera-rules-${size.width}x${size.height}-${theme}.png`,
+            ),
+          });
+
+          // The control: no report and a pan, so no note, no "holds" and no
+          // hold line, with the lane and the zoom panel drawn as above. Its
+          // notes, when it has any, opened as above.
+          const c0 = await open(control.id, `${at} control`);
+          const notesOpen = page.locator("#notes-open");
+          if (await notesOpen.isVisible()) await notesOpen.click();
+          const c = (await shown()) ?? c0;
+          const csaid = `${at} control: ${JSON.stringify(c)}`;
+          expect(c.note, csaid).toBeNull();
+          expect(c.holds, csaid).toBeNull();
+          expect(
+            c.labels.map((l) => l && [l.text, l.painted, l.inItsBlock]),
+            csaid,
+          ).toEqual([
+            ["1.8x", true, true],
+            ["1.8x", true, true],
+          ]);
+          await page.screenshot({
+            path: join(
+              SHOTS,
+              `editor-camera-rules-control-${size.width}x${size.height}-${theme}.png`,
+            ),
+          });
+        }
+      }
+      expect(console_.faults(), console_.lines.join("\n")).toEqual([]);
+      running = null;
+      expect(await studio.stop(), studio.logs.join("\n")).toBe(0);
+    },
+    LANE_MS,
+  );
+
   // A phone, emulated as Playwright makes one (CDP overrides on
   // the app window until then): a context of its own, 390x844 at 3x,
   // mobile, touch, and a dark system, on the Studio's cookie. Not a resized

@@ -390,6 +390,37 @@ describe("takes and scenes", () => {
     expect((r.json() as { detail: string }).detail).toContain('"other"');
   });
 
+  // Spec 2026-12 camera zones §B7: the video whose flow's earlier one used
+  // other camera rules says so in the Studio's notes, as its run report
+  // said it. Red if sceneGet stops reading the report's sentence.
+  it("opening a video whose run report says the camera rules changed carries that sentence in its notes", async () => {
+    const notesOf = async () =>
+      (
+        (await h
+          .call(pathFor("sceneGet", { id: takeId }))
+          .then((r) => r.json())) as { notes: string[] }
+      ).notes;
+    // Premise: the seeded take has no report, and opens with no note.
+    expect(await notesOf()).toEqual([]);
+    const sentence =
+      "This video frames the camera by where each step is on screen. Earlier videos of this flow decided it by the time between clicks, and still look as they did.";
+    const library = createLibrary(home);
+    await library.putJson(takeId, "report.json", {
+      cameraRulesChanged: { from: "beats", to: "zones", sentence },
+    });
+    expect(await notesOf()).toEqual([sentence]);
+    const unread = "This video frames the camera … (why); …";
+    await library.putJson(takeId, "report.json", { cameraRulesUnread: unread });
+    expect(await notesOf()).toEqual([unread]);
+    // A report that will not read is said as itself, never as no change.
+    await writeFile(join(home, "takes", takeId, "report.json"), "{ trunc");
+    const said = await notesOf();
+    expect(said, JSON.stringify(said)).toHaveLength(1);
+    expect(said[0]).toMatch(
+      /^Whether this video's camera rules differ from its flow's earlier video's could not be read: .*report\.json is not JSON/,
+    );
+  });
+
   // Red: drop the unknown-field check from putSceneIf — the save answers 200
   // and the fields a newer Demoman wrote are gone from disk, unsaid.
   it("a take a newer Demoman wrote keeps its fields: opening it names them, and a save is refused naming them", async () => {
