@@ -257,13 +257,49 @@ function boxCentre(frame: Grey, g: number, near: Vec | null) {
   };
 }
 
-/** The pointer's ink: every pixel darker than `INK_MAX`. */
+/** Dark pixels that are not the pointer's may be this share of its own
+ *  ink at most: more is a second dark thing in the frame, and the finder
+ *  would be reading the larger of the two by luck. */
+const STRAY_INK_MAX = 0.1;
+
+/**
+ * The pointer's ink: the largest connected group of pixels darker than
+ * `INK_MAX`. Connected, because on Linux the frame's rounded corners carry
+ * a few single dark pixels (11 in a 2560 px frame, measured on the CI
+ * film of 2026-12-21), and read with them the arrow's tip was a frame
+ * corner and a fingertip's ring the whole frame.
+ */
 function inkOf(frame: Grey): Vec[] {
-  const out: Vec[] = [];
+  const { width } = frame;
+  const dark = new Set<number>();
   for (let i = 0; i < frame.grey.length; i++)
-    if ((frame.grey[i] as number) < INK_MAX)
-      out.push({ x: i % frame.width, y: Math.floor(i / frame.width) });
-  return out;
+    if ((frame.grey[i] as number) < INK_MAX) dark.add(i);
+  const total = dark.size;
+  let largest: number[] = [];
+  while (dark.size > 0) {
+    const [start] = dark as unknown as [number];
+    dark.delete(start);
+    const group = [start];
+    for (let at = 0; at < group.length; at++) {
+      const i = group[at] as number;
+      const x = i % width;
+      for (const dy of [-width, 0, width]) {
+        for (const dx of [-1, 0, 1]) {
+          if (x + dx < 0 || x + dx >= width) continue;
+          const n = i + dy + dx;
+          if (dark.delete(n)) group.push(n);
+        }
+      }
+    }
+    if (group.length > largest.length) largest = group;
+  }
+  // The claim above, asserted: what was left out is a few stray pixels.
+  if (total - largest.length > STRAY_INK_MAX * largest.length) {
+    throw new Error(
+      `the frame has ${total} dark pixels and the largest group only ${largest.length}: more than the pointer is dark`,
+    );
+  }
+  return largest.map((i) => ({ x: i % width, y: Math.floor(i / width) }));
 }
 
 /** The arrow's tip: its top-left ink, the pixel nearest the top-left

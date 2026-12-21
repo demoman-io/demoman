@@ -59,6 +59,10 @@ import {
 // export with its read about 25 s.
 const RUN_MS = 180_000;
 const EXPORT_MS = 300_000;
+// The first case exports and reads two takes. On the Linux runner that took
+// 180.8 s and then 153 to 167 s (2026-12-21), 334 s against 300: its first
+// attempt timed out and only the retry, with the first export done, passed.
+const TWO_EXPORTS_MS = 600_000;
 /** How far a still camera's painted feature wanders between frames, in
  *  pixels of the 640-wide read: picture-checks.slow.test.ts's bound for the
  *  cursor at rest (1-3 px on ubuntu-latest). */
@@ -583,7 +587,7 @@ describe("the zones camera, on the picture", () => {
         controlSaid(),
       ).toBeGreaterThan(40);
     },
-    EXPORT_MS,
+    TWO_EXPORTS_MS,
   );
 
   // Spec §B8 test 2. Red when the walk decides in the landscape window
