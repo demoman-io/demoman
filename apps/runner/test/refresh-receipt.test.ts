@@ -1309,6 +1309,21 @@ describe("pinned dates", () => {
       expect(v.notes, JSON.stringify(v)).toContain(UNREAD);
     });
 
+    // The first refresh of a flow has no receipt, so its run report cannot
+    // read an earlier video. Red if that is said of a video delivered as
+    // new: there is no earlier one in the repo for it to differ from.
+    it("says nothing of a video with nothing to compare against", async () => {
+      await writeV2(recipe(), null);
+      servedCamera = { cameraRulesUnread: UNREAD };
+      const v = await one();
+      const said = JSON.stringify(v);
+      // Premise: nothing was compared, and the notes say why.
+      expect(v.outcome, said).not.toBe("changed");
+      expect(v.outcome, said).not.toBe("unchanged");
+      expect(v.notes.join(" "), said).toMatch(/is missing/);
+      expect(v.notes.join(" "), said).not.toContain("frames the camera");
+    });
+
     it("says nothing when the picture is the same: no video was replaced", async () => {
       await writeWithScreens();
       same = true;

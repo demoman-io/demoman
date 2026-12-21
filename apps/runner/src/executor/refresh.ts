@@ -1321,8 +1321,11 @@ async function deliverOne(
   // A replaced video whose camera rules differ from the committed one's, or
   // whose committed rules could not be read, as its run report says it. A
   // camera change alone never replaces a video: only changed screens do.
+  // Not a video with nothing to compare against (`same` null: no receipt,
+  // so delivered as new): its notes already say why, and there is no
+  // earlier video in the repo for this one to differ from.
   const rules = report.cameraRulesChanged?.sentence ?? report.cameraRulesUnread;
-  if (same !== true && rules !== undefined) notes.push(rules);
+  if (same === false && rules !== undefined) notes.push(rules);
   const outcome =
     same === null
       ? predates
