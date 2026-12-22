@@ -2063,6 +2063,36 @@ describe("demoman-mcp's tools", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // Red if either stops forwarding `flow`: the targets listed would be a new
+  // flow's page, not the one the named flow's run lays out.
+  it("forwards the flow snapshot and probe name, and refuses what is no flow's id", async () => {
+    const { client, calls } = await connect({
+      snapshot: async () => ({ ok: true, value: { targets: [] } }),
+      probe: async () => ({ ok: true, value: { targets: [] } }),
+    });
+    const id = "0b8f2c1e-5d3a-4c7b-9e6f-1a2b3c4d5e6f";
+    await client.callTool({
+      name: "snapshot",
+      arguments: { url: "http://a/", flow: { id } },
+    });
+    await client.callTool({
+      name: "probe",
+      arguments: { script: { name: "x" }, flow: { id } },
+    });
+    expect(
+      calls.map((c) => [c.op, (c.args as { flow?: unknown }).flow]),
+    ).toEqual([
+      ["snapshot", id],
+      ["probe", id],
+    ]);
+    const bad = await client.callTool({
+      name: "snapshot",
+      arguments: { url: "http://a/", flow: { id: "scene-1-abc" } },
+    });
+    expect(bad.isError).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
   // Red if snapshot drops `contains`, sends it when absent, or turns the
   // page's refusal into content an agent would read as a snapshot.
   it("forwards snapshot's url and contains, and keeps a refusal's reason", async () => {

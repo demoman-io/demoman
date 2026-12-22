@@ -121,6 +121,28 @@ describe("a flow's later runs read its size", () => {
     });
     expect(await capturedWidth(again)).toBe(1280);
 
+    // What the agent copies targets from is that run's page, not a new
+    // flow's. Red when snapshot or probe stops reading `flow`.
+    const flow = first.videoVersion?.id;
+    const seen = { width: 1280, height: 800, from: "flow", error: null };
+    const sizeOf = async (op: "snapshot" | "probe", args: object) => {
+      const out = await large.request(op, { ...args });
+      if (!out.ok) throw new Error(JSON.stringify(out));
+      return (out.value as { size: unknown }).size;
+    };
+    expect(await sizeOf("snapshot", { url: app.url, flow })).toEqual(seen);
+    expect(await sizeOf("probe", { script: script(), flow })).toEqual(seen);
+    expect(await sizeOf("snapshot", { url: app.url })).toMatchObject({
+      width: 1600,
+      from: "screen",
+    });
+    expect(
+      await large.request("snapshot", {
+        url: app.url,
+        flow: "00000000-0000-4000-8000-000000000000",
+      }),
+    ).toMatchObject({ ok: false, reason: "videoNotFound" });
+
     // A script that names its own viewport wins, and is what the next run
     // reads (it is the latest video's size now).
     const named = await runOn(large, {
@@ -175,7 +197,7 @@ describe("a flow's later runs read its size", () => {
       from: "screen",
     });
     expect(unread.size?.error).toBe(
-      `The flow's recorded size could not be read (video ${latest}'s run report names a size that is not one ({"width":"wide","height":800,"from":"screen"})), so this run used 1600x1000.`,
+      `The flow's recorded size could not be read (video ${latest}'s run report names a size that is not one ({"width":"wide","height":800,"from":"screen"})), so 1600x1000 was used.`,
     );
   }, 200_000); // measured 17.8 s: 20 s x 10
 });

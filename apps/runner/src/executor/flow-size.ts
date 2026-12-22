@@ -21,9 +21,7 @@ export type LatestVideo = Awaited<ReturnType<typeof latestOf>>;
  * rather than decided again (spec 2026-11-13 part 1). The latest
  * is the one a re-record builds from (`refilmFromVideo`), so the two agree.
  *
- * `size` is absent when there is nothing to carry: no video yet, or a size
- * nobody chose, measured off the window because the screen could not be read
- * (`window`, in reports from before 2026-12-21). A report that cannot be
+ * `size` is absent when there is no video yet. A report that cannot be
  * read does not stop the run; it records as a first run would and `why` says
  * so, for the caller to log.
  */
@@ -51,7 +49,6 @@ export async function flowSizeOf(
     if (size === null || size === undefined) {
       return { why: `video ${latest.takeId}'s run report names no size` };
     }
-    if (size.from === "window") return {};
     const { width, height } = size;
     if (
       typeof width !== "number" ||

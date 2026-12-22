@@ -38,6 +38,9 @@ export function chooseRunSize(input: {
   scriptViewport: Viewport | undefined;
   device: Viewport | undefined;
   flow?: Viewport | undefined;
+  /** Why the flow's recorded size could not be read: the size is a new
+   *  flow's, and says so, or it would read as a flow's first run. */
+  flowUnread?: string | undefined;
   screen: Viewport | { failed: string } | undefined;
 }): RunSize {
   const at = ({ width, height }: Viewport, from: RunSize["from"]): RunSize => ({
@@ -50,13 +53,21 @@ export function chooseRunSize(input: {
     return at(input.scriptViewport, "script");
   if (input.device !== undefined) return at(input.device, "device");
   if (input.flow !== undefined) return at(input.flow, "flow");
-  if (input.screen === undefined) return at(DEFAULT_RUN_SIZE, "default");
-  if ("failed" in input.screen) {
-    const { width, height } = DEFAULT_RUN_SIZE;
-    return {
-      ...at(DEFAULT_RUN_SIZE, "default"),
-      error: `${input.screen.failed}, so this run used ${width}x${height}.`,
-    };
-  }
-  return at(input.screen, "screen");
+  const { screen, flowUnread } = input;
+  const size =
+    screen === undefined || "failed" in screen
+      ? at(DEFAULT_RUN_SIZE, "default")
+      : at(screen, "screen");
+  const why = [
+    ...(flowUnread === undefined
+      ? []
+      : [`The flow's recorded size could not be read (${flowUnread})`]),
+    ...(screen !== undefined && "failed" in screen ? [screen.failed] : []),
+  ];
+  return why.length === 0
+    ? size
+    : {
+        ...size,
+        error: `${why.join("; ")}, so ${size.width}x${size.height} was used.`,
+      };
 }

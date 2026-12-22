@@ -271,15 +271,10 @@ export async function prepareStage(
     scriptViewport: script.viewport,
     device: script.device === undefined ? undefined : deviceFor(script.device),
     flow: deps.flowSize,
+    flowUnread: deps.flowSizeUnread,
     screen: deps.session.namedScreen(),
   });
-  // The flow's recorded size could not be read, so this run was sized as a
-  // new flow's: said first on `size.error`, or it would look like one.
-  const flowUnread =
-    deps.flowSizeUnread === undefined
-      ? null
-      : `The flow's recorded size could not be read (${deps.flowSizeUnread}), so this run used ${chosen.width}x${chosen.height}.`;
-  // The scale, likewise: headless asked for it at the door (`captureScale`),
+  // The scale: headless asked for it at the door (`captureScale`),
   // so what it records at is `filmScale`; a visible window records at its
   // screen's, which it cannot be told otherwise.
   const filmScale = deps.session.filmScale();
@@ -301,7 +296,7 @@ export async function prepareStage(
   const size: RunSize = {
     ...chosen,
     error:
-      [flowUnread, scaleUnread, headedScale, chosen.error]
+      [chosen.error, scaleUnread, headedScale]
         .filter((r) => r !== null)
         .join(" ") || null,
   };

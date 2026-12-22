@@ -31,7 +31,23 @@ describe("chooseRunSize", () => {
     expect(chooseRunSize({ ...none, screen: unread })).toEqual({
       ...DEFAULT_RUN_SIZE,
       from: "default",
-      error: 'DEMOMAN_DISPLAY is "wide", not one, so this run used 1280x720.',
+      error: 'DEMOMAN_DISPLAY is "wide", not one, so 1280x720 was used.',
+    });
+  });
+
+  it("says a flow's size that could not be read, and the size used instead", () => {
+    expect(
+      chooseRunSize({
+        ...none,
+        flowUnread: "its report is missing",
+        screen: SCREEN,
+      }),
+    ).toEqual({
+      width: 1512,
+      height: 982,
+      from: "screen",
+      error:
+        "The flow's recorded size could not be read (its report is missing), so 1512x982 was used.",
     });
   });
 

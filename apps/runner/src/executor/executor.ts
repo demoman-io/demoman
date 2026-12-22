@@ -1369,8 +1369,42 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
     };
   }
 
-  const snapshotAs = (args: Record<string, unknown>) =>
-    pageCallAs(
+  /** The size a run of the flow `args.flow` names lays the page out at, for a
+   *  call that lists that run's targets; none for a new flow. */
+  async function sizeOfFlow(
+    args: Record<string, unknown>,
+  ): Promise<Pick<RunDeps, "flowSize" | "flowSizeUnread"> | { no: Outcome }> {
+    const id = args.flow;
+    if (id === undefined) return {};
+    const video =
+      typeof id === "string" && isVideoId(id) ? await videos.get(id) : null;
+    if (video !== null) {
+      const { size, why } = await flowSizeOf(videos, library, video);
+      return {
+        ...(size === undefined ? {} : { flowSize: size }),
+        ...(why === undefined ? {} : { flowSizeUnread: why }),
+      };
+    }
+    // A flow kept in the checkout that this library has not recorded yet.
+    if (typeof id === "string" && isFlowId(id)) {
+      const where = await projectFolder(args.project);
+      if ("kind" in where) return { no: failure(where.reason, where.detail) };
+      const repo = await readRepo(where.from);
+      const found = await findKept(repo.ok ? repo.repo.root : where.from, id);
+      if (found !== null && "kept" in found) {
+        const { viewport } = found.kept.script;
+        return viewport === undefined ? {} : { flowSize: viewport };
+      }
+    }
+    return {
+      no: failure("videoNotFound", `no flow has the id ${JSON.stringify(id)}`),
+    };
+  }
+
+  const snapshotAs = async (args: Record<string, unknown>) => {
+    const sized = await sizeOfFlow(args);
+    if ("no" in sized) return sized.no;
+    return pageCallAs(
       args,
       typeof args.url === "string" ? args.url : "",
       typeof args.account === "string" ? args.account : undefined,
@@ -1385,6 +1419,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
             log,
             loadSessions: (context) => sessions.load(context, choiceOf(choice)),
             signinCommand,
+            ...sized,
           });
         } finally {
           // As after a probe: what this page left does not reach the next call.
@@ -1392,6 +1427,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         }
       },
     );
+  };
 
   /** A probe as the account the call names, or else the one its script
    *  names, as a run of that script would play. Whatever its steps did to
@@ -1422,6 +1458,8 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         },
       };
     }
+    const sized = await sizeOfFlow(args);
+    if ("no" in sized) return sized.no;
     return pageCallAs(args, script.target, named, async (choice, chosen) => {
       try {
         const browser = await session.ensure();
@@ -1442,6 +1480,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
           home,
           kits,
           recordingFrameRate,
+          ...sized,
         });
       } finally {
         sessions.forget();

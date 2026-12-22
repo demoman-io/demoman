@@ -55,13 +55,14 @@ describe("flowSizeOf", () => {
     });
   });
 
-  // Turns red when the `from === "window"` line is removed: a fallback
-  // would be pinned for good. Premise: the report does carry a usable size.
-  it("does not carry a size measured from the window", async () => {
+  // A flow recorded where the screen could not be read keeps its size too:
+  // left out, its next run would change size with nothing saying so.
+  it("carries a size that was measured from the window", async () => {
     const report = { size: { width: 900, height: 519, from: "window" } };
-    expect(report.size.width).toBeGreaterThan(0);
     const { store, library } = world([take("a")], { a: { value: report } });
-    expect(await flowSizeOf(store, library, video)).toEqual({});
+    expect(await flowSizeOf(store, library, video)).toEqual({
+      size: { width: 900, height: 519 },
+    });
   });
 
   // Turns red when a missing or unreadable report is swallowed: the run would

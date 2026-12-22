@@ -111,7 +111,7 @@ targets. Each entry is
   `waitFor … until: "visible"` target after the step that opens it.
   `shown: false`: transparent, hidden or a sliver now; `waitFor` waits.
 - `size` is `{ width, height, from, error }`: the size the page was laid out
-  at. `snapshot` measures it and `inFirstViewport` at a new flow's, a run its own: `from` is `default`, `screen` (`DEMOMAN_DISPLAY`), `flow` (the flow's recorded size) or `device`. `from: "window"`: the browser
+  at. `snapshot` measures it and `inFirstViewport` at a new flow's; pass `flow: { id }` to it and to `probe` for a flow you have, or its run may lay out another page: `from` is `default`, `screen` (`DEMOMAN_DISPLAY`), `flow` (the flow's recorded size) or `device`. `from: "window"`: the browser
   refused that size and listed its own layout. Tell the user any `error`.
 - `positional: true`: the target is a `treePath` (shared or no name); snapshot
   again after the page changes. `value`: a field's text, never a password's.

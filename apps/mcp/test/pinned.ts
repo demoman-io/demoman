@@ -126,7 +126,7 @@ export const P = {
   leaveViewport: /Leave `viewport`\s+out unless the user\s+asked/,
   size: [
     /`size` is `\{ width, height, from, error \}`/,
-    /`snapshot` measures it and `inFirstViewport` at a new flow's, a run its own/,
+    /`snapshot` measures it and `inFirstViewport` at a new flow's; pass `flow: \{ id \}` to it and to `probe` for a flow you have/,
     /`flow` \(the flow's recorded size\)/,
     /Hand back[\s\S]*`size\.error`/,
   ] as Pin[],
