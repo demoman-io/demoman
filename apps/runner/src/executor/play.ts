@@ -28,7 +28,6 @@ import {
   chooseRunSize,
   clickNotDeliveredDetail,
   createRoomPolicy,
-  DEFAULT_RUN_SIZE,
   frameMsOf,
   messageOf,
   newId,
@@ -67,7 +66,7 @@ import {
   readStart,
   sendProtectionBypass,
 } from "./landing.js";
-import { measureViewport, pageCapture } from "./page-ops.js";
+import { pageCapture } from "./page-ops.js";
 import { pinnedClockSource, pinnedOffsetMs } from "./pinned-clock.js";
 import { pinStage } from "./pins.js";
 import type { RunDeps } from "./run.js";
@@ -265,72 +264,47 @@ export async function prepareStage(
     log(`the deployment protection bypass was not sent: ${bypass.failed}`);
   }
 
-  // The size this run films at — the script's, its device's, or the screen
-  // the window is on (`run-size.ts`). The CLI has no size setting, so it is
-  // the default. A headless screen that is Chrome's stand-in is not read as
-  // the author's (`BrowserSession.screen`): the run films at its window and
-  // says why.
-  const screen = await deps.session.screen(page);
-  const sizePlan = chooseRunSize({
+  // The size this run films at (`run-size.ts`): it lands in
+  // `meta.capture.viewport`, which the compositor composes every frame
+  // against.
+  const chosen = chooseRunSize({
     scriptViewport: script.viewport,
     device: script.device === undefined ? undefined : deviceFor(script.device),
     flow: deps.flowSize,
-    setting: DEFAULT_RUN_SIZE,
-    screen,
+    screen: deps.session.namedScreen(),
   });
-  // Only a screen that could not be read leaves the window's own size, and
-  // then it is measured, never defaulted: this lands in
-  // `meta.capture.viewport`, which is what the compositor composes every
-  // frame against. The reason rides on `size.error`.
-  // The flow's recorded size could not be read, so this run asked the screen:
-  // said first on `size.error`, ahead of any reason the screen's own read
-  // carries, or the run would look like a flow's first.
+  // The flow's recorded size could not be read, so this run was sized as a
+  // new flow's: said first on `size.error`, or it would look like one.
   const flowUnread =
     deps.flowSizeUnread === undefined
       ? null
-      : `The flow's recorded size could not be read (${deps.flowSizeUnread}), so this run used this screen's.`;
+      : `The flow's recorded size could not be read (${deps.flowSizeUnread}), so this run used ${chosen.width}x${chosen.height}.`;
   // The scale, likewise: headless asked for it at the door (`captureScale`),
   // so what it records at is `filmScale`; a visible window records at its
   // screen's, which it cannot be told otherwise.
   const filmScale = deps.session.filmScale();
   const screenScale =
-    screen !== undefined && "scale" in screen ? screen.scale : undefined;
+    filmScale === null ? (await deps.session.screen(page))?.scale : undefined;
   const recordedAt = filmScale ?? screenScale;
+  const scaleSaid =
+    recordedAt === undefined ? "its screen's scale" : `${recordedAt}x`;
   const scaleUnread =
     deps.flowScaleUnread === undefined
       ? null
-      : `The flow's recorded scale could not be read (${deps.flowScaleUnread}), so this run recorded at ${recordedAt === undefined ? "its screen's scale" : `${recordedAt}x`}.`;
+      : `The flow's recorded scale could not be read (${deps.flowScaleUnread}), so this run recorded at ${scaleSaid}.`;
   const headedScale =
-    filmScale === null &&
     screenScale !== undefined &&
     deps.flowScale !== undefined &&
     screenScale !== deps.flowScale
       ? screenScaleNote(screenScale, deps.flowScale)
       : null;
-  const said = (reason: string | null) =>
-    [flowUnread, scaleUnread, headedScale, reason]
-      .filter((r) => r !== null)
-      .join(" ") || null;
-  let size: RunSize;
-  if (sizePlan.kind === "fixed") {
-    const error = said(sizePlan.size.error);
-    size = error === null ? sizePlan.size : { ...sizePlan.size, error };
-  } else {
-    log(`${sizePlan.error}; recording at the window's own size`);
-    try {
-      size = {
-        ...(await measureViewport(page)),
-        from: "window",
-        error: said(sizePlan.error),
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        reason: "portFailure",
-        detail: `the script named no viewport, ${sizePlan.error}, and the run could not measure its own window either: ${messageOf(error)} — name a viewport in the script and run it again`,
-      };
-    }
-  }
+  const size: RunSize = {
+    ...chosen,
+    error:
+      [flowUnread, scaleUnread, headedScale, chosen.error]
+        .filter((r) => r !== null)
+        .join(" ") || null,
+  };
   // A device is its own size, which runAuthored takes from the device
   // (spec 2026-10-10), so it is handed no viewport.
   const viewport =

@@ -18,12 +18,12 @@ export type LatestVideo = Awaited<ReturnType<typeof latestOf>>;
 /**
  * The size a flow's later runs lay the page out at: what its latest video's
  * run reported (`report.size`), decided on the flow's first run and read here
- * rather than asked of the screen again (spec 2026-11-13 part 1). The latest
+ * rather than decided again (spec 2026-11-13 part 1). The latest
  * is the one a re-record builds from (`refilmFromVideo`), so the two agree.
  *
  * `size` is absent when there is nothing to carry: no video yet, or a size
- * measured off the window because the screen could not be read (`window`,
- * which a later run asks the screen about again). A report that cannot be
+ * nobody chose, measured off the window because the screen could not be read
+ * (`window`, in reports from before 2026-12-21). A report that cannot be
  * read does not stop the run; it records as a first run would and `why` says
  * so, for the caller to log.
  */

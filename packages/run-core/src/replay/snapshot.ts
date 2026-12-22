@@ -14,7 +14,7 @@ import {
   type SnapshotTarget,
   type SnapshotWalk,
 } from "../snapshot-walk.js";
-import type { RunSize, RunSizePlan } from "./run-size.js";
+import type { RunSize } from "./run-size.js";
 
 /** One `snapshotTargets` round trip's answer (moved from resolve-bridge.ts). */
 export type SnapshotReply =
@@ -129,7 +129,7 @@ export async function snapshotOnStage(
   url: string,
   contains: string | null,
   device: DeviceId | null,
-  desktop: RunSizePlan,
+  desktop: RunSize,
 ): Promise<SnapshotOutcome> {
   await stage.cdp.send("Page.enable", {});
   // Before the navigation `install()` makes, so the page loads as the phone a
@@ -151,7 +151,7 @@ export async function snapshotOnStage(
       from: "device",
       error: null,
     };
-  } else if (desktop.kind === "fixed") {
+  } else {
     // The desktop at the size a run with no viewport films (2026-10-11), so
     // `inFirstViewport` describes that video and not the hidden stage
     // window. Forgiven when refused — a list is still worth having — but
@@ -159,14 +159,12 @@ export async function snapshotOnStage(
     try {
       await stage.cdp.send(
         "Emulation.setDeviceMetricsOverride",
-        desktopMetrics(desktop.size),
+        desktopMetrics(desktop),
       );
-      size = desktop.size;
+      size = desktop;
     } catch (error) {
-      windowError = `the browser would not lay the page out at ${desktop.size.width}x${desktop.size.height} (${messageOf(error)})`;
+      windowError = `the browser would not lay the page out at ${desktop.width}x${desktop.height} (${messageOf(error)})`;
     }
-  } else {
-    windowError = desktop.error;
   }
   if (windowError !== null) {
     console.warn(

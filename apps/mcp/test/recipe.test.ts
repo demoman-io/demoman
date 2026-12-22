@@ -520,7 +520,7 @@ describe("the recipe on a run's size", () => {
   it("teaches size, and puts its error in the hand-back", () => {
     const [size, measures, fromFlow, handBack] = P.size as RegExp[];
     has(recipe, size as RegExp);
-    // A snapshot's size and `inFirstViewport` are this screen's, which a
+    // A snapshot's size and `inFirstViewport` are a new flow's, which a
     // run of an existing flow need not use: red if the recipe stops saying so.
     has(recipe, measures as RegExp);
     // `flow` is a value of `from`: red if the recipe stops saying so.

@@ -114,10 +114,10 @@ export interface RunDeps {
   readDates?: boolean;
   /** The size the flow's latest video was recorded at, for a script that
    *  names no viewport or device (`flowSizeOf`); `chooseRunSize` reads it
-   *  before the screen. */
+   *  before the default. */
   flowSize?: { width: number; height: number };
   /** Why the flow's recorded size could not be read (`flowSizeOf`'s `why`):
-   *  the run asked the screen instead, and says so on `size.error`. */
+   *  the run was sized as a new flow's, and says so on `size.error`. */
   flowSizeUnread?: string;
   /** The scale the flow's latest video recorded motion at (`flowScaleOf`):
    *  a headless run already asked for it (`captureScale`); a visible window,

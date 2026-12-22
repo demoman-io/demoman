@@ -11,6 +11,7 @@ import {
   CAPTURE_SCALE,
   type DisplayUnread,
   displayUnreadSentence,
+  namedDisplay,
 } from "../display.js";
 import {
   chromiumDepsCommand,
@@ -205,14 +206,10 @@ export interface BrowserSession {
   /** Whether this machine records only because `DEMOMAN_PLATFORM_GATE=open`
    *  opened the platform gate: the run report says so. */
   gateOverridden(): boolean;
-  /**
-   * Why the page's `screen` is not this computer's: headless could not read
-   * the display it stands in for, so the page sees Chrome's own stand-in. A
-   * size taken from that screen would be reported as the author's; callers
-   * film at the window instead and report this. Null when the screen is
-   * real, or before any launch.
-   */
-  screenUnknown(): string | null;
+  /** The screen `DEMOMAN_DISPLAY` names, which a new flow records at the size
+   *  of (`chooseRunSize`); `{ failed }` for a value that does not read,
+   *  undefined when it is unset. */
+  namedScreen(): Display | DisplayUnread | undefined;
   /**
    * The scale the live browser records motion at, as its launch decided it
    * (`meta.capture.displayScale`): headless standing in for a display, the
@@ -221,20 +218,11 @@ export interface BrowserSession {
    * screen's (`screen`'s `scale`), and before any launch.
    */
   filmScale(): number | null;
-  /**
-   * The screen `page` is on, as a run or a snapshot chooses its size from:
-   * the page's own `screen` and `devicePixelRatio`, or, when that is
-   * Chrome's stand-in for a display headless could not read, the reason
-   * (`screenUnknown`) instead, so no caller reports the stand-in as the
-   * author's. Undefined when the page could not answer (said in the log).
-   */
+  /** The screen `page` is on, whose scale a visible window records at.
+   *  Undefined when the page could not answer (said in the log). */
   screen(
     page: Page,
-  ): Promise<
-    | { width: number; height: number; scale: number }
-    | { error: string }
-    | undefined
-  >;
+  ): Promise<{ width: number; height: number; scale: number } | undefined>;
   /** Whether this session's browser is headless: no window anyone can see,
    *  so a page that goes away was not closed by a person. */
   readonly headless: boolean;
@@ -319,7 +307,7 @@ export function createBrowserSession(options: {
   let starting: Promise<
     { ok: true; launched: Launched } | BrowserFailure
   > | null = null;
-  let screenUnknown: string | null = null;
+  let unreadSaid: string | null = null;
   let filmScale: number | null = null;
   /** Headless standing in for a display: the only browser a scale reaches. */
   const readDisplay = options.headless ? options.readDisplay : undefined;
@@ -376,17 +364,15 @@ export function createBrowserSession(options: {
       const read = await readDisplayNow(readDisplay);
       if ("failed" in read) {
         // Headless still records, on Chrome's stand-in screen given the
-        // scale alone (`launch`'s `scale`). Said here when the reason is new,
-        // and on every size the snapshot and run measure off the window
-        // (`screenUnknown`), so that size has its reason.
-        const why = displayUnreadSentence(read, "recorded");
-        if (why !== screenUnknown) options.log(why);
-        screenUnknown = why;
+        // scale alone (`launch`'s `scale`). Said when the reason is new.
+        const why = displayUnreadSentence(read);
+        if (why !== unreadSaid) options.log(why);
+        unreadSaid = why;
       } else {
         // The screen's size, never its scale, so its `scaleAssumed` says
         // nothing about what headless records.
         display = { width: read.width, height: read.height, scale };
-        screenUnknown = null;
+        unreadSaid = null;
       }
     }
     const held = wantHeld;
@@ -461,9 +447,9 @@ export function createBrowserSession(options: {
    *
    * The context is created at `CONTEXT_VIEWPORT` (launch.ts), and Playwright
    * puts that on every page as a metrics override that also fakes
-   * `window.screen` at 1024x640. A run with no viewport films at the screen's
-   * size (`chooseRunSize`), so on a page still carrying it every such run
-   * filmed 1024x640 and reported it as `from: "screen"`. Until each call got
+   * `window.screen` at 1024x640. While a run with no viewport filmed at the
+   * screen's size, on a page still carrying it every such run filmed
+   * 1024x640 and reported it as `from: "screen"`. Until each call got
    * its own page this was hidden after the first call: the engine's own
    * override, left behind by the call before, had already replaced it. Thrown,
    * never forgiven: a page that keeps it films a size nobody chose.
@@ -788,10 +774,7 @@ export function createBrowserSession(options: {
       return { ok: true, stage: stageOf(page, cdp) };
     },
     closedSinceEnsure: () => pageClosed,
-    screen: async (page) =>
-      screenUnknown === null
-        ? await readScreen(page, options.log)
-        : { error: screenUnknown },
+    screen: (page) => readScreen(page, options.log),
     headless: options.headless,
     running: () => live !== null && !pageClosed && live.browser.isConnected(),
     version: () =>
@@ -802,7 +785,7 @@ export function createBrowserSession(options: {
         recorderPlatform(host.platform, host.arch, gateEnv).overridden === true
       );
     },
-    screenUnknown: () => screenUnknown,
+    namedScreen: () => namedDisplay(gateEnv),
     filmScale: () => filmScale,
     async close() {
       closed = true;

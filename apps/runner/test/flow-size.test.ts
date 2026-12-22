@@ -65,7 +65,7 @@ describe("flowSizeOf", () => {
   });
 
   // Turns red when a missing or unreadable report is swallowed: the run would
-  // record at the screen with nothing in the log saying the flow's size was
+  // record at the default with nothing in the log saying the flow's size was
   // not read.
   it("says why when the latest report cannot be read", async () => {
     const missing = await flowSizeOf(

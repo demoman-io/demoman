@@ -6,7 +6,6 @@ import {
 } from "@demoman/replay-engine";
 import {
   chooseRunSize,
-  DEFAULT_RUN_SIZE,
   isHttpUrl,
   kitsForSnapshot,
   messageOf,
@@ -79,12 +78,11 @@ export async function snapshotOp(
   if (!loaded.ok) return failure(loaded.reason, loaded.detail);
 
   // As a run chooses it (run.ts), so the targets listed are the layout the
-  // run films: a headless stand-in screen is not read as the author's.
+  // run films.
   const desktop = chooseRunSize({
     scriptViewport: undefined,
     device: undefined,
-    setting: DEFAULT_RUN_SIZE,
-    screen: await deps.session.screen(page),
+    screen: deps.session.namedScreen(),
   });
   const occlusion = createNavigatingGuard({
     guard: createOcclusionGuard({ cdp, clock }),

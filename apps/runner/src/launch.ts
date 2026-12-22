@@ -380,9 +380,7 @@ export async function launch(options?: {
    * Headless only, without `display`: the scale Chrome's own stand-in screen
    * is given (`--screen-info={devicePixelRatio=S}`, no size), so a machine
    * whose display cannot be read still records motion at it. The screen's
-   * size stays Chrome's own, which callers never read as the author's
-   * (`BrowserSession.screenUnknown`), and nothing else about the launch
-   * changes.
+   * size stays Chrome's own, and nothing else about the launch changes.
    */
   scale?: number;
   /** Where a launch that went on past a cosmetic failure says so. */

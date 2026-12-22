@@ -24,12 +24,7 @@ import {
 } from "@demoman/run-core";
 import type { SceneBranding } from "@demoman/scene-schema";
 import { chromium } from "playwright";
-import {
-  captureScale,
-  displayUnreadSentence,
-  headlessDisplay,
-  readDisplay,
-} from "../display.js";
+import { captureScale, newFlowDisplay, readDisplay } from "../display.js";
 import { installResolver } from "../page-agent.js";
 import { RUNNER_VERSION } from "../version.js";
 import { signInAccount } from "./account-signin.js";
@@ -477,24 +472,6 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       }));
     } catch (error) {
       return { unreadable: messageOf(error) };
-    }
-  }
-  async function displayForStatus(): Promise<
-    { width: number; height: number; scale: number } | { unreadable: string }
-  > {
-    try {
-      const env = options.env ?? process.env;
-      const read = await readDisplay(env);
-      return "failed" in read
-        ? { unreadable: displayUnreadSentence(read, "records") }
-        : headlessDisplay(read, env);
-    } catch (error) {
-      return {
-        unreadable: displayUnreadSentence(
-          { failed: messageOf(error) },
-          "records",
-        ),
-      };
     }
   }
   const session = createBrowserSession({
@@ -1107,9 +1084,9 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       // Whatever the run did to the context's cookies, the next call starts
       // from the saved sessions again (final review 2).
       // A flow's later runs read the size its latest video was recorded at,
-      // unless the script names a viewport or device; a first run asks the
-      // screen. An unreadable record asks the screen too, and says so on the
-      // report's `size.error` (and in the log).
+      // unless the script names a viewport or device. An unreadable record
+      // is sized as a new flow's, and says so on the report's `size.error`
+      // (and in the log).
       let flowSize: { width: number; height: number } | undefined;
       let flowSizeUnread: string | undefined;
       if (
@@ -1122,7 +1099,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         flowSizeUnread = found.why;
         if (found.why !== undefined)
           log(
-            `flow "${into.name}": this run uses this screen's size instead: ${found.why}`,
+            `flow "${into.name}": this run is sized as a new flow's instead: ${found.why}`,
           );
       }
       // The time zone and locale this run pins, decided once here from the
@@ -1539,7 +1516,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
                 // why it cannot be read — before anything is recorded at
                 // its window's size.
                 ...(options.headless && options.standInDisplay === true
-                  ? { display: await displayForStatus() }
+                  ? { display: newFlowDisplay(options.env ?? process.env) }
                   : {}),
                 pullRequests,
                 recordingFrameRate,

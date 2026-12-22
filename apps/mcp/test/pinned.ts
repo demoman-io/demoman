@@ -122,11 +122,11 @@ export const P = {
   attachNoDemo:
     /`attach`: with no video, the PR description gets\s+one line, `No demo: <why>`/,
   viewportAbsent:
-    /`viewport` absent means the flow's recorded size, or this screen's on a first run/,
+    /`viewport` absent means the flow's recorded size, or 1280x720 on a first run/,
   leaveViewport: /Leave `viewport`\s+out unless the user\s+asked/,
   size: [
     /`size` is `\{ width, height, from, error \}`/,
-    /`snapshot` measures it and `inFirstViewport` at this screen, a run its own/,
+    /`snapshot` measures it and `inFirstViewport` at a new flow's, a run its own/,
     /`flow` \(the flow's recorded size\)/,
     /Hand back[\s\S]*`size\.error`/,
   ] as Pin[],

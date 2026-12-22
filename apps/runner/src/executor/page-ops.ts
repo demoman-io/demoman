@@ -201,9 +201,8 @@ export function measureViewport(
   );
 }
 
-/** The screen the run's window is on, for `chooseRunSize`'s `screen`
- *  setting, and its scale, which a visible window records motion at;
- *  undefined when it cannot be read, and said here first. */
+/** The screen the run's window is on: its scale is what a visible window
+ *  records motion at. Undefined when it cannot be read, said here first. */
 export async function readScreen(
   page: Page,
   log: (line: string) => void,
@@ -218,12 +217,8 @@ export async function readScreen(
       "reading the screen's size",
     );
   } catch (error) {
-    // The browser's words go to the log; the caller's `chooseRunSize` then
-    // answers `kind: "measure"` ("the run page could not read its screen"),
-    // the run films at its measured window, and the report says so on
-    // `size.error` (size.from "window").
     log(
-      `the window's screen size could not be read (${messageOf(error)}); the run measures its window instead`,
+      `the window's screen could not be read (${messageOf(error)}); the scale this run records at is not known`,
     );
     return undefined;
   }

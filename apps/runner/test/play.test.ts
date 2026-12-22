@@ -202,7 +202,7 @@ function stagedOn(
         stage: { context, page: {}, cdp, clock: {} },
       }),
       screen: async () => ({ width: 1440, height: 900, scale: screenScale }),
-      screenUnknown: () => null,
+      namedScreen: () => undefined,
       filmScale: () => filmScale,
       version: () => "151.0.7922.34",
     } as unknown as BrowserSession,
@@ -225,8 +225,9 @@ describe("prepareStage's word on the scale", () => {
   it("says a visible window recorded at its screen's scale, not the flow's", async () => {
     const out = await prepareStage(sized, stagedOn(1, null, { flowScale: 2 }));
     if (!out.ok) throw new Error(JSON.stringify(out));
-    // Premise: the size is the screen's, which carries no error of its own.
-    expect(out.size).toMatchObject({ width: 1440, from: "screen" });
+    // Premise: the size is the default, not this 1440-wide screen's, and
+    // carries no error of its own.
+    expect(out.size).toMatchObject({ width: 1280, from: "default" });
     expect(out.size.error).toBe(screenScaleNote(1, 2));
     expect(out.size.error).toContain("1x");
     expect(out.size.error).toContain("2x");

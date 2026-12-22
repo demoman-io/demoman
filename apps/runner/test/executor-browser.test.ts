@@ -571,7 +571,6 @@ describe("createBrowserSession bookkeeping (fake launcher)", () => {
     expect(launchedWith[0]?.display).toEqual(at2(display));
     await read.close();
 
-    expect(read.screenUnknown()).toBeNull();
     // Read again on every launch: a laptop docked between two launches is on
     // another screen, and a relaunch after a crash must film at that one.
     const docked = { width: 2560, height: 1440, scale: 1 };
@@ -611,7 +610,6 @@ describe("createBrowserSession bookkeeping (fake launcher)", () => {
       launchFn,
       readDisplay: async () => ({ failed: "osascript refused: no" }),
     });
-    expect(refused.screenUnknown()).toBeNull();
     expect((await refused.ensure()).ok).toBe(true);
     expect(launchedWith[1]).not.toHaveProperty("display");
     // Ruling 3: no screen size is guessed, and Chrome's own stand-in is
@@ -619,10 +617,8 @@ describe("createBrowserSession bookkeeping (fake launcher)", () => {
     // to a launch with no display.
     expect(launchedWith[1]?.scale).toBe(2);
     expect(refused.filmScale()).toBe(2);
-    // The reason a size report carries, not only a log line.
     const why =
-      "Demoman could not read this computer's display (osascript refused: no), so headless recorded at its own window size unless the script or its device named one — set DEMOMAN_DISPLAY to <width>x<height>@<scale> (such as 1710x1107@2), or start Demoman with --headed";
-    expect(refused.screenUnknown()).toBe(why);
+      "Demoman could not read this computer's display (osascript refused: no), so pages see the browser's own screen size; videos are not affected";
     expect(logs).toEqual([why]);
     await refused.close();
 
@@ -647,17 +643,15 @@ describe("createBrowserSession bookkeeping (fake launcher)", () => {
     });
     const first = await throwing.ensure();
     expect(first.ok, JSON.stringify(first)).toBe(true);
-    expect(throwing.screenUnknown()).toContain(
+    expect(thrown[0]).toContain(
       "Demoman could not read this computer's display (spawn osascript ENOENT)",
     );
-    expect(thrown[0]).toContain("spawn osascript ENOENT");
     await vi.waitFor(() => {
       expect(throwing.closedSinceEnsure()).toBe(true);
     });
     expect((await throwing.ensure()).ok).toBe(true);
     expect(attempts).toBe(2);
     expect(launchedWith.at(-1)?.display).toEqual(at2(display));
-    expect(throwing.screenUnknown()).toBeNull();
     await throwing.close();
     launchedWith.length = 2;
 

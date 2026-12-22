@@ -139,7 +139,7 @@ describe("a flow's later runs read its size", () => {
 
   // Turns red when `prepareStage` stops carrying `deps.flowSizeUnread` onto
   // `size.error` (play.ts `said`), or `runJob` stops passing it: the run
-  // would read as a first run at the screen's size, `error: null`.
+  // would read as a first run, `error: null`.
   it("says on size.error that the flow's recorded size could not be read", async () => {
     const small = onDisplay("1280x800@2");
     const large = onDisplay("1600x1000@2");
@@ -175,7 +175,7 @@ describe("a flow's later runs read its size", () => {
       from: "screen",
     });
     expect(unread.size?.error).toBe(
-      `The flow's recorded size could not be read (video ${latest}'s run report names a size that is not one ({"width":"wide","height":800,"from":"screen"})), so this run used this screen's.`,
+      `The flow's recorded size could not be read (video ${latest}'s run report names a size that is not one ({"width":"wide","height":800,"from":"screen"})), so this run used 1600x1000.`,
     );
   }, 200_000); // measured 17.8 s: 20 s x 10
 });
