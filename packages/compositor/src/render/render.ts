@@ -1,6 +1,7 @@
 import type { SceneDocument } from "@demoman/scene-schema";
 import type { FrameBundle, MarkerEntry } from "../bundle.js";
 import { type CameraKey, sampleCamera } from "../plan/camera.js";
+import { type CursorOffPress, cursorOffPress } from "../plan/cursor-anchors.js";
 import { type Screens, screenMoments } from "../plan/moments.js";
 import type { ClampedRange } from "../plan/ranges.js";
 import type { LoweredZoom } from "../plan/resolve.js";
@@ -42,12 +43,39 @@ export interface RenderResult {
   /** Zooms of a stamped take with no recorded pan or return, decided by
    *  the clock as before (`ResolvedPlan.cameraUnrecorded`), by id. */
   cameraUnrecorded: string[];
+  /** Presses whose drawn pointer misses the press point by more than the
+   *  bound, or that could not be checked (`cursorOffPress`). The check
+   *  changes no frame. No scene, no presses: empty. */
+  cursorOffPress: CursorOffPress[];
   /** The still screens this render stops on (`screenMoments`), decided
    *  from the composition it walked. No scene, no steps: none. */
   screens: Screens;
   /** The largest camera scale this render draws (its clamped keys), or 1
    *  with none: how far the background was magnified. */
   deepestScale: number;
+  /** "reduced": the render drew `reducedMotion`. Absent: full motion. Read
+   *  off what was drawn, so a report built on it cannot claim a cut the
+   *  render never made. */
+  motion?: "reduced";
+}
+
+/**
+ * What a reduced-motion export draws: the same records, timeline and
+ * length, with each camera move a cut at its middle (`CameraKey.cut`), the
+ * follow spring off (a zoom holds its key's framing) and no camera blur.
+ * Nothing is decided again. The cursor still moves: it is the content, not
+ * decoration, so its trail stays.
+ */
+export function reducedMotion<T extends Composed["resolved"]>(resolved: T): T {
+  return {
+    ...resolved,
+    cameraKeys: resolved.cameraKeys.map((key) => ({
+      ...key,
+      cut: true as const,
+    })),
+    cameraFollow: [],
+    motion: { ...resolved.motion, blur: 0 },
+  };
 }
 
 /**
@@ -75,6 +103,8 @@ export async function renderScene(args: {
   /** Called after each frame is handed to the sink, with how many are done
    *  and how many there will be. The editor's "Exporting · 43%". */
   onFrame?: (done: number, total: number) => void;
+  /** Absent: full. "reduced" draws `reducedMotion`. */
+  motion?: "full" | "reduced";
 }): Promise<RenderResult> {
   const {
     plan,
@@ -102,7 +132,7 @@ export async function renderScene(args: {
   }
 
   const {
-    resolved: composed,
+    resolved: asComposed,
     presentation,
     violations,
   } = await composeLikeRender({
@@ -114,6 +144,10 @@ export async function renderScene(args: {
     logo,
     wallpaper,
   });
+  // Everything below reads what is drawn: the pointer check and the
+  // screens' windows see the cuts too.
+  const reduced = args.motion === "reduced";
+  const composed = reduced ? reducedMotion(asComposed) : asComposed;
 
   const canvas = ports.surface.create(target.width, target.height);
   const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
@@ -231,8 +265,19 @@ export async function renderScene(args: {
     loweredZooms: composed.loweredZooms,
     clampedRanges: composed.clampedRanges,
     cameraUnrecorded: composed.cameraUnrecorded,
+    cursorOffPress:
+      scene === undefined
+        ? []
+        : cursorOffPress({
+            resolved: composed,
+            presentation,
+            target,
+            scene,
+            bundle,
+          }),
     screens,
     deepestScale: composed.cameraKeys.reduce((m, k) => Math.max(m, k.scale), 1),
+    ...(reduced ? { motion: "reduced" as const } : {}),
   };
 }
 

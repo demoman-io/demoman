@@ -68,6 +68,14 @@ describe("the Studio's run passes the editor's quality", () => {
     expect(logs).toEqual([]);
   });
 
+  it("passes the editor's motion, and none when it sent none", async () => {
+    const { run, asked } = await runWith(null);
+    await run("t1", "gif", "j1", () => {}, { pinned, motion: "reduced" });
+    await run("t1", "gif", "j2", () => {}, { pinned });
+    expect(asked[0]).toMatchObject({ fileType: "gif", motion: "reduced" });
+    expect(asked[1]).not.toHaveProperty("motion");
+  });
+
   it("hands exportTake the scene the queue pinned, never through the agent's args", async () => {
     const { run, asked, depsSeen } = await runWith(null);
     await run("t1", "mp4", "j1", () => {}, { pinned });

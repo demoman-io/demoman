@@ -189,6 +189,9 @@ export interface Platform {
         revision: string | null;
         /** An MP4's quality for this export; absent, the setting's. */
         quality?: ExportQualityChoice;
+        /** "reduced": an MP4's or a GIF's camera cuts instead of moving.
+         *  Absent: full. */
+        motion?: "reduced";
       },
     ): Promise<{ jobId: string }>;
     /**

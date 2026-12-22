@@ -34,7 +34,7 @@ const timings = motionTimings(1);
 const zoomOn = (
   id: string,
   actionId: string,
-  arrives?: "pan" | "return",
+  arrives?: "hold" | "pan" | "return",
 ): CameraIntent => ({
   id,
   kind: "zoom",
@@ -63,7 +63,7 @@ const clockReturns = (secondMs: number) =>
 /** The keys draw the records; `decided` is `legacyArrives`'. */
 const solve = (
   secondMs: number,
-  arrives: "pan" | "return" | undefined,
+  arrives: "hold" | "pan" | "return" | undefined,
   gapAfterActionIds: string[] = [],
 ) =>
   solveCamera(
@@ -86,7 +86,7 @@ const solve = (
  *  decided by `legacyArrives`, then drawn from that record. */
 const upcast = (
   secondMs: number,
-  arrives: "pan" | "return" | undefined,
+  arrives: "hold" | "pan" | "return" | undefined,
   gapAfterActionIds: string[] = [],
 ) =>
   solve(
@@ -215,7 +215,10 @@ const cutOut = (startMs: number, endMs: number): Timeline => ({
   ],
 });
 
-const solveCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
+const solveCut = (
+  cut: Timeline,
+  arrives: "hold" | "pan" | "return" | undefined,
+) =>
   solveCamera(
     [zoomOn("z1", "first"), zoomOn("z2", "second", arrives)],
     rectOf,
@@ -232,8 +235,10 @@ const solveCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
     [],
     legacyArrives,
   );
-const upcastCut = (cut: Timeline, arrives: "pan" | "return" | undefined) =>
-  solveCut(cut, solveCut(cut, arrives).decided.get("z2"));
+const upcastCut = (
+  cut: Timeline,
+  arrives: "hold" | "pan" | "return" | undefined,
+) => solveCut(cut, solveCut(cut, arrives).decided.get("z2"));
 
 describe("a zoom with a removed piece before it", () => {
   // Red when `solveCamera`'s `edited` drops its removed-piece test

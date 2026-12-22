@@ -450,6 +450,15 @@ function renderZoomPanel(
     slider,
   );
   panel.append(level);
+  if (zoom.holds) {
+    const holds = el(
+      "div",
+      "muted",
+      "The camera stays on the shot of the zoom before this one, so the video shows that zoom's level, not this one's.",
+    );
+    holds.setAttribute("data-zoom-holds", "");
+    panel.append(holds);
+  }
 
   const aim = el("div");
   aim.setAttribute("data-zoom-aim", "");

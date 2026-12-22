@@ -4,7 +4,7 @@ description: "Add a flow to the repo: its DemoScript, its receipt and its export
 ---
 
 ```bash
-npx demoman add <flow> --to <path>[:<aspect>] [--gif <path>[:<aspect>]] [--report <path>] [--quality share|high|full] [--deliver commit|files]
+npx demoman add <flow> --to <path>[:<aspect>] [--gif <path>[:<aspect>]] [--report <path>] [--quality share|high|full] [--motion full|reduced] [--deliver commit|files]
 ```
 
 Adds a flow to the repo, so a refresh records it again. Run it in the repo,
@@ -27,6 +27,7 @@ wrote. A logo from outside the repo is copied to
 | `--gif <path>[:<aspect>]` | A GIF to write, repeatable |
 | `--report <path>` | Where to write the run report |
 | `--quality <quality>` | The MP4s' quality: `share` (the default, small to commit), `high` or `full` |
+| `--motion full\|reduced` | `reduced`: the camera cuts instead of moving, for every export; `full` (the default) as recorded |
 | `--deliver commit\|files` | `commit` (the default) commits the exports. `files` commits only the DemoScript (and a logo or wallpaper); each path is a plain file name, written under refresh's `--out-dir` |
 
 `keep`, the command's old name, still runs.

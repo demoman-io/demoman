@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { ExportAnswer, ExportQuality, FileType } from "@demoman/run-core";
+import type {
+  ExportAnswer,
+  ExportMotion,
+  ExportQuality,
+  FileType,
+} from "@demoman/run-core";
 import {
   type Exporting,
   type Library,
@@ -51,6 +56,8 @@ export type RunExport = (
     pinned: PinnedScene;
     /** The editor's pick for this export; absent, the Export quality setting. */
     quality?: ExportQuality;
+    /** The editor's motion for this export; absent, full. */
+    motion?: ExportMotion;
   },
 ) => Promise<ExportAnswer>;
 
@@ -67,6 +74,7 @@ interface Job {
   takeId: string;
   fileType: FileType;
   quality?: ExportQuality;
+  motion?: ExportMotion;
   jobId: string;
   pinned: PinnedScene;
 }
@@ -140,6 +148,7 @@ export function createExportQueue(o: {
         {
           pinned: job.pinned,
           ...(job.quality === undefined ? {} : { quality: job.quality }),
+          ...(job.motion === undefined ? {} : { motion: job.motion }),
         },
       );
     } catch (error) {
@@ -230,6 +239,7 @@ export function createExportQueue(o: {
       takeId,
       fileType: body.fileType,
       ...(body.quality === undefined ? {} : { quality: body.quality }),
+      ...(body.motion === undefined ? {} : { motion: body.motion }),
       jobId: randomUUID(),
       // The revision checked above is the scene rendered.
       pinned: { scene: read.scene, notes: read.notes },

@@ -13,6 +13,7 @@ const facts = {
   loweredZooms: [],
   clampedRanges: [],
   cameraUnrecorded: [],
+  cursorOffPress: [],
 };
 const renderScene = vi.hoisted(() => vi.fn());
 const renderStills = vi.hoisted(() => vi.fn());

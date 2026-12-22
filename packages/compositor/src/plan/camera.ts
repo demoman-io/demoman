@@ -251,6 +251,9 @@ export interface CameraKey {
   transitionMs: number;
   /** `springEase`'s `a` for that arriving move. */
   stiffness: number;
+  /** A reduced-motion export's key (`reducedMotion`): the move that arrives
+   *  here is a cut at its middle instead of an ease. */
+  cut?: true;
 }
 
 /** One zoom's span on the output axis, for the editor's Zoom lane. */
@@ -303,7 +306,7 @@ export interface Seed extends CameraKey {
   zoom: boolean;
   authoredEndMs: number | null;
   /** How the recording said the camera reaches this zoom (`arrivesOf`). */
-  arrives: "pan" | "return" | null;
+  arrives: "hold" | "pan" | "return" | null;
   /** `intent.end` was set but `markerOutputMs` could not place it. Distinct
    *  from `authoredEndMs === null` meaning "no end was authored at all" —
    *  see `CameraSegment.endUnplaced`. */
@@ -330,6 +333,11 @@ export interface Seed extends CameraKey {
    * the pull-out before it (code review 2026-10-20, R2).
    */
   plannedTransitionMs: number;
+  /** What the zoom keeps whole: a drag's two ends (`CameraIntent.fit`),
+   *  else the rect or point it aims at. Its own, never the zoom before's
+   *  when it holds. What a rule that decides by where the target is reads
+   *  (`decideZonesAgain`); the keys never do. */
+  target: Rect;
 }
 
 /**
@@ -400,7 +408,7 @@ export function solveCamera(
    * `decideCamera` writes it into the take, once, where the take records
    * the choice and where the author moves the beats.
    */
-  decided: Map<string, "pan" | "return">;
+  decided: Map<string, "hold" | "pan" | "return">;
   /** The zooms with a zoom before them that carry no record, by id: each
    *  drawn as a return (`arrivesOf`). `resolvePlan` reads it to record
    *  them before it draws; anything left after that is a bug, said. */
@@ -462,10 +470,7 @@ export function solveCamera(
       asked,
       clamp(intent.requestedScale ?? intent.scale, 1, CAMERA_DEFAULTS.maxScale),
     );
-    const scale =
-      fitWindow === null
-        ? asked
-        : clamp(fitScaleFor(intent.fit ?? rect, fitWindow), 1, asked);
+    const scale = drawnZoomScale(intent.fit ?? rect, intent.scale, fitWindow);
     let actEndMs = Number.NEGATIVE_INFINITY;
     for (const [actionId, endMs] of actEnds) {
       const at = markerSourceMs.get(actionId);
@@ -495,6 +500,7 @@ export function solveCamera(
       actionMs,
       sourceMs,
       plannedTransitionMs: timings.zoomInMs,
+      target: intent.fit ?? rect,
     };
     seeds.push(seed);
     actEndOf.set(seed, actEndMs);
@@ -504,14 +510,43 @@ export function solveCamera(
   // inside a run (the zoom before it holds until the camera pans straight
   // on) waits for the act alone: the author traded the settle for flow there
   // (spec 2026-10-22, pacing "C"), and the walk adds no room to pay for it.
-  // Pan or return is the record `insertNeutralKeys` draws (`arrivesOf`),
-  // read here of the same seeds.
+  // Hold, pan or return is the record `insertNeutralKeys` draws
+  // (`arrivesOf`), read here of the same seeds.
   seeds.sort((a, b) => a.outputTimeMs - b.outputTimeMs);
-  const decided = new Map<string, "pan" | "return">();
+  const decided = new Map<string, "hold" | "pan" | "return">();
   const editedIds = new Set<string>();
   const unrecorded: string[] = [];
   for (const [i, seed] of seeds.entries()) {
     const before = seeds[i - 1];
+    // A hold is a pan whose destination is the zoom before's window. The
+    // render clamps from a key's centre and scale alone, so the same pair
+    // draws the same window; in order, so a hold after a hold keeps the
+    // first one's. Its own hold and pull-out still count from its arrival.
+    // Its own fit is not drawn, so it reports none: the window's fit is the
+    // zoom before's, reported there.
+    //
+    // The record was decided in the take's own frame, and an output can be
+    // drawn in another (a landscape take kept as 9:16). Where this frame's
+    // window of the zoom before does not show the target, the hold is drawn
+    // as the pan it would otherwise be, so the press is never off screen:
+    // geometry of this output alone, nothing measured in time.
+    if (
+      before !== undefined &&
+      seed.arrives === "hold" &&
+      shows(
+        zoomWindow(
+          { x: before.center.x, y: before.center.y, width: 0, height: 0 },
+          before.scale,
+          fitWindow ?? viewport,
+          viewport,
+        ),
+        seed.target,
+      )
+    ) {
+      seed.center = before.center;
+      seed.scale = before.scale;
+      seed.fitted = null;
+    }
     if (before !== undefined) {
       if (decide !== null) {
         decided.set(seed.id, decide(seed, before, holds, edited, timings));
@@ -519,7 +554,7 @@ export function solveCamera(
       if (edited(before, seed)) editedIds.add(seed.id);
       if (seed.arrives === null) unrecorded.push(seed.id);
     }
-    const pans = before !== undefined && arrivesOf(seed) === "pan";
+    const pans = before !== undefined && arrivesOf(seed) !== "return";
     const notBeforeMs =
       (actEndOf.get(seed) ?? Number.NEGATIVE_INFINITY) +
       (pans ? 0 : CAMERA_DEFAULTS.actSettleMs);
@@ -550,6 +585,7 @@ export function solveCamera(
         actionMs: 0,
         sourceMs: 0,
         plannedTransitionMs: 0,
+        target: { x: neutral.x, y: neutral.y, width: 0, height: 0 },
       },
       ...seeds,
     ].sort((a, b) => a.outputTimeMs - b.outputTimeMs),
@@ -558,6 +594,26 @@ export function solveCamera(
     holds,
   );
   return { ...drawn, decided, edited: editedIds, unrecorded };
+}
+
+/**
+ * The scale a zoom asked for at `scale` is drawn at: within 1 and
+ * `maxScale`, and under a `cover` frame (`fitWindow`, its crop) no more
+ * than keeps `rect` whole in it (`fitScaleFor`). `solveCamera` draws by it,
+ * and the walk decides hold, pan or pull back in the window it gives
+ * (`room.ts` in `@demoman/run-core`), so the two cannot part. A `cover`
+ * frame's vertical cap is applied to `scale` before this, by the caller
+ * (`verticalCameraIntents`).
+ */
+export function drawnZoomScale(
+  rect: { width: number; height: number },
+  scale: number,
+  fitWindow: { width: number; height: number } | null,
+): number {
+  const asked = clamp(scale, 1, CAMERA_DEFAULTS.maxScale);
+  return fitWindow === null
+    ? asked
+    : clamp(fitScaleFor(rect, fitWindow), 1, asked);
 }
 
 /**
@@ -681,6 +737,106 @@ export function heldUntilOf(
   );
 }
 
+/** The dead zone's inset on each side, as a share of the window's width and
+ *  height: the target sits in the middle 70% of the shot (set B, picked
+ *  2026-12-10 from rendered options). */
+export const DEAD_INSET = 0.15;
+/** How far the next target's centre may be from the window's centre, in
+ *  windows, for a pan rather than a pull back. */
+export const PAN_REACH = 0.75;
+/** The band round each threshold, in the threshold's own unit (a share of a
+ *  window): see `zoneArrives`. */
+export const ZONE_BAND = 0.05;
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/** Whether `window` shows all of `target`, to the half pixel. */
+const shows = (window: Box, target: Box): boolean =>
+  target.x >= window.x - 0.5 &&
+  target.y >= window.y - 0.5 &&
+  target.x + target.width <= window.x + window.width + 0.5 &&
+  target.y + target.height <= window.y + window.height + 0.5;
+
+/**
+ * The CSS window a zoom at `scale` aimed at `rect` shows: `drawn` (the
+ * viewport, or the 9:16 cover window) over `scale`, its centre clamped into
+ * the canvas `viewport` as the renderer clamps it (`clampCameraCenter`).
+ */
+export function zoomWindow(
+  rect: Box,
+  scale: number,
+  drawn: { width: number; height: number },
+  viewport: { width: number; height: number },
+): Box {
+  const k = Math.max(1, scale);
+  const c = clampCameraCenter(
+    { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+    k,
+    drawn,
+    viewport,
+  );
+  const width = Math.min(drawn.width / k, viewport.width);
+  const height = Math.min(drawn.height / k, viewport.height);
+  return { x: c.x - width / 2, y: c.y - height / 2, width, height };
+}
+
+/**
+ * Hold, pan or pull back to a zoom whose target is `target` when the zoom
+ * before it shows `window` (`zoomWindow`; CSS px of the capture viewport).
+ * Asked only of an adjacent pair (no room for a return between them): that
+ * is the caller's. In order: a `waited` pair returns; the target grown by
+ * `fitMarginPx` inside the dead zone (the window inset by `DEAD_INSET` of
+ * its width and height) holds; its centre within `PAN_REACH` windows of the
+ * window's centre (`max(|dx| / width, |dy| / height)`) pans; otherwise it
+ * returns. Nothing measured in time decides it.
+ *
+ * The band: a pair is `banded` when it is within `ZONE_BAND` of a threshold.
+ * For the dead zone that is the smallest share of the window's width or
+ * height left clear round the grown target (negative when it pokes out)
+ * within `ZONE_BAND` of `DEAD_INSET`; for the reach, `reach` within
+ * `ZONE_BAND` of `PAN_REACH`. There `previous`, the side the flow's earlier
+ * take recorded for this pair, wins when it is one of that threshold's two
+ * sides (hold or pan at the dead zone, pan or return at the reach); any
+ * other `previous` leaves the rule's side. A layout that moved a target by
+ * less than the band then cannot flip the camera between two recordings.
+ */
+export function zoneArrives(
+  window: Box,
+  target: Box,
+  opts: { waited: boolean; previous?: "hold" | "pan" | "return" | null },
+): { arrives: "hold" | "pan" | "return"; banded: boolean } {
+  if (opts.waited) return { arrives: "return", banded: false };
+  const m = CAMERA_DEFAULTS.fitMarginPx;
+  const clear = Math.min(
+    (target.x - m - window.x) / window.width,
+    (target.y - m - window.y) / window.height,
+    (window.x + window.width - (target.x + target.width + m)) / window.width,
+    (window.y + window.height - (target.y + target.height + m)) / window.height,
+  );
+  const reach = Math.max(
+    Math.abs(target.x + target.width / 2 - (window.x + window.width / 2)) /
+      window.width,
+    Math.abs(target.y + target.height / 2 - (window.y + window.height / 2)) /
+      window.height,
+  );
+  const rule =
+    clear >= DEAD_INSET ? "hold" : reach <= PAN_REACH ? "pan" : "return";
+  const { previous } = opts;
+  if (Math.abs(clear - DEAD_INSET) <= ZONE_BAND) {
+    return {
+      arrives: previous === "hold" || previous === "pan" ? previous : rule,
+      banded: true,
+    };
+  }
+  if (Math.abs(reach - PAN_REACH) <= ZONE_BAND) {
+    return {
+      arrives: previous === "pan" || previous === "return" ? previous : rule,
+      banded: true,
+    };
+  }
+  return { arrives: rule, banded: false };
+}
+
 /**
  * Whether the camera returns to full frame between a zoom held until
  * `heldUntilMs` and the next arriving at `nextArrivalMs`: the gap has to pay
@@ -702,7 +858,8 @@ export function returnsBetween(
 }
 
 /**
- * Whether the camera pans or returns on its way to `seed`, as drawn: the
+ * Whether the camera holds, pans or returns on its way to `seed`, as drawn
+ * (a hold is a pan to the window before, `solveCamera`): the
  * record (`seed.arrives`), never decided over, so a record that leaves no
  * room for a return draws a return squeezed into the gap it has; its fit
  * is checked where it is written (`decideCamera`). A zoom with no record
@@ -710,7 +867,7 @@ export function returnsBetween(
  * before it draws), drawn as a return and named in `solveCamera`'s
  * `unrecorded`, never decided by the clock.
  */
-function arrivesOf(seed: Seed): "pan" | "return" {
+function arrivesOf(seed: Seed): "hold" | "pan" | "return" {
   return seed.arrives ?? "return";
 }
 
@@ -725,7 +882,7 @@ export type ArrivesRule = (
   holds: readonly { startMs: number; endMs: number }[],
   edited: (before: Seed, seed: Seed) => boolean,
   timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-) => "pan" | "return";
+) => "hold" | "pan" | "return";
 
 /**
  * Where the pull-out of a zoom with no zoom after it lands, unless the
@@ -863,7 +1020,9 @@ function insertNeutralKeys(
     // the opening key is a zoom, stamped `zoomInMs` by `solveCamera`.
     const latestMs =
       next.outputTimeMs - next.plannedTransitionMs - neutral.minPlateauMs;
-    if (arrivesOf(next) === "pan") {
+    // A hold is drawn as this pan, to a key `solveCamera` set on this one's
+    // centre and scale: the move goes nowhere.
+    if (arrivesOf(next) !== "return") {
       // No room to return: the camera pans straight to the next beat. That
       // pan is the next key's move, and it used to keep the push-in's
       // `zoomInMs` — 1300ms at the default smoothness — so on two clicks a
@@ -1067,7 +1226,9 @@ function zoomBetween(
 }
 
 /**
- * Camera state at an output time. Eased between keys — never a cut.
+ * Camera state at an output time. Eased between keys — never a cut, except
+ * into a key marked `cut` (a reduced-motion export), which holds the
+ * departing key to the middle of the move's window and then shows its own.
  *
  * This has no notion of a timeline hold: `outputTimeMs` is the only input,
  * and a hold is just a stretch of output time where `toSourceMs` happens to
@@ -1118,6 +1279,10 @@ export function sampleCamera(
       windowMs <= 0
         ? 1
         : (outputTimeMs - (to.outputTimeMs - windowMs)) / windowMs;
+    if (to.cut) {
+      const at = raw < 0.5 ? from : to;
+      return { center: at.center, scale: at.scale };
+    }
     return zoomBetween(from, to, springEase(clamp(raw, 0, 1), to.stiffness));
   }
   return { center: last.center, scale: last.scale };

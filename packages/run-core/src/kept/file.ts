@@ -3,8 +3,10 @@
 import { type DemoScript, DemoScriptSchema } from "@demoman/scene-schema";
 import {
   cutToBytes,
+  EXPORT_MOTION_VALUES,
   EXPORT_QUALITY_VALUES,
   type ExportQuality,
+  isExportMotion,
 } from "../export/target.js";
 import type { RecordingFrameRate } from "../recording-frame-rate.js";
 import { unreadVersion } from "../run-host.js";
@@ -14,6 +16,12 @@ import type { KeptReceipt } from "./receipt.js";
 export const KEPT_VERSION = 2;
 /** The first format: screens and `from` lived in the recipe. Read, never written. */
 const KEPT_V1 = 1;
+/** Written instead of 2 only when an output is reduced (`KeptOutput.motion`):
+ *  a Demoman from before the option reads 1 and 2 and refuses 3 as "written
+ *  by a newer Demoman; update Demoman", where reading it as 2 would drop the
+ *  motion and refresh the file at full motion. Every all-full file stays 2,
+ *  byte for byte. */
+const KEPT_V3 = 3;
 /** Where a repo flow's recipe lives. */
 export const FLOWS_DIR = ".demoman/flows";
 /** Where repos added before `demoman add` keep them: read, and moved to
@@ -29,6 +37,9 @@ export type KeptOutput = {
   fileType: "mp4" | "gif";
   aspect: "auto" | "16:9" | "9:16";
   quality: ExportQuality;
+  /** Exported with reduced motion (`ExportMotion`). Absent: full, and
+   *  written only when reduced, so a file kept before reads the same. */
+  motion?: "reduced";
 };
 
 /** A receipt's page screens (receipt version 3): the take's own pictures of
@@ -150,9 +161,13 @@ export function parseKept(text: string, file: string): Parsed {
   }
   if (!isObj(raw)) return bad("is not a JSON object");
   const v1 = raw.keptVersion === KEPT_V1;
-  if (!v1 && raw.keptVersion !== KEPT_VERSION)
+  if (!v1 && raw.keptVersion !== KEPT_VERSION && raw.keptVersion !== KEPT_V3)
     return bad(
-      unreadVersion("keptVersion", raw.keptVersion, [KEPT_V1, KEPT_VERSION]),
+      unreadVersion("keptVersion", raw.keptVersion, [
+        KEPT_V1,
+        KEPT_VERSION,
+        KEPT_V3,
+      ]),
     );
   if (typeof raw.name !== "string" || raw.name === "")
     return bad("name must be a non-empty string");
@@ -243,11 +258,16 @@ export function parseKept(text: string, file: string): Parsed {
       return bad(
         `outputs[${i}].quality must be one of ${EXPORT_QUALITY_VALUES.join(", ")}`,
       );
+    if (o.motion !== undefined && !isExportMotion(o.motion))
+      return bad(
+        `outputs[${i}].motion must be one of ${EXPORT_MOTION_VALUES.join(", ")}`,
+      );
     outputs.push({
       path: o.path,
       fileType: o.fileType,
       aspect: o.aspect,
       quality: o.quality as ExportQuality,
+      ...(o.motion === "reduced" ? { motion: "reduced" as const } : {}),
     });
   }
   let migrated: KeptReceipt | null = null;
@@ -310,7 +330,9 @@ export function keptFileName(name: string): string {
 
 export function serializeKept(k: KeptVideo): string {
   const ordered = {
-    keptVersion: k.keptVersion,
+    keptVersion: k.outputs.some((o) => o.motion === "reduced")
+      ? KEPT_V3
+      : k.keptVersion,
     flow: k.flow,
     name: k.name,
     script: k.script,
@@ -328,6 +350,7 @@ export function serializeKept(k: KeptVideo): string {
       fileType: o.fileType,
       aspect: o.aspect,
       quality: o.quality,
+      ...(o.motion === undefined ? {} : { motion: o.motion }),
     })),
     report: k.report,
   };

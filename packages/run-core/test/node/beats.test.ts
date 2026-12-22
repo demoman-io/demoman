@@ -222,6 +222,19 @@ describe("room policy arrives", () => {
   // Red if `arrives` returns the wrong side of returnsBetween, or neededMs
   // stops being derived from it.
   it("pans a near gap and returns across a far one, and neededMs agrees", () => {
+    // Two zooms, the second's target half a window from the first's: a pan
+    // by where it is, so the clock alone decides below.
+    for (const [i, x] of [590, 950].entries()) {
+      expect(
+        policy.zooms({
+          actionId: `a${i}`,
+          anchorId: `n${i}`,
+          rect: { x, y: 380, width: 100, height: 40 },
+          unwaitedMs: 1000 + 6000 * i,
+          scale: 1,
+        }),
+      ).toBe(true);
+    }
     const near = { heldUntilMs: 650, clickMs: 650 + 350 + 500 };
     const far = { heldUntilMs: 650, clickMs: 650 + 350 + 6000 };
     expect(returns(near.heldUntilMs, near.clickMs)).toBe(false); // premise

@@ -4,6 +4,14 @@ import { clamp } from "../geometry.js";
 import { CAMERA_DEFAULTS } from "../plan/camera.js";
 import type { CameraIntent } from "../plan/types.js";
 
+/** What a target is sized from: the recording's size and its stills' sizes.
+ *  A bundle is one; so is a held take's stills known before they are taken
+ *  (the room policy's, `room.ts` in `@demoman/run-core`). */
+export interface StillSizes {
+  viewport: FrameBundle["viewport"];
+  keyframes: readonly { width: number; height: number }[];
+}
+
 /**
  * How the MP4 encoder is asked to work, beyond the target's bitrate. Absent
  * on every preset: the encode is then the bitrate alone, as it always was.
@@ -246,7 +254,7 @@ export const STILL_VERTICAL_1080: RenderTarget = {
  * stream is surface-capped and gets upscaled, keyframes honour emulated DPR).
  * Pick the largest target the keyframes can actually back.
  */
-export function pickLandscapeTarget(bundle: FrameBundle): RenderTarget {
+export function pickLandscapeTarget(bundle: StillSizes): RenderTarget {
   const widest = Math.max(...bundle.keyframes.map((k) => k.width), 0);
   if (widest >= LANDSCAPE_4K.width) return LANDSCAPE_4K;
   if (widest >= LANDSCAPE_1440P.width) return LANDSCAPE_1440P;
@@ -260,7 +268,7 @@ export function pickLandscapeTarget(bundle: FrameBundle): RenderTarget {
  * as `pickLandscapeTarget` must for a 16:9 frame, it got 1440's 2560
  * (review, 2026-10-06).
  */
-export function pickAutoTier(bundle: FrameBundle): RenderTarget {
+export function pickAutoTier(bundle: StillSizes): RenderTarget {
   const longest = Math.max(
     ...bundle.keyframes.map((k) => Math.max(k.width, k.height)),
     0,
@@ -273,7 +281,7 @@ export function pickAutoTier(bundle: FrameBundle): RenderTarget {
 /** The MP4 tier the keyframes back for a demo of `aspect`: along their long
  *  side for Auto (`pickAutoTier`), by width for a fixed shape. */
 export function pickMp4Tier(
-  bundle: FrameBundle,
+  bundle: StillSizes,
   aspect: SceneAspect,
 ): RenderTarget {
   return aspect === "auto" ? pickAutoTier(bundle) : pickLandscapeTarget(bundle);

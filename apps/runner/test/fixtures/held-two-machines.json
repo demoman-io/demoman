@@ -23,7 +23,7 @@
     ]
   },
   "decisions": {
-    "cameraRules": "beats",
+    "cameraRules": "zones",
     "arrivesFinal": true,
     "tailMs": null,
     "zoomDefault": { "scale": 1.2, "stillScale": 2 },

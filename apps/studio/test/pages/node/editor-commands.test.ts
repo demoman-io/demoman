@@ -1,13 +1,18 @@
 import {
+  CAMERA_DEFAULTS,
   decideCamera,
+  decideZonesAgain,
+  drawnZoomScale,
   type FrameBundle,
   isHeld,
   motionTimings,
   planScene,
   resolvePlan,
   returnsBetween,
+  zoneArrives,
+  zoomWindow,
 } from "@demoman/compositor";
-import { refilmScript } from "@demoman/run-core";
+import { drawnCover, refilmScript } from "@demoman/run-core";
 import {
   MOTION_DEFAULTS,
   type SceneDocument,
@@ -21,6 +26,7 @@ import {
   applyCommand,
   type EditCommand,
   GoneError,
+  mayDecideCamera,
 } from "../../../pages/src/editor/commands";
 import { initEditor, runCommand, undo } from "../../../pages/src/editor/state";
 
@@ -1232,5 +1238,329 @@ describe("an unstamped take's upcast, written by an edit, draws what it drew in 
     );
     expect(renamed.arrivesFinal).toBeUndefined();
     expect(keys(renamed)).toEqual(keys(scene));
+  });
+});
+
+// Spec 2026-12 camera zones, §B4 and open question 6 A: a zones take's
+// edit is decided by the zone rule, and only for the pairs it moved; an
+// older take's by its own rule, as before.
+describe("a zones take's edits decide only the pairs they moved", () => {
+  // Every pair adjacent: at most 1800 ms apart (act-1 at 400, the rest
+  // round act-2 at 3200), under what a return needs at the default
+  // smoothness (asserted below).
+  const bundle = proceduralBundle();
+  const timings = motionTimings(MOTION_DEFAULTS.smoothness);
+  /** Left of the 1280x800 page, and far to its right. */
+  const L = { x: 320, y: 400 };
+  const R = { x: 1100, y: 400 };
+  const zoom = (
+    id: string,
+    actionId: string,
+    offsetMs: number,
+    point: { x: number; y: number },
+    arrives: "hold" | "pan" | "return",
+  ) => ({
+    id,
+    kind: "zoom" as const,
+    point,
+    marker: { actionId, offsetMs },
+    scale: 1.8,
+    arrives,
+  });
+  const take = (
+    camera: ReturnType<typeof zoom>[],
+    cameraRules: "zones" | "beats" = "zones",
+  ): SceneDocument =>
+    SceneDocumentSchema.parse({
+      ...readonlyScene(),
+      cameraRules,
+      arrivesFinal: true,
+      camera,
+    });
+  const arrives = (s: SceneDocument) =>
+    Object.fromEntries(s.camera.map((c) => [c.id, c.arrives]));
+  /** Records the rule would not make: z-2 and z-4 would hold, z-3 return. */
+  const four = (rules?: "zones" | "beats") =>
+    take(
+      [
+        zoom("z-1", "act-1", 0, L, "return"),
+        zoom("z-2", "act-2", -1000, L, "pan"),
+        zoom("z-3", "act-2", 0, R, "pan"),
+        zoom("z-4", "act-2", 500, R, "pan"),
+      ],
+      rules,
+    );
+  const between = {
+    kind: "addZoom",
+    marker: { actionId: "act-2", offsetMs: -500 },
+    target: { kind: "point", x: L.x, y: L.y },
+    scale: 1.8,
+  } as const;
+
+  it("the fixture's premise: every pair adjacent, and the rule disagrees with every record", () => {
+    const at = new Map(bundle.markers.map((m) => [m.actionId, m.sourceTimeMs]));
+    expect([at.get("act-1"), at.get("act-2")]).toEqual([400, 3200]);
+    // The widest pair, z-1 to z-2 at act-2 - 1000.
+    expect(returnsBetween(400, 2200, timings)).toBe(false);
+    // Deciding every pair moves every record: so a record kept below was
+    // kept, not decided to the same side.
+    expect(arrives(decideZonesAgain(four(), bundle, null, null))).toEqual({
+      "z-1": "return",
+      "z-2": "hold",
+      "z-3": "return",
+      "z-4": "hold",
+    });
+  });
+
+  // Red if the zones edit decides every pair, or decides by the clock.
+  it("addZoom between two zooms decides the two pairs either side, and keeps the rest", () => {
+    const after = applyCommand(four(), between, () => "z-new", bundle);
+    expect(arrives(after)).toEqual({
+      "z-1": "return",
+      "z-2": "pan",
+      "z-new": "hold",
+      "z-3": "return",
+      "z-4": "pan",
+    });
+    expect(after.cameraRules).toBe("zones");
+    expect(after.arrivesFinal).toBe(true);
+  });
+
+  // A load is a known wait, as it is in the walk (`waitedSince`): a pair an
+  // edit makes adjacent across one returns, where with no load it would
+  // hold. Red if the Studio ignores `startedLoad`: the added zoom holds.
+  it("addZoom that makes a pair adjacent across a load records a return", () => {
+    const loaded = (startedLoad: boolean): SceneDocument => {
+      const scene = take([
+        zoom("z-1", "act-1", 0, L, "return"),
+        zoom("z-far", "act-3", 0, R, "return"),
+      ]);
+      return SceneDocumentSchema.parse({
+        ...scene,
+        actions: scene.actions.map((a) =>
+          a.id === "act-1" && startedLoad ? { ...a, startedLoad: true } : a,
+        ),
+      });
+    };
+    const near = {
+      kind: "addZoom",
+      marker: { actionId: "act-2", offsetMs: -1000 },
+      target: { kind: "point", x: L.x + 20, y: L.y },
+      scale: 1.8,
+    } as const;
+    // Premise: the load is recorded where the walk records it, on the step
+    // before the added zoom's, and z-1 and the added zoom are adjacent
+    // (2200 is under what a return needs).
+    expect(
+      loaded(true).actions.flatMap((a) => (a.startedLoad ? [a.id] : [])),
+    ).toEqual(["act-1"]);
+    expect(returnsBetween(400, 2200, timings)).toBe(false);
+    // With no load the rule holds the added zoom in z-1's window.
+    expect(
+      arrives(applyCommand(loaded(false), near, () => "z-new", bundle))[
+        "z-new"
+      ],
+    ).toBe("hold");
+    const after = applyCommand(loaded(true), near, () => "z-new", bundle);
+    expect(arrives(after)).toEqual({
+      "z-1": "return",
+      "z-new": "return",
+      "z-far": "return",
+    });
+  });
+
+  // The control for the rule switch in `applyCommand` (spec, open question
+  // 6 A): an older take's edit is decided by its own rule. Red if every take
+  // is decided by zones: the added zoom would hold.
+  it("addZoom on a beats take decides by the legacy rule and moves no other record", () => {
+    const after = applyCommand(four("beats"), between, () => "z-new", bundle);
+    expect(arrives(after)).toEqual({
+      // The first has no zoom before it: today's path drops its record,
+      // which nothing draws.
+      "z-1": undefined,
+      "z-2": "pan",
+      "z-new": "pan",
+      "z-3": "pan",
+      "z-4": "pan",
+    });
+  });
+
+  // Carried from the hold's drawing: a hold is drawn in the window of the
+  // zoom before it, so retargeting that zoom decides the hold again, and
+  // the zoom after the hold, whose window moved with it. Red if the hold
+  // keeps a window that is no longer drawn, or the chain stops at it.
+  it("retargeting the zoom a hold is drawn in decides the hold again, and the one after it", () => {
+    const held = take([
+      zoom("z-1", "act-1", 0, L, "return"),
+      zoom("z-2", "act-2", -1000, { x: 470, y: 400 }, "hold"),
+      zoom("z-3", "act-2", 0, { x: 600, y: 400 }, "pan"),
+    ]);
+    // Premise: the records are the rule's own: z-2 holds in z-1's window,
+    // and z-3 sits outside that window's dead zone.
+    expect(arrives(decideZonesAgain(held, bundle, null, null))).toEqual(
+      arrives(held),
+    );
+    const after = applyCommand(
+      held,
+      { kind: "setZoomTarget", id: "z-1", point: R },
+      ids(),
+      bundle,
+    );
+    // z-2 is now a pan from z-1's window at the right, so drawn in its own
+    // window, in whose dead zone z-3 sits.
+    expect(arrives(after)).toEqual({
+      "z-1": "return",
+      "z-2": "pan",
+      "z-3": "hold",
+    });
+  });
+
+  // A 9:16 take decided in the frame it is drawn in, its crop. Red if
+  // `setAspect` decides nothing on a zones take.
+  it("setAspect to 9:16 turns a landscape hold whose target leaves the crop into a pan", () => {
+    const near = { x: 790, y: 400 };
+    const pair = take([
+      zoom("z-1", "act-1", 0, { x: 640, y: 400 }, "return"),
+      zoom("z-2", "act-2", -1000, near, "hold"),
+    ]);
+    const viewport = pair.meta.capture.viewport;
+    const target = { ...near, width: 0, height: 0 };
+    const centre = { x: 640, y: 400, width: 0, height: 0 };
+    const cover = drawnCover(
+      viewport,
+      { aspect: "9:16", branding: pair.branding },
+      bundle,
+    );
+    if (cover === null) throw new Error("9:16 draws in no crop");
+    // Premise: in the landscape window z-2 is in the dead zone; in the
+    // 9:16 crop's, at the vertical cap, it is out of it and within reach.
+    expect(pair.canvas.aspect).toBe("16:9");
+    expect(
+      zoneArrives(zoomWindow(centre, 1.8, viewport, viewport), target, {
+        waited: false,
+      }).arrives,
+    ).toBe("hold");
+    const capped = drawnZoomScale(
+      target,
+      Math.min(1.8, CAMERA_DEFAULTS.verticalMaxScale),
+      cover,
+    );
+    expect(
+      zoneArrives(zoomWindow(centre, capped, cover, viewport), target, {
+        waited: false,
+      }).arrives,
+    ).toBe("pan");
+    const vertical = applyCommand(
+      pair,
+      { kind: "setAspect", aspect: "9:16" },
+      ids(),
+      bundle,
+    );
+    expect(arrives(vertical)).toEqual({ "z-1": "return", "z-2": "pan" });
+    // An aspect that draws in the same window, the whole viewport, decides
+    // nothing.
+    expect(
+      drawnCover(viewport, { aspect: "auto", branding: pair.branding }, bundle),
+    ).toBeNull();
+    expect(
+      drawnCover(viewport, { aspect: "16:9", branding: pair.branding }, bundle),
+    ).toBeNull();
+    const auto = applyCommand(
+      pair,
+      { kind: "setAspect", aspect: "auto" },
+      ids(),
+      bundle,
+    );
+    expect(arrives(auto)).toEqual(arrives(pair));
+  });
+
+  // They move time, not targets. Red if a beat or smoothness edit on a
+  // zones take decides by the legacy rule (it would pan every short
+  // return) or by zones (z-2 and z-4 would hold).
+  it.each([
+    ["setGap", { kind: "setGap", afterActionId: "act-1", durationMs: 300 }],
+    ["setMotion", { kind: "setMotion", patch: { smoothness: 0.2 } }],
+  ] as const)("%s decides nothing again", (_name, command) => {
+    const after = applyCommand(four(), command, ids(), bundle);
+    expect(arrives(after)).toEqual(arrives(four()));
+  });
+
+  // A zoom whose step is cut is not drawn, so the zoom after it gets
+  // another zoom before it, and a hold would keep a window nobody draws.
+  // Red if a removed piece decides nothing on a zones take.
+  it("removePiece over a zoomed step decides the zoom after it again", () => {
+    const three = take([
+      zoom("z-1", "act-1", 0, L, "return"),
+      zoom("z-a", "act-2", 0, R, "return"),
+      // 800 ms after act-2's click, on a step of its own.
+      zoom("z-b", "act-3", -5000, R, "hold"),
+    ]);
+    // Premise: the records are the rule's own, z-b holding in z-a's window.
+    expect(arrives(decideZonesAgain(three, bundle, null, null))).toEqual(
+      arrives(three),
+    );
+    const cut = applyCommand(
+      three,
+      {
+        kind: "removePiece",
+        start: { actionId: "act-2", sourceOffsetMs: -300 },
+        end: { actionId: "act-2", sourceOffsetMs: 300 },
+      },
+      ids(),
+      bundle,
+    );
+    // Premise: the piece holds act-2's click, so z-a is not drawn.
+    expect(cut.edits.removed).toHaveLength(1);
+    expect(arrives(cut)["z-b"]).not.toBe("hold");
+    expect(arrives(cut)["z-1"]).toBe("return");
+  });
+
+  // A 9:16 take's crop is the frame less its padding, so the padding moves
+  // the window every pair was decided in. Red if only `setAspect` counts as
+  // moving the frame.
+  it("a padding change on a 9:16 take decides every pair in the new crop", () => {
+    const tall = SceneDocumentSchema.parse({
+      ...four(),
+      canvas: { ...four().canvas, aspect: "9:16" },
+    });
+    const padded = { ...tall.branding, padding: tall.branding.padding + 0.1 };
+    const viewport = tall.meta.capture.viewport;
+    const cover = (branding: typeof padded) =>
+      drawnCover(viewport, { aspect: "9:16", branding }, bundle);
+    // Premise: the padding moves the crop, and the records are not the
+    // rule's own in the new one.
+    expect(cover(padded)).not.toEqual(cover(tall.branding));
+    const after = applyCommand(
+      tall,
+      { kind: "setBranding", patch: { padding: padded.padding } },
+      ids(),
+      bundle,
+    );
+    expect(after.branding.padding).toBe(padded.padding);
+    expect(arrives(after)).not.toEqual(arrives(tall));
+    expect(arrives(after)).toEqual(
+      arrives(decideZonesAgain(after, bundle, null, cover(padded))),
+    );
+  });
+
+  // The session waits for the motion hints only for an edit this names,
+  // and a zones edit decides on the timeline they shape. Red if a level
+  // or frame edit on a zones take decides without them.
+  it("every edit that can decide a zones take waits for the motion hints", () => {
+    const level = { kind: "setZoomScale", id: "z-2", scale: 1.3 } as const;
+    const aspect = { kind: "setAspect", aspect: "9:16" } as const;
+    const padding = { kind: "setBranding", patch: { padding: 0.1 } } as const;
+    for (const command of [level, aspect, padding]) {
+      expect(mayDecideCamera(command, four()), command.kind).toBe(true);
+      // An older take's level or frame edit decides nothing, as before.
+      expect(mayDecideCamera(command, four("beats")), command.kind).toBe(false);
+    }
+  });
+
+  // Red if a zones zoom edit with no frames decides on nothing.
+  it("refuses a zoom edit with no frames loaded, saying why", () => {
+    expect(() => applyCommand(four(), between, () => "z-new")).toThrow(
+      "this video's frames are not loaded, so the camera's pan or return across this edit cannot be decided again; nothing was changed",
+    );
   });
 });

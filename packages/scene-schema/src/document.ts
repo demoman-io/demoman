@@ -8,7 +8,7 @@ import { DEFAULT_WALLPAPER_ID } from "./wallpapers.js";
  *  this version a key the parse drops reads as a newer build's
  *  (`unknownFields`), and the Studio will not save the take, so a removed
  *  field needs a bump and a step that drops it. */
-export const CURRENT_SCHEMA_VERSION = 18;
+export const CURRENT_SCHEMA_VERSION = 19;
 
 const Rect = z.object({
   x: z.number(),
@@ -113,6 +113,14 @@ const actionBase = {
    * to the fingerprint.
    */
   rect: Rect.optional(),
+  /**
+   * The page began loading a new document during this step (v19), as the
+   * walk counted it: a known wait the camera returns through between two
+   * zooms either side of it, where the Studio decides a pair again
+   * (`decideZonesAgain`) as the walk did (`waitedSince`). Absent: no load
+   * was seen, or the take predates the field.
+   */
+  startedLoad: z.literal(true).optional(),
 };
 
 const MoveTo = z.object({
@@ -404,7 +412,8 @@ const CameraEvent = z.object({
    */
   scaleSetBy: z.enum(["script", "author"]).optional(),
   /**
-   * How the camera reaches this zoom: `pan` slides from the zoom before it,
+   * How the camera reaches this zoom: `hold` stays where the zoom before it
+   * was drawn (no move; v19), `pan` slides from the zoom before it,
    * `return` pulls back to full frame first. Decided once when the take is
    * assembled (the beat plan's answer, checked for fit on the take's own
    * timeline) and again, once, when the author moves the beats in the
@@ -412,7 +421,13 @@ const CameraEvent = z.object({
    * it. Absent: the renderer's own clock (every take recorded before
    * 2026-11-13 and never edited since).
    */
-  arrives: z.enum(["pan", "return"]).optional(),
+  arrives: z.enum(["pan", "return", "hold"]).optional(),
+  /**
+   * This zoom's hold-or-pan-or-return sat within `ZONE_BAND` of a threshold,
+   * so the next recording of the flow reads its side rather than deciding
+   * again. Written by the walk on a first recording in the band.
+   */
+  banded: z.literal(true).optional(),
 });
 
 /**
@@ -1009,9 +1024,10 @@ export const SceneDocumentSchema = z
      * threw (it says who made the records, not that they were checked).
      * Absent on a take saved before the field: read it through
      * `cameraRulesOf` in the compositor, which needs the bundle for a held
-     * take. An optional field, so no schema version.
+     * take. `zones`: hold, pan or return decided from the window and the
+     * target (`zoneArrives`). An optional field, so no schema version.
      */
-    cameraRules: z.enum(["clock", "beats"]).optional(),
+    cameraRules: z.enum(["clock", "beats", "zones"]).optional(),
     /** See `ZoomSkipped`. */
     zoomsSkipped: z.array(ZoomSkipped).optional(),
     /** See `ZoomDefault`. */

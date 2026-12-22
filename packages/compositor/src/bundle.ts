@@ -844,7 +844,7 @@ export function isHeld(bundle: Pick<FrameBundle, "clock">): boolean {
 export function cameraRulesOf(
   scene: Pick<SceneDocument, "cameraRules" | "pacing">,
   bundle: Pick<FrameBundle, "clock"> | null,
-): "clock" | "beats" {
+): "clock" | "beats" | "zones" {
   if (scene.cameraRules !== undefined) return scene.cameraRules;
   return scene.pacing !== undefined || (bundle !== null && isHeld(bundle))
     ? "beats"

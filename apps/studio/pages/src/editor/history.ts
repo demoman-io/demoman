@@ -1,10 +1,6 @@
 import type { FrameBundle, TimeSpan } from "@demoman/compositor";
 import { type SceneDocument, SceneDocumentSchema } from "@demoman/scene-schema";
-import {
-  type CameraRule,
-  decideCameraAgain,
-  decidePairsAgain,
-} from "./commands";
+import { type CameraRule, decideBy } from "./commands";
 
 /**
  * Per-command undo (spec 2026-11-28 second writer, §6). An entry holds the
@@ -94,6 +90,8 @@ export const entryMayDecideCamera = (
   scene: SceneDocument,
 ): boolean =>
   entry.decided === "all" ||
+  entry.decided === "zones" ||
+  entry.decided === "zonesAll" ||
   (entry.decided === "pairs" &&
     scene.camera.some((c) => c.arrives !== undefined));
 
@@ -224,6 +222,11 @@ const decidedFrom = (scene: SceneDocument): unknown => ({
   holds: scene.edits.holds,
   removed: scene.edits.removed,
   trim: scene.edits.trim,
+  // A zones take's records were decided in its frame (`drawnCover`).
+  frame:
+    scene.cameraRules === "zones"
+      ? [scene.canvas.aspect, scene.branding.padding]
+      : null,
 });
 
 // Removals first, then additions at their recorded indexes in order, so an
@@ -271,15 +274,11 @@ function move(
         draft.camera = structuredClone(target.camera);
         if (target.arrivesFinal === undefined) delete draft.arrivesFinal;
         else draft.arrivesFinal = target.arrivesFinal;
-      } else
-        draft =
-          entry.decided === "pairs"
-            ? decidePairsAgain(scene, draft, bundle, hints)
-            : decideCameraAgain(draft, bundle, hints);
+      } else draft = decideBy(entry.decided, scene, draft, bundle, hints);
     }
   } catch (error) {
-    // Not another writer's change: `decideCameraAgain` or
-    // `decidePairsAgain` refusing a take with records and no frames. The entry is still good once they load.
+    // Not another writer's change: `decideBy` refusing a take with records
+    // and no frames. The entry is still good once they load.
     return {
       failed: error instanceof Error ? error.message : String(error),
     };

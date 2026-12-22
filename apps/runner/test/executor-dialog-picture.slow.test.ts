@@ -18,9 +18,12 @@ import { ownVideo, WALLPAPERS_DIR } from "./fixture.js";
 import { sampleMp4 } from "./mp4-probe.js";
 
 // Measured locally (2026-11-21, Mac): the run about 5 s, the export about 5 s
-// (the whole file 10.7 s); the timeouts are x5 for CI (fff4505) with margin.
+// (the whole file 10.7 s). The export is drawn on the CPU on the Linux
+// runner, so its limit is measured there, not scaled: the file took 248 to
+// 278 s on three runners and ran past 420 s on one that ran its whole shard
+// 1.6 times as slow (2026-12-21).
 const RUN_MS = 120_000;
-const EXPORT_MS = 300_000;
+const EXPORT_MS = 780_000;
 const VIEWPORT = { width: 1280, height: 800 };
 const BLUE: [number, number, number] = [0x1a, 0x73, 0xe8];
 const GREEN: [number, number, number] = [0x16, 0xa3, 0x4a];
@@ -141,6 +144,14 @@ describe("a confirm() answered in a held take", () => {
       if (answer.outcome !== "saved" || answer.fileType === "stills") {
         throw new Error(JSON.stringify(answer));
       }
+      // Every press is drawn on its point (spec camera-zones §B8 test 5):
+      // the export checks the drawn pointer at each one and says each miss.
+      // Red when the pointer is drawn off where it pressed, by more than
+      // 2 px at 1920 wide.
+      expect(
+        answer.warnings.cursorOffPress,
+        JSON.stringify(answer.warnings),
+      ).toEqual([]);
       const win = answer.screens?.moments[0]?.window;
       expect(win, JSON.stringify(answer.screens)).toBeDefined();
       const w = win as { x: number; y: number; width: number; height: number };

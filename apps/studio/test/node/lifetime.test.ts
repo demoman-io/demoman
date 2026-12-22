@@ -41,6 +41,7 @@ interface Serve {
     finish(a: ExportAnswer): void;
     onProgress: (p: Exporting) => void;
     quality: string | undefined;
+    motion?: string;
   }[];
   /** Each exit, and whether studio.json was still there when it ran. */
   exits: { code: number; stateLeft: boolean }[];
@@ -169,8 +170,22 @@ async function serve(
   const pagesDir = o.pagesDir ?? join(home, "pages");
   if (o.pagesDir === undefined) await writePages(pagesDir);
 
-  const run: RunExport = (takeId, _fileType, _jobId, onProgress, { quality }) =>
-    new Promise((finish) => runs.push({ takeId, finish, onProgress, quality }));
+  const run: RunExport = (
+    takeId,
+    _fileType,
+    _jobId,
+    onProgress,
+    { quality, motion },
+  ) =>
+    new Promise((finish) =>
+      runs.push({
+        takeId,
+        finish,
+        onProgress,
+        quality,
+        ...(motion === undefined ? {} : { motion }),
+      }),
+    );
 
   void runServe({
     home,
@@ -835,6 +850,36 @@ describe("the window and export routes", () => {
       if (s.runs.length !== 1) throw new Error(`${s.runs.length} runs started`);
     });
     expect(s.runs[0]?.quality).toBe("full");
+  });
+
+  // Red if the route drops the editor's motion, or lets one through that
+  // the export would refuse or ignore.
+  it("a GIF's reduced motion reaches the run; a bad one, or one on stills, is 400", async () => {
+    const s = await serve();
+    const { takeId } = await seedTake(home);
+    const read = await call(s.state, `/api/takes/${takeId}/scene`);
+    const { revision } = read.json() as { revision: string };
+    for (const body of [
+      { fileType: "mp4", revision, motion: "calm" },
+      { fileType: "stills", revision, motion: "reduced" },
+    ]) {
+      const bad = await call(s.state, `/api/takes/${takeId}/exports`, {
+        method: "POST",
+        body,
+      });
+      expect(bad.status, bad.text).toBe(400);
+      expect(bad.json()).toMatchObject({ reason: "exportMotionInvalid" });
+    }
+    expect(s.runs).toEqual([]);
+    const started = await call(s.state, `/api/takes/${takeId}/exports`, {
+      method: "POST",
+      body: { fileType: "gif", revision, motion: "reduced" },
+    });
+    expect(started.status, started.text).toBe(200);
+    await vi.waitFor(() => {
+      if (s.runs.length !== 1) throw new Error(`${s.runs.length} runs started`);
+    });
+    expect(s.runs[0]?.motion).toBe("reduced");
   });
 
   it("ping's queued counts the export queue", async () => {

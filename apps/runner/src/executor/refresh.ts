@@ -49,6 +49,11 @@ import { codeClause, codeSpanText, prLine } from "./attach.js";
 import type { BrowserSession } from "./browser.js";
 import type { ScreensAnswer } from "./export.js";
 import {
+  type EarlierReceipt,
+  earlierReceiptOf,
+  takeCameraOf,
+} from "./flow-size.js";
+import {
   filmedAtOf,
   filmedCodeIn,
   libraryAhead,
@@ -169,6 +174,8 @@ type Job = {
   previous: KeptReceipt | null;
   /** What a note calls `previous`: its receipt, or the v1 file it came from. */
   previousAt: string;
+  /** `previous` as the run's zone band reads it (`flowTakeOf`). */
+  earlier: EarlierReceipt;
   receiptFile: string;
   /** The folder of screen images beside the receipt. */
   screensAt: string;
@@ -620,12 +627,17 @@ export async function refreshKept(
       const ahead = await libraryAhead(kept, previous, file, deps);
       if (ahead !== null) notes.push(ahead);
     }
-    if (previous === null)
-      notes.push(
-        receiptAt === null
-          ? noPrevious
-          : `${toFolder ? receiptAt : receiptFile} is missing`,
-      );
+    const missing =
+      receiptAt === null
+        ? noPrevious
+        : `${toFolder ? receiptAt : receiptFile} is missing`;
+    if (previous === null) notes.push(missing);
+    const previousAt =
+      "receipt" in had
+        ? toFolder
+          ? (receiptAt as string)
+          : receiptFile
+        : file;
     const script = scriptFor(kept, root, args.baseUrl);
     const { width, height } = script.viewport ?? DEVICE_DISPLAY;
     const display = `${width}x${height}@${kept.scale}`;
@@ -634,12 +646,8 @@ export async function refreshKept(
       {
         kept,
         previous,
-        previousAt:
-          "receipt" in had
-            ? toFolder
-              ? (receiptAt as string)
-              : receiptFile
-            : file,
+        previousAt,
+        earlier: earlierReceiptOf(kept, previous, previousAt, missing),
         receiptFile,
         screensAt:
           commit?.screens ??
@@ -854,6 +862,9 @@ type Filmed = {
   /** The stored report's dates on its last screen (not served); [] when
    *  none or the report is not had. */
   datesOnScreen: string[];
+  /** The take's camera as its receipt keeps it, read while its library is
+   *  still there; or why it cannot be read. */
+  camera: Awaited<ReturnType<typeof takeCameraOf>>;
   /** Wall-clock per stage, said once the video is delivered. */
   times: StageTimes;
 };
@@ -900,6 +911,8 @@ async function filmOne(
       ...(deps.pinnedNow === undefined ? {} : { pinnedNow: deps.pinnedNow }),
       // Refresh is the one reader of the last screen's dates.
       readDates: true,
+      // What the committed video's camera recorded, for the zone band.
+      earlierReceipt: job.earlier,
     });
     const answered: Record<string, unknown> = out.ok
       ? (out.value as Record<string, unknown>)
@@ -939,6 +952,7 @@ async function filmOne(
           not: `video ${takeId}'s run report ${"missing" in read ? "is missing" : `could not be read (${read.unreadable})`}`,
         };
   if ("not" in stored) deps.log(`refresh: "${kept.name}": ${stored.not}`);
+  const camera = await takeCameraOf(createLibrary(home), takeId);
   // Not served, so from the stored report; lost with it, and said above.
   const datesOnScreen =
     "value" in read ? ((read.value as RunReport).datesOnScreen ?? []) : [];
@@ -973,6 +987,7 @@ async function filmOne(
       unlisted: true,
       // A GIF has no quality to choose; export refuses one.
       ...(o.fileType === "mp4" ? { quality: o.quality } : {}),
+      ...(o.motion === undefined ? {} : { motion: o.motion }),
       ...(screensOnly ? { screensOnly: true } : {}),
     });
     if (!out.ok) return { failed: `${o.path}: ${out.detail}` };
@@ -1033,6 +1048,7 @@ async function filmOne(
     said,
     stored,
     datesOnScreen,
+    camera,
     times,
   });
   // A receipt with no settled screen is one no later refresh can compare,
@@ -1142,6 +1158,7 @@ async function deliverOne(
     said,
     stored,
     datesOnScreen,
+    camera,
     times,
   }: Filmed,
   deps: RefreshDeps,
@@ -1244,6 +1261,13 @@ async function deliverOne(
       const temp = await placeFolder(join(to, screensAt), shots.dir, deps.log);
       deps.log(`refresh: renamed ${relative(to, temp)} over ${screensAt}`);
       written.push(screensAt);
+      // The video's camera, for the next refresh's zone band; one that
+      // cannot be read leaves the receipt without it, said here and by the
+      // refresh that finds it missing.
+      if ("unread" in camera)
+        deps.log(
+          `refresh: ${receiptFile} keeps no camera record, so the next refresh decides the camera's band afresh: ${camera.unread}`,
+        );
       // Last: the receipt says what the committed video now shows.
       await put(
         receiptFile,
@@ -1263,6 +1287,7 @@ async function deliverOne(
           screensDir,
           // The committed files now show this script, whichever take made them.
           scriptDigest: scriptDigest(kept.script),
+          ...("unread" in camera ? {} : { camera: camera.camera }),
         }),
       );
     }
@@ -1293,6 +1318,14 @@ async function deliverOne(
     notes.push(note);
     deps.log(`refresh: "${kept.name}": ${note}`);
   }
+  // A replaced video whose camera rules differ from the committed one's, or
+  // whose committed rules could not be read, as its run report says it. A
+  // camera change alone never replaces a video: only changed screens do.
+  // Not a video with nothing to compare against (`same` null: no receipt,
+  // so delivered as new): its notes already say why, and there is no
+  // earlier video in the repo for this one to differ from.
+  const rules = report.cameraRulesChanged?.sentence ?? report.cameraRulesUnread;
+  if (same === false && rules !== undefined) notes.push(rules);
   const outcome =
     same === null
       ? predates

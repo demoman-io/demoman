@@ -22,7 +22,7 @@ import { CAMERA_DEFAULTS } from "../src/plan/camera";
  */
 export function fixtureScene(): SceneDocument {
   return {
-    schemaVersion: 18,
+    schemaVersion: 19,
     meta: {
       id: "scene-fixture-app",
       name: "Northwind invoices walkthrough",

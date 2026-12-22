@@ -1,12 +1,24 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FLOWS_DIR, type KeptVideo, serializeKept } from "@demoman/run-core";
+import {
+  createRoomPolicy,
+  FLOWS_DIR,
+  type KeptReceipt,
+  type KeptVideo,
+  scriptDigest,
+  serializeKept,
+} from "@demoman/run-core";
+import type { DemoScript } from "@demoman/scene-schema";
+import { MOTION_DEFAULTS } from "@demoman/scene-schema";
 import { describe, expect, it } from "vitest";
 import {
+  earlierReceiptOf,
   flowRegionOf,
   flowScaleOf,
   flowSizeOf,
+  flowTakeOf,
+  takeCameraOf,
 } from "../src/executor/flow-size.js";
 import type { Library } from "../src/executor/library.js";
 import type { VideoRecord, VideoStore } from "../src/executor/videos.js";
@@ -254,5 +266,258 @@ describe("flowRegionOf", () => {
     } finally {
       await pinned.done();
     }
+  });
+});
+
+describe("flowTakeOf", () => {
+  const script = {
+    scriptVersion: 8,
+    name: "Flow",
+    target: "https://app.example.com/",
+    steps: [
+      { do: "click", on: { stableId: "a" } },
+      { do: "pause", ms: 1000 },
+      { do: "click", on: { stableId: "b" } },
+    ],
+  } as DemoScript;
+  const acted = (actionId: string) => ({
+    do: "click",
+    actionId,
+    anchorDigest: null,
+    finishMs: null,
+    zoomOutMs: null,
+  });
+  const skeleton = {
+    kind: "ok",
+    skeleton: {
+      steps: [acted("ac-1"), { do: "pause", ms: 1000 }, acted("ac-2")],
+    },
+  };
+  const zoom = (actionId: string, more: object) => ({
+    kind: "zoom",
+    marker: { actionId, offsetMs: 0 },
+    ...more,
+  });
+  const scene = {
+    cameraRules: "zones",
+    camera: [
+      zoom("ac-1", { arrives: "return" }),
+      zoom("ac-2", { arrives: "pan", banded: true }),
+    ],
+  };
+  const flow = (
+    versions: ReturnType<typeof take>[],
+    read: { scene?: unknown; skeleton?: unknown },
+  ) => ({
+    store: { versions: async () => versions } as unknown as VideoStore,
+    library: {
+      getScene: async () => read.scene ?? null,
+      getSkeleton: async () => read.skeleton ?? { kind: "none" },
+      frameStore: () => ({ getBundle: async () => null }),
+    } as unknown as Library,
+  });
+
+  // Red if the zooms are not placed on their script steps (pauses counted),
+  // or the stamp is not read: the band would match no pair.
+  it("reads the latest video's zooms by script step, and its rules", async () => {
+    const { store, library } = flow([take("t")], { scene, skeleton });
+    expect(await flowTakeOf(store, library, video, script)).toEqual({
+      cameraRules: "zones",
+      sameScript: true,
+      zooms: new Map([
+        [0, { arrives: "return" }],
+        [2, { arrives: "pan", banded: true }],
+      ]),
+    });
+  });
+
+  // The author can add a second zoom on a step in the Studio, and a
+  // receipt naming a step twice is refused whole on the next refresh. Red
+  // if each zoom gets an entry, or the later one's side is the step's.
+  it("keeps one side per step, the earliest zoom's, when a step has two zooms", async () => {
+    const twice = {
+      cameraRules: "zones",
+      camera: [
+        zoom("ac-1", { arrives: "return" }),
+        zoom("ac-2", { arrives: "pan" }),
+        {
+          ...zoom("ac-2", { arrives: "hold" }),
+          marker: { actionId: "ac-2", offsetMs: 400 },
+        },
+      ],
+    };
+    const { library } = flow([take("t")], { scene: twice, skeleton });
+    const read = await takeCameraOf(library, "t");
+    if (!("camera" in read)) throw new Error(`unread: ${read.unread}`);
+    expect(read.camera.zooms).toEqual([
+      { step: 0, arrives: "return" },
+      { step: 2, arrives: "pan" },
+    ]);
+  });
+
+  // Red if a script whose steps changed reads as the same one.
+  it("tells another script from this one", async () => {
+    const { store, library } = flow([take("t")], { scene, skeleton });
+    const other = { ...script, steps: script.steps.slice(1) } as DemoScript;
+    const read = await flowTakeOf(store, library, video, other);
+    expect("sameScript" in read && read.sameScript).toBe(false);
+  });
+
+  // Report before you forgive: only a flow with no video is a first
+  // recording; every take that cannot be read says why.
+  it("says none only with no earlier video, and why it could not read one", async () => {
+    const empty = flow([], {});
+    expect(await flowTakeOf(empty.store, empty.library, video, script)).toEqual(
+      { none: true },
+    );
+    const kept = {
+      ...video,
+      kept: { root: "/repo", file: ".demoman/flows/flow.json" },
+    } as VideoRecord;
+    expect(await flowTakeOf(empty.store, empty.library, kept, script)).toEqual({
+      unread: expect.stringContaining(".demoman/flows/flow.json"),
+    });
+    const noScript = flow([take("t")], { scene });
+    expect(
+      await flowTakeOf(noScript.store, noScript.library, video, script),
+    ).toEqual({ unread: expect.stringContaining("keeps no script.json") });
+    const missing = flow([take("t")], { skeleton });
+    expect(
+      await flowTakeOf(missing.store, missing.library, video, script),
+    ).toEqual({ unread: "video t is missing" });
+  });
+
+  // Refresh records into a library of its own: the repo's receipt is the
+  // flow's last take. The pair is the band's own case: the first click in
+  // the middle, the second 0.76 windows right of it, past the 0.75 reach
+  // and inside its band, so the rule pulls back and a recorded pan is kept.
+  describe("on refresh, from the receipt", () => {
+    // The kept file's script, which both receipt writers digest, and the
+    // run's, which refresh rewrites for --base-url and the repo's logo path
+    // (`scriptFor`): one script all the same.
+    const kept = {
+      script: {
+        ...script,
+        look: {
+          branding: { logo: { ref: "brand/logo.png" } },
+        },
+      } as unknown as DemoScript,
+    };
+    const run = {
+      ...kept.script,
+      target: "https://preview.example.dev/",
+      look: {
+        branding: { logo: { ref: "/checkout/brand/logo.png" } },
+      },
+    } as unknown as DemoScript;
+    const receipt = (camera?: KeptReceipt["camera"]) =>
+      ({
+        scriptDigest: scriptDigest(kept.script),
+        ...(camera === undefined ? {} : { camera }),
+      }) as KeptReceipt;
+    const panned = {
+      cameraRules: "zones" as const,
+      zooms: [
+        { step: 0, arrives: "return" as const },
+        { step: 2, arrives: "pan" as const, banded: true as const },
+      ],
+    };
+    const at = ".demoman/receipts/flow.json";
+    /** The second click's side, and what the band says of it. `missing`:
+     *  refresh's words for no receipt. */
+    const ask = async (r: KeptReceipt | null, missing = `${at} is missing`) => {
+      const { store, library } = flow([], {});
+      const earlier = await flowTakeOf(
+        store,
+        library,
+        video,
+        run,
+        undefined,
+        earlierReceiptOf(kept, r, at, missing),
+      );
+      const steps = new Map([
+        ["a0", 0],
+        ["a2", 2],
+      ]);
+      const policy = createRoomPolicy(
+        { width: 1280, height: 800 },
+        MOTION_DEFAULTS,
+        undefined,
+        undefined,
+        { earlier, stepOf: (id) => steps.get(id) },
+      );
+      const sides: string[] = [];
+      for (const [id, cx, ms, heldUntilMs] of [
+        ["a0", 640, 1000, null],
+        ["a2", 1180, 2200, 650],
+      ] as const) {
+        expect(
+          policy.zooms({
+            actionId: id,
+            anchorId: `n-${id}`,
+            rect: { x: cx - 50, y: 380, width: 100, height: 40 },
+            unwaitedMs: ms,
+            scale: 1,
+          }),
+        ).toBe(true);
+        sides.push(policy.arrives({ heldUntilMs, clickMs: ms }));
+      }
+      return { earlier, sides, band: policy.banded?.get("a2") };
+    };
+
+    // Red if refresh's receipt is not read as the earlier take (the control:
+    // without it the rule pulls back), or if the run's rewritten script is
+    // what the receipt's digest is checked against.
+    it("takes the side the committed video recorded, though the run's script is rewritten", async () => {
+      // Premise: the run's script is not the kept file's, byte for byte.
+      expect(scriptDigest(run)).not.toBe(scriptDigest(kept.script));
+      const read = await ask(receipt(panned));
+      expect(read.earlier).toMatchObject({
+        cameraRules: "zones",
+        sameScript: true,
+      });
+      expect(read.sides).toEqual(["return", "pan"]);
+      expect(read.band).toEqual({ line: "reach" });
+    });
+
+    // Premise of the case above: with no side to keep, the rule pulls back.
+    it("pulls back where another script's receipt recorded a pan", async () => {
+      const other = { ...receipt(panned), scriptDigest: "other" };
+      const read = await ask(other);
+      expect(read.sides).toEqual(["return", "return"]);
+      expect(read.band).toEqual({ line: "reach" });
+    });
+
+    // Report before you forgive: a receipt from before the record, or none,
+    // is no earlier take to read, said in words of its own; with no
+    // receipt, in refresh's own (a files flow given no --previous).
+    it("says why when the receipt keeps no camera record, or there is none", async () => {
+      const older = await ask(receipt());
+      expect(older.sides).toEqual(["return", "return"]);
+      expect(older.band).toEqual({
+        line: "reach",
+        untold: {
+          unread: `${at} keeps no record of the camera's sides (it was written before receipts kept them, or its video's could not be read)`,
+        },
+      });
+      expect((await ask(null, "no --previous folder was given")).band).toEqual({
+        line: "reach",
+        untold: { unread: "no --previous folder was given" },
+      });
+    });
+  });
+
+  // A failed read of this auxiliary record must not fail a keep or a
+  // refresh: the library's throw is said, never thrown. Red if
+  // `takeCameraOf` lets it out.
+  it("takeCameraOf says why a take's camera cannot be read, never throws", async () => {
+    const library = {
+      getScene: async () => {
+        throw new Error("scene.json is not JSON");
+      },
+    } as unknown as Library;
+    expect(await takeCameraOf(library, "t")).toEqual({
+      unread: "video t's camera could not be read (scene.json is not JSON)",
+    });
   });
 });

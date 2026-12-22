@@ -28,6 +28,7 @@ const handlers = {
   onFileType: vi.fn(),
   onRetry: vi.fn(),
   onQuality: vi.fn(),
+  onMotion: vi.fn(),
   onDownload: vi.fn(),
   onSaveAgain: vi.fn(),
   onReveal: vi.fn(),
@@ -271,6 +272,64 @@ describe("renderExport", () => {
       // Premise: the panel did draw, so the missing row is not a blank one.
       expect(root.querySelector("[data-file-types]")).not.toBeNull();
     }
+  });
+
+  // Red if the box drops its click, reads the wrong state, leaves the
+  // files' list, or can be ticked with only stills (which have no motion).
+  it("offers reduced motion under the files, for an MP4 or a GIF", () => {
+    renderExport(root, { ...idle, motion: "full" }, handlers);
+    const box = root.querySelector<HTMLInputElement>("[data-export-motion]");
+    if (box === null) throw new Error("no Reduced motion box");
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(false);
+    expect(box.closest("label")?.textContent).toBe(
+      "Reduced motionthe camera cuts",
+    );
+    expect(box.closest("label")?.title).toBe(
+      "Reduced motion: the camera cuts instead of moving.",
+    );
+    // The last row of the files' list, after every file type.
+    const rows = [...root.querySelectorAll("[data-file-types] > label")];
+    expect(rows.length).toBe(4);
+    expect(rows.at(-1)?.contains(box)).toBe(true);
+    box.click();
+    expect(handlers.onMotion).toHaveBeenCalledWith("reduced");
+
+    renderExport(root, { ...idle, motion: "reduced" }, handlers);
+    const ticked = root.querySelector<HTMLInputElement>("[data-export-motion]");
+    expect(ticked?.checked).toBe(true);
+    ticked?.click();
+    expect(handlers.onMotion).toHaveBeenLastCalledWith("full");
+
+    // Only stills: locked, and the row says why.
+    renderExport(
+      root,
+      { ...idle, motion: "full", fileTypes: ["stills"] },
+      handlers,
+    );
+    const locked = root.querySelector<HTMLInputElement>("[data-export-motion]");
+    expect(locked?.disabled).toBe(true);
+    expect(locked?.closest("label")?.title).toBe(
+      "Reduced motion applies to an MP4 or a GIF: tick one to choose",
+    );
+    // Locked while an export runs, as the file types are.
+    renderExport(
+      root,
+      {
+        ...idle,
+        motion: "full",
+        run: { phase: "encoding", done: 1, total: 9 },
+      },
+      handlers,
+    );
+    expect(
+      root.querySelector<HTMLInputElement>("[data-export-motion]")?.disabled,
+    ).toBe(true);
+
+    // No choice where the platform has none; the panel still drew.
+    renderExport(root, idle, handlers);
+    expect(root.querySelector("[data-export-motion]")).toBeNull();
+    expect(root.querySelector("[data-file-types]")).not.toBeNull();
   });
 
   it("shows real progress while encoding, and locks the file type", () => {

@@ -6,6 +6,7 @@ import type {
   AppDraft,
   AppSpec,
   ExportAnswer,
+  ExportMotion,
   ExportQuality,
   FileType,
   FilmedCode,
@@ -229,6 +230,9 @@ export type StudioReason =
   | "revealRefused"
   | "pullRequestsInvalid"
   | "exportQualityInvalid"
+  /** An export's motion that is not `full` or `reduced`, or one asked of
+   *  stills, which have no motion. */
+  | "exportMotionInvalid"
   /** A folder that is not absolute, not there, not a folder or not
    *  writable; `detail` names it and why. */
   | "exportFolderInvalid"
@@ -414,6 +418,8 @@ export interface ExportStartBody {
   revision: string;
   /** An MP4's quality for this export. Absent: the Export quality setting. */
   quality?: ExportQuality;
+  /** An MP4's or a GIF's motion for this export. Absent: full. */
+  motion?: ExportMotion;
 }
 export interface ExportStartAnswer {
   jobId: string;

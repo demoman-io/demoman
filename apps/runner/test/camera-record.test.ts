@@ -127,6 +127,8 @@ let heldDecided: string | undefined;
 let fitsKeys = "";
 let fitsDecided: string | undefined;
 const fitsRead = { atSecs: [0, 0], corners: [] as [number, number, number][] };
+/** What each render's pointer check said (`RenderedFiles.cursorOffPress`). */
+const offPress = new Map<Render, unknown>();
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "demoman-camera-record-"));
@@ -235,6 +237,7 @@ beforeAll(async () => {
         fileType: "mp4",
         logo: null,
       });
+      offPress.set(render, rendered.cursorOffPress);
       const bytes = rendered.files[0]?.bytes;
       if (bytes === undefined) throw new Error("the render produced no file");
       if (render === "heldFits") {
@@ -438,5 +441,31 @@ describe("a held take's recorded return with room for it", () => {
       brightness(inAgain as [number, number, number]),
       evidence,
     ).toBeLessThan(40);
+  });
+});
+
+// Spec camera-zones §B8 test 5: every render checks the drawn pointer at
+// each press and says each miss. The shared scene's one press, its click,
+// has no box (asserted first), so the check says it could not check it, in
+// words, rather than passing it. Red when the check stops saying so, or
+// says a miss instead.
+describe("the pointer at the press", () => {
+  it("says, in every render, the press it could not check", () => {
+    const clicks = readonlyScene().actions.filter((a) => a.kind === "click");
+    expect(
+      clicks.map((a) => [a.id, (a as { rect?: unknown }).rect !== undefined]),
+      JSON.stringify(clicks),
+    ).toEqual([["act-3", false]]);
+    const said = JSON.stringify(Object.fromEntries(offPress));
+    expect(offPress.size, said).toBe(6);
+    for (const [render, presses] of offPress)
+      expect(presses, `${render}: ${said}`).toEqual([
+        {
+          actionId: "act-3",
+          step: 3,
+          press: "click",
+          unchecked: "the run measured no box for its target",
+        },
+      ]);
   });
 });

@@ -469,6 +469,10 @@ let exportQuality: ExportQualityChoice | null =
  *  to follow the Export quality setting. Page-local, like the file type. */
 let pickedQuality: ExportQualityChoice | null = null;
 
+/** This page's motion for its MP4s and GIFs. Page-local, like the file
+ *  types: a reduced export is a choice per file, not a setting. */
+let pickedMotion: "full" | "reduced" = "full";
+
 /** The quality the next MP4 is made at, or null where there is none. */
 const qualityNow = (): ExportQualityChoice | null =>
   exportQuality === null ? null : (pickedQuality ?? exportQuality);
@@ -2033,6 +2037,20 @@ function pickQuality(next: ExportQualityChoice): void {
   }
 }
 
+/** The Export panel's Reduced motion box. Focus is put back as
+ *  `pickQuality` does, for the same rebuild. */
+function pickMotion(next: "full" | "reduced"): void {
+  if (next === pickedMotion) return;
+  const keyboard =
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement.hasAttribute("data-export-motion");
+  pickedMotion = next;
+  render(session.snapshot());
+  if (keyboard) {
+    document.querySelector<HTMLInputElement>("[data-export-motion]")?.focus();
+  }
+}
+
 /** A file row ticked or unticked. Page-local, so no dispatch: swap the
  *  target inside `render`, then redraw the current frame. */
 function pickFileType(next: FileType, ticked: boolean): void {
@@ -2564,6 +2582,16 @@ function render(snapshot: SessionSnapshot): void {
     resolved,
     hoverReport: snapshot.hoverReport,
     rerunLine: runsRouteOf(snapshot).rerun,
+    // The preview's own composition, its distances said at the file's
+    // width: the pointer is drawn as the export draws it.
+    pointerCheck:
+      presentation === null
+        ? null
+        : {
+            presentation,
+            target,
+            saidAtWidth: deliverable(snapshot.bundle).width,
+          },
   });
   // Read by the scrubber's `draw`, which has no render pass of its own to
   // build one from.
@@ -3015,6 +3043,7 @@ function render(snapshot: SessionSnapshot): void {
         fileTypes,
         files: exportFlow.files,
         quality: qualityNow(),
+        motion: pickedMotion,
         aspect: snapshot.scene.canvas.aspect,
         targets: {
           mp4: deliverable(snapshot.bundle, "mp4"),
@@ -3046,6 +3075,7 @@ function render(snapshot: SessionSnapshot): void {
         onFileType: pickFileType,
         onRetry: (only) => startExport([only]).catch(reportError),
         onQuality: pickQuality,
+        onMotion: pickMotion,
         // The outcome row's Download again: the same save, for the rows
         // this page already lists.
         onSaveAgain: (refs) => saveRefs(refs).catch(reportError),
@@ -3424,6 +3454,10 @@ async function startExport(
         (pickedQuality === null && !exportQualityRead)
           ? {}
           : { quality }),
+        // Stills have no motion; the studio refuses one asked of them.
+        ...(pickedMotion === "reduced" && fileType !== "stills"
+          ? { motion: "reduced" as const }
+          : {}),
       });
       started += 1;
     }

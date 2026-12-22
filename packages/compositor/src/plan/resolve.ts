@@ -5,18 +5,28 @@ import type {
   SceneMotion,
 } from "@demoman/scene-schema";
 import { CURSOR_DEFAULTS, MOTION_DEFAULTS } from "@demoman/scene-schema";
-import type { CursorGap, CursorSample, FrameBundle } from "../bundle.js";
+import {
+  type CursorGap,
+  type CursorSample,
+  cameraRulesOf,
+  type FrameBundle,
+} from "../bundle.js";
 import { easings } from "../easing.js";
 import { lerpVec, type Rect, type Vec } from "../geometry.js";
+import { verticalCameraIntents } from "../render/target.js";
 import {
+  type ArrivesRule,
   type CameraKey,
   type CameraSegment,
   motionTimings,
+  type Seed,
   sampleCamera,
   solveCamera,
+  zoneArrives,
+  zoomWindow,
 } from "./camera.js";
 import { type FollowStretch, solveFollow } from "./camera-follow.js";
-import { legacyArrives } from "./camera-legacy.js";
+import { legacyArrives, returnFits } from "./camera-legacy.js";
 import { sampleSegment } from "./cursor.js";
 import {
   CURSOR_SPRING_TAU_MS,
@@ -102,7 +112,7 @@ export interface ResolvedPlan {
   /** `solveCamera`'s `decided`: pan or return by zoom id, as this take's
    *  timing decides it (`legacyArrives`). What `decideCamera` records; the
    *  keys draw the record instead. */
-  cameraDecided: Map<string, "pan" | "return">;
+  cameraDecided: Map<string, "hold" | "pan" | "return">;
   /** The zooms of a stamped take that carry no recorded pan or return, by
    *  id: `resolvePlan`'s upcast decided each by the clock, as the renderer
    *  did before records were final, and says so in the export's warnings
@@ -801,8 +811,14 @@ export function resolvePlan(
     hints,
     cameraFitWindow,
   );
-  const missing =
-    givenScene?.arrivesFinal === true ? new Set(first.cameraUnrecorded) : null;
+  // A zones take's records are final whether or not assembly stamped it
+  // (a trim plan that failed leaves it unstamped): they were decided by
+  // where things are, and the clock's rule over them would draw the pan
+  // across the page that zones exist to remove.
+  const final =
+    givenScene?.arrivesFinal === true ||
+    (givenScene !== undefined && cameraRulesOf(givenScene, given) === "zones");
+  const missing = final ? new Set(first.cameraUnrecorded) : null;
   const records = new Map(
     [...first.cameraDecided].filter(
       ([id]) => missing === null || missing.has(id),
@@ -818,8 +834,8 @@ export function resolvePlan(
     records,
   );
   // A stamped take should carry every record, so the ones the clock had to
-  // decide are said. An unstamped take is decided by the legacy rule
-  // throughout, by design: nothing to say.
+  // decide are said. An unstamped take of the older rules is decided by the
+  // legacy rule throughout, by design: nothing to say.
   return missing === null
     ? drawn
     : { ...drawn, cameraUnrecorded: first.cameraUnrecorded };
@@ -827,10 +843,9 @@ export function resolvePlan(
 
 /** Each zoom's `arrives` as `decided` has it; a zoom it has none for keeps
  *  what it carried. */
-function withRecords<T extends { id: string; arrives?: "pan" | "return" }>(
-  zooms: T[],
-  decided: ReadonlyMap<string, "pan" | "return">,
-): T[] {
+function withRecords<
+  T extends { id: string; arrives?: "hold" | "pan" | "return" },
+>(zooms: T[], decided: ReadonlyMap<string, "hold" | "pan" | "return">): T[] {
   return zooms.map((zoom) => {
     const arrives = decided.get(zoom.id);
     return arrives === undefined ? zoom : { ...zoom, arrives };
@@ -845,7 +860,10 @@ function resolveOnce(
   givenScene: SceneDocument | undefined,
   hints: TimeSpan[],
   cameraFitWindow: { width: number; height: number } | null,
-  records: ReadonlyMap<string, "pan" | "return"> = new Map(),
+  records: ReadonlyMap<string, "hold" | "pan" | "return"> = new Map(),
+  /** The rule `cameraDecided` is asked of: the legacy rule, but for the
+   *  Studio's zones decision (`decideZonesAgain`). */
+  rule: ArrivesRule = legacyArrives,
 ): ResolvedPlan {
   // The page's layout px onto the screen the frames show (`screen-space.ts`).
   // Here and not in `planScene`: the plan's cursor segments are also
@@ -1084,7 +1102,7 @@ function resolveOnce(
     actEnds,
     holdOutputMs,
     (scene?.edits.gaps ?? []).map((gap) => gap.afterActionId),
-    legacyArrives,
+    rule,
   );
   const intentAction = new Map(
     plan.cameraIntents.map((intent) => [intent.id, intent.actionId] as const),
@@ -1333,6 +1351,15 @@ export { sampleCamera };
  * `before` is the take before such an edit. A pair one of its gaps or
  * removed pieces lay across is decided again from the clock too, so a gap
  * cleared or a piece restored does not leave the choice made across it.
+ *
+ * A take made by the zone rule (`cameraRulesOf`: `zones`) keeps every
+ * record, only stamped (spec 2026-12 camera zones, §B4): a hold and a pan
+ * need no room, and the walk planned each return a whole one. A return its
+ * own timing still leaves short is drawn squeezed, as recorded, and said
+ * (`squeezedReturns`), never turned into a pan: for a far pair that pan is
+ * the whip across the page the zones exist to remove. A beat edit on one
+ * decides nothing again either: it moves time, not targets. A zoom edit's
+ * pairs are decided by the zone rule (`decideZonesAgain`).
  */
 export function decideCamera(
   scene: SceneDocument,
@@ -1340,6 +1367,9 @@ export function decideCamera(
   before?: SceneDocument,
   hints: TimeSpan[] = [],
 ): SceneDocument {
+  if (cameraRulesOf(scene, bundle) === "zones") {
+    return { ...scene, arrivesFinal: true };
+  }
   const touched =
     before === undefined
       ? new Set<string>()
@@ -1361,6 +1391,176 @@ export function decideCamera(
     asked,
     hints,
     null,
+  );
+  return {
+    ...scene,
+    arrivesFinal: true,
+    camera: withRecords(scene.camera, cameraDecided),
+  };
+}
+
+/**
+ * The zooms whose recorded return the take's own timeline has no room for,
+ * by id: each drawn squeezed into the gap it has (`arrivesOf`). Asked by
+ * the legacy rule's fit (`returnsBetween`, holds included), which records
+ * exactly these as pans, so this and `decideCamera` on an older take name
+ * the same zooms. Assembly asks it of a zones take, whose records stand
+ * (`decideCamera`), to say them (`returnsSqueezed` in the run report).
+ */
+export function squeezedReturns(
+  scene: SceneDocument,
+  bundle: FrameBundle,
+): string[] {
+  const { cameraDecided } = resolveOnce(
+    planScene(scene),
+    bundle,
+    scene,
+    [],
+    null,
+  );
+  return scene.camera.flatMap((c) =>
+    c.arrives === "return" && cameraDecided.get(c.id) === "pan" ? [c.id] : [],
+  );
+}
+
+/**
+ * Hold, pan or pull back decided again, and recorded, for the pairs a
+ * Studio edit moved on a zones take, by the rule that made it
+ * (`zoneArrives`; spec 2026-12 camera zones, §B4); every other record is
+ * kept, stamped. `before` is the take before the edit: a pair is decided
+ * again where the edit changed either zoom, or gave the later one another
+ * zoom before it; and, since a hold is drawn in the window of the zoom
+ * before it, past each zoom so decided that holds or held, so no hold keeps
+ * a window that is no longer drawn. Null: every pair, for an edit that
+ * changed the frame every window is decided in (the aspect).
+ *
+ * Asked as the walk asks it (`createRoomPolicy` in `@demoman/run-core`): a
+ * pair with room for a whole return between its zooms, on the take's own
+ * timeline as the legacy rule asks it (`returnFits`), returns; so does one
+ * across a known wait, as the walk's `waitedSince` counts one: a `waitFor`
+ * step between the two, or a load a step from the first zoom's up to the
+ * second's started (`startedLoad`); otherwise where the later zoom's target is in
+ * the window the zoom before is drawn in decides. That window is the one
+ * the take draws: the zoom's own drawn centre and scale (`drawnZoomScale`,
+ * under `cover`'s vertical cap), in `cover` (a 9:16 frame's crop,
+ * `drawnCover` in `@demoman/run-core`) or else the viewport. No earlier
+ * side is read for a pair in the band: the edit is the author's, and the
+ * rule's side answers it.
+ */
+export function decideZonesAgain(
+  scene: SceneDocument,
+  bundle: FrameBundle,
+  before: SceneDocument | null,
+  cover: { width: number; height: number } | null,
+  hints: TimeSpan[] = [],
+): SceneDocument {
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const changed = new Set(
+    before === null
+      ? []
+      : scene.camera
+          .filter((c) => {
+            const was = before.camera.find((b) => b.id === c.id);
+            if (was === undefined) return true;
+            const { arrives: _a, ...now } = c;
+            const { arrives: _b, ...then } = was;
+            return !same(now, then);
+          })
+          .map((c) => c.id),
+  );
+  const order = (take: SceneDocument) =>
+    resolveOnce(planScene(take), bundle, take, hints, null).cameraSegments.map(
+      (s) => s.id,
+    );
+  /** Each zoom's zoom before it, before the edit. */
+  const beforeOf = new Map<string, string>();
+  if (before !== null) {
+    const ids = order(before);
+    for (const [i, id] of ids.entries()) {
+      const prior = ids[i - 1];
+      if (prior !== undefined) beforeOf.set(id, prior);
+    }
+  }
+  const records = new Map(scene.camera.map((c) => [c.id, c.arrives]));
+  // Without records, so each zoom is solved at its own centre and scale: a
+  // hold's window is carried below instead.
+  const bare = {
+    ...scene,
+    camera: scene.camera.map(({ arrives: _, ...zoom }) => zoom),
+  };
+  const planned = planScene(bare);
+  const plan =
+    cover === null
+      ? planned
+      : {
+          ...planned,
+          cameraIntents: verticalCameraIntents(planned.cameraIntents),
+        };
+  const { viewport } = plan;
+  const own = (seed: Seed) =>
+    zoomWindow(
+      { x: seed.center.x, y: seed.center.y, width: 0, height: 0 },
+      seed.scale,
+      cover ?? viewport,
+      viewport,
+    );
+  const stepOf = new Map(scene.actions.map((a, i) => [a.id, i]));
+  const zoomStep = new Map(
+    scene.camera.map((c) => [c.id, stepOf.get(c.marker.actionId)]),
+  );
+  const waited = (prior: Seed, seed: Seed): boolean => {
+    const from = zoomStep.get(prior.id);
+    const to = zoomStep.get(seed.id);
+    if (from === undefined || to === undefined) return false;
+    // A load the first zoom's own step started counts: the walk counts each
+    // step's loads once it has acted, before it asks the next zoom.
+    return scene.actions.some(
+      (a, i) =>
+        (a.kind === "waitFor" && i > from && i < to) ||
+        (a.startedLoad === true && i >= from && i < to),
+    );
+  };
+  /** The window each zoom is drawn in, and the zoom before it now. */
+  const shown = new Map<string, ReturnType<typeof zoomWindow>>();
+  const nowBefore = new Map<string, string>();
+  /** Zooms decided again whose drawn window the zoom after must be asked
+   *  against again: they hold, or held. */
+  const moved = new Set<string>();
+  const windowMoved = (prior: Seed): boolean =>
+    moved.has(prior.id) ||
+    (records.get(prior.id) === "hold" &&
+      beforeOf.get(prior.id) !== nowBefore.get(prior.id));
+  const rule: ArrivesRule = (seed, prior, holds, _edited, timings) => {
+    nowBefore.set(seed.id, prior.id);
+    const window = shown.get(prior.id) ?? own(prior);
+    const was = records.get(seed.id);
+    const ask =
+      before === null ||
+      was === undefined ||
+      changed.has(seed.id) ||
+      changed.has(prior.id) ||
+      beforeOf.get(seed.id) !== prior.id ||
+      windowMoved(prior);
+    const arrives =
+      was !== undefined && !ask
+        ? was
+        : returnFits(seed, prior, holds, timings)
+          ? "return"
+          : zoneArrives(window, seed.target, { waited: waited(prior, seed) })
+              .arrives;
+    shown.set(seed.id, arrives === "hold" ? window : own(seed));
+    if (ask && (was === "hold" || arrives === "hold")) moved.add(seed.id);
+    return arrives;
+  };
+  const { cameraDecided } = resolveOnce(
+    plan,
+    bundle,
+    bare,
+    hints,
+    cover,
+    new Map(),
+    rule,
   );
   return {
     ...scene,

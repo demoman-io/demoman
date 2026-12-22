@@ -20,8 +20,10 @@ import {
  * (`camera-legacy-imports.test.ts`).
  */
 
-/** `returnsBetween` for the move from `before` to `seed`, holds included. */
-function returnFits(
+/** `returnsBetween` for the move from `before` to `seed`, holds included.
+ *  Also what makes a pair adjacent for the zone rule in the Studio
+ *  (`decideZonesAgain`), which asks it as this rule does. */
+export function returnFits(
   seed: Seed,
   before: Seed,
   holds: readonly { startMs: number; endMs: number }[],
@@ -50,7 +52,7 @@ export function legacyArrives(
   holds: readonly { startMs: number; endMs: number }[],
   edited: (before: Seed, seed: Seed) => boolean,
   timings: Pick<MotionTimings, "zoomInMs" | "zoomOutMs">,
-): "pan" | "return" {
+): "hold" | "pan" | "return" {
   const fits = returnFits(seed, before, holds, timings);
   if (seed.arrives !== null && !edited(before, seed)) {
     return seed.arrives === "return" && !fits ? "pan" : seed.arrives;

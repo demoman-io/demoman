@@ -52,6 +52,7 @@ const seen = vi.hoisted(() => ({
     revision: string | null;
     fileType: string;
     quality?: string;
+    motion?: string;
   }[],
   releasePut: null as ((revision: string) => void) | null,
   gets: 0,
@@ -193,6 +194,7 @@ vi.mock("#platform", async (importOriginal) => {
           revision: job.revision,
           fileType: job.fileType,
           ...(job.quality === undefined ? {} : { quality: job.quality }),
+          ...(job.motion === undefined ? {} : { motion: job.motion }),
         });
         return { jobId: "job-1" };
       },
@@ -369,6 +371,80 @@ describe("editor main — Export waits for the edit being written", () => {
     });
     expect(seen.starts).toEqual([
       { revision: "r-open", fileType: "mp4", quality: "full" },
+    ]);
+  }, 20_000);
+});
+
+describe("editor main — Reduced motion", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    seen.puts.length = 0;
+    seen.starts.length = 0;
+    seen.releasePut = null;
+    seen.gets = 0;
+    seen.withFrames = true;
+    seen.qualityRead = { quality: "share" };
+    editorDom();
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        width = 0;
+        height = 0;
+        getContext() {
+          return {};
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  // Red if the box stops reaching the export, or sends motion with stills
+  // (which the studio refuses) or with nothing ticked.
+  it("is off until ticked, and then each MP4 and GIF of the export carries it, never the stills", async () => {
+    await import("../../../pages/entrypoints/editor/main");
+    const box = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLInputElement>(
+        "[data-export-motion]",
+      );
+      if (node === null) throw new Error("no Reduced motion box yet");
+      return node;
+    });
+    expect(box.checked).toBe(false);
+    for (const t of ["gif", "stills"]) {
+      (
+        document.querySelector(`[data-file-type="${t}"]`) as HTMLInputElement
+      ).click();
+    }
+    (
+      document.querySelector("[data-export-motion]") as HTMLInputElement
+    ).click();
+    await vi.waitFor(() => {
+      if (
+        document.querySelector<HTMLInputElement>("[data-export-motion]")
+          ?.checked !== true
+      )
+        throw new Error("the tick did not show");
+    });
+    const start = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLButtonElement>(
+        "[data-export-start]",
+      );
+      if (node === null || node.disabled) throw new Error("no Export yet");
+      return node;
+    });
+    start.click();
+    await vi.waitFor(() => {
+      if (seen.starts.length < 3) throw new Error("not all posted yet");
+    });
+    expect(seen.starts.map((s) => [s.fileType, s.motion ?? "full"])).toEqual([
+      ["mp4", "reduced"],
+      ["gif", "reduced"],
+      ["stills", "full"],
     ]);
   }, 20_000);
 });

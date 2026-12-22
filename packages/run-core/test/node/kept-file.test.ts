@@ -12,6 +12,7 @@ import {
   repoRelativePath,
   serializeKept,
 } from "../../src/kept/file.js";
+import { unreadVersion } from "../../src/run-host.js";
 import { isFlowId } from "../../src/served-words.js";
 
 const script = DemoScriptSchema.parse({
@@ -192,14 +193,68 @@ describe("the kept file", () => {
     );
   });
 
+  // Written only when reduced: a full output's file stays as it was.
+  it("round-trips a reduced-motion output, writes no motion for a full one, and refuses another value", () => {
+    expect(JSON.parse(serializeKept(kept)).outputs[0]).not.toHaveProperty(
+      "motion",
+    );
+    const reduced: KeptVideo = {
+      ...kept,
+      outputs: [{ ...(kept.outputs[0] as KeptOutput), motion: "reduced" }],
+    };
+    expect(JSON.parse(serializeKept(reduced)).outputs[0].motion).toBe(
+      "reduced",
+    );
+    // A reduced output writes keptVersion 3, so a Demoman from before the
+    // option refuses the file instead of reading it as 2, dropping the
+    // motion and refreshing it at full motion. These are the words that
+    // Demoman's parse (which read [1, 2]) gives for it.
+    const written = JSON.parse(serializeKept(reduced)).keptVersion;
+    expect(written).toBe(3);
+    expect(unreadVersion("keptVersion", written, [1, 2])).toBe(
+      "keptVersion is 3; this Demoman reads 1 and 2 — it was written by a newer Demoman; update Demoman",
+    );
+    // An all-full file is written as before the option, byte for byte:
+    // keptVersion 2 and the four output keys in their order.
+    expect(serializeKept(kept)).toContain(
+      `{\n  "keptVersion": 2,\n  "flow": "${FLOW}",`,
+    );
+    expect(serializeKept(kept)).toContain(
+      '"outputs": [\n    {\n      "path": "docs/add-task.mp4",\n      "fileType": "mp4",\n      "aspect": "auto",\n      "quality": "share"\n    }\n  ],',
+    );
+    // A second, full output beside a reduced one still makes the file 3.
+    const mixed: KeptVideo = {
+      ...reduced,
+      outputs: [...reduced.outputs, kept.outputs[0] as KeptOutput],
+    };
+    expect(JSON.parse(serializeKept(mixed)).keptVersion).toBe(3);
+    expect(parseKept(serializeKept(reduced), "x.json")).toEqual({
+      ok: true,
+      kept: reduced,
+      migrated: null,
+    });
+    const asked = (motion: unknown) =>
+      withChange({
+        outputs: [{ ...JSON.parse(serializeKept(kept)).outputs[0], motion }],
+      });
+    expect(parseKept(asked("full"), "x.json")).toEqual({
+      ok: true,
+      kept,
+      migrated: null,
+    });
+    expect(refusal(asked("calm"))).toContain(
+      "outputs[0].motion must be one of full, reduced",
+    );
+  });
+
   it("refuses another keptVersion, naming it", () => {
-    expect(refusal(withChange({ keptVersion: 3 }))).toContain("keptVersion");
+    expect(refusal(withChange({ keptVersion: 4 }))).toContain("keptVersion");
   });
 
   // A newer file is a reason to update, not a broken file.
   it("tells a newer keptVersion to update Demoman, and only a newer one", () => {
-    expect(refusal(withChange({ keptVersion: 3 }))).toContain(
-      "keptVersion is 3; this Demoman reads 1 and 2 — it was written by a newer Demoman; update Demoman",
+    expect(refusal(withChange({ keptVersion: 4 }))).toContain(
+      "keptVersion is 4; this Demoman reads 1 and 2 and 3 — it was written by a newer Demoman; update Demoman",
     );
     expect(refusal(withChange({ keptVersion: 0 }))).not.toContain("newer");
   });

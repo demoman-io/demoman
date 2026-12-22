@@ -49,6 +49,7 @@ import {
   flowRegionOf,
   flowScaleOf,
   flowSizeOf,
+  flowTakeOf,
   latestOf,
 } from "./flow-size.js";
 import {
@@ -1134,6 +1135,28 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         log(
           `flow "${into.name}": this run records in this machine's time zone and locale instead: ${region.why}`,
         );
+      // The flow's last take, read once for the camera's band
+      // (`flowTakeOf`); one that cannot be read is said by the run report
+      // where the band needed it, and here.
+      const earlierTake =
+        into === null
+          ? undefined
+          : await flowTakeOf(
+              videos,
+              library,
+              into,
+              script,
+              latest,
+              // Refresh's own run only, never an MCP argument: the receipt
+              // beside the committed files, which its library has no take of.
+              args.earlierReceipt as
+                | Parameters<typeof flowTakeOf>[5]
+                | undefined,
+            );
+      if (earlierTake !== undefined && "unread" in earlierTake && into)
+        log(
+          `flow "${into.name}": the camera's band has no earlier video to read: ${earlierTake.unread}`,
+        );
       const film = async () => {
         if (!loaded.ok) throw new Error("sessions were not loaded");
         return runScript(
@@ -1156,6 +1179,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
             ...(flowScale.why === undefined
               ? {}
               : { flowScaleUnread: flowScale.why }),
+            ...(earlierTake === undefined ? {} : { earlierTake }),
             recordingFrameRate,
             session,
             library,

@@ -34,6 +34,7 @@ import { zoomSkippedNote } from "../auto-zoom.js";
 import type { RunLook } from "../brand-kit.js";
 import type { RecordingFrameRate } from "../recording-frame-rate.js";
 import type { RefilmInfo } from "../refilm/merge.js";
+import type { EarlierTake } from "../room.js";
 import type { EndPage } from "../snapshot-walk.js";
 import { scrubUrl } from "../url.js";
 import type { RecordingReport } from "./fidelity.js";
@@ -496,9 +497,39 @@ export interface RunReport {
    *  video draws as a pan from the zoom before it, and why
    *  (`AuthoredResult.returnsPanned`). Absent when every return fit. */
   returnsPanned?: { step: string; note: string }[];
+  /** One sentence per zoom of a zones video recorded as a pull back that
+   *  the video leaves short of the time one needs, so it is drawn squeezed
+   *  (`AuthoredResult.returnsSqueezed`). Absent when every one fit. */
+  returnsSqueezed?: string[];
+  /** Why the zones video's pull backs could not be checked for room when
+   *  it was saved (`AuthoredResult.squeezeUnchecked`), in a sentence. The
+   *  camera is drawn as recorded. Absent when they were checked. */
+  squeezeUnchecked?: string;
+  /** The default zoom the camera's hold, pan or pull back was decided at
+   *  and the one the video's stills back and it is drawn at, when they
+   *  differ (`AuthoredResult.zoneScaleDiffers`), in a sentence. Absent when
+   *  they agree. */
+  zoneScale?: string;
+  /** One sentence per zoom on the line between two of the camera's sides
+   *  whose side no earlier recording of the flow decided: none said which,
+   *  or the one before could not be read (`AuthoredResult.zoneBands`).
+   *  Absent when there is none. */
+  zoneBand?: string[];
   /** Which rules made the take's zoom records (`SceneDocument.cameraRules`).
    *  Absent when there is no take. */
-  cameraRules?: "clock" | "beats";
+  cameraRules?: "clock" | "beats" | "zones";
+  /** The flow's earlier video was made by other camera rules than this
+   *  one (`EarlierTake`), so its camera can differ: both rules and the
+   *  sentence that says so (spec 2026-12 camera zones §B7). Absent for a
+   *  flow's first video, and when the rules agree. */
+  cameraRulesChanged?: {
+    from: "clock" | "beats" | "zones";
+    to: "clock" | "beats" | "zones";
+    sentence: string;
+  };
+  /** The flow's earlier video could not be read to say which rules made
+   *  its camera, in a sentence with why: never read as the same rules. */
+  cameraRulesUnread?: string;
 }
 
 /**
@@ -566,6 +597,14 @@ export interface WalkResultLike {
   trimPlanFailed?: string;
   cameraUnchecked?: string;
   returnsPanned?: string[];
+  returnsSqueezed?: string[];
+  squeezeUnchecked?: string;
+  zoneScaleDiffers?: { walk: number; drawn: number };
+  zoneBands?: {
+    actionId: string;
+    line: "deadZone" | "reach";
+    untold: { none: true } | { unread: string };
+  }[];
 }
 
 interface BuildArgsCommon {
@@ -610,6 +649,9 @@ export type BuildArgs =
        *  Absent on the older sampled re-shoot, which has none:
        *  no opening is claimed. A re-record has one. */
       script?: DemoScript;
+      /** The flow's earlier video as its camera recorded it (`flowTakeOf`),
+       *  for `cameraRulesChanged`. Absent: a run into no flow. */
+      earlier?: EarlierTake;
     });
 
 /** What a hidden step's `intent.text` reads instead of the value. */
@@ -767,6 +809,13 @@ export function zoomDefaultSentence(
   if (d === undefined) return null;
   const x = (n: number) => `${Number(n.toFixed(2))}x`;
   return `Zooms start at ${x(d.scale)}, not ${x(CAMERA_DEFAULTS.defaultZoomScale)}: the video's frames are ${x(d.stillScale)}, and the default export cannot zoom further without upscaling them.`;
+}
+
+/** The default zoom the camera's hold, pan or pull back was decided at, and
+ *  the one the video's frames back and draw it at, when they differ. */
+export function zoneScaleSentence(d: { walk: number; drawn: number }): string {
+  const x = (n: number) => `${Number(n.toFixed(2))}x`;
+  return `The camera's hold, pan or pull back between zooms was decided at the walk's ${x(d.walk)} default zoom, and is drawn at ${x(d.drawn)}, the one the video's frames back: they were captured at another size than the walk expected, so a target near the edge of a shot may be framed differently than it was decided. The script is not at fault.`;
 }
 
 /** A click's asked-for zoom that the take refused, per script step. */
@@ -1269,10 +1318,61 @@ export function buildRunReport(args: BuildArgs): RunReport {
           cameraUnchecked: `Demoman could not check each zoom's pan or return against the video when it was saved (${args.walk.cameraUnchecked}), so it checks them each time the video is drawn instead; the video is unchanged and the script is not at fault`,
         }),
     ...returnsPannedOf(args.walk, args.steps),
+    ...returnsSqueezedOf(args.walk, args.steps),
+    ...(args.walk.squeezeUnchecked === undefined
+      ? {}
+      : {
+          squeezeUnchecked: `Demoman could not check whether each pull back between zooms has the time it needs when the video was saved (${args.walk.squeezeUnchecked}); the camera is drawn as recorded, and a pull back may be drawn faster than planned without being named. The script is not at fault.`,
+        }),
+    ...zoneBandOf(args.walk, args.steps, args.scene),
+    ...(args.walk.zoneScaleDiffers === undefined
+      ? {}
+      : {
+          zoneScale: zoneScaleSentence(args.walk.zoneScaleDiffers),
+        }),
     // The take this run just assembled is always stamped; no bundle here.
     ...(args.scene?.cameraRules === undefined
       ? {}
       : { cameraRules: args.scene.cameraRules }),
+    ...cameraRulesChangedOf(args.earlier, args.scene?.cameraRules),
+  };
+}
+
+/** How each rule decides the camera, as `cameraRulesChangedOf` says it. */
+const FRAMES = {
+  zones: "frames the camera by where each step is on screen",
+  older: "decides the camera by the time between clicks",
+};
+const FRAMED = {
+  zones: "framed it by where each step is on screen",
+  older: "decided it by the time between clicks",
+};
+
+/**
+ * Whether this video's camera rules differ from the flow's earlier video's
+ * (spec 2026-12 camera zones §B7, "Copy"), or that those could not be read.
+ * Only a change to or from `zones` is said: the clock and the beats decide
+ * pan or return by the same rule.
+ */
+function cameraRulesChangedOf(
+  earlier: EarlierTake | undefined,
+  to: SceneDocument["cameraRules"],
+): Pick<RunReport, "cameraRulesChanged" | "cameraRulesUnread"> {
+  if (earlier === undefined || to === undefined || "none" in earlier) return {};
+  const way = (r: "clock" | "beats" | "zones") =>
+    r === "zones" ? "zones" : "older";
+  if ("unread" in earlier)
+    return {
+      cameraRulesUnread: `This video ${FRAMES[way(to)]}. The flow's earlier video could not be read to say whether it did too (${earlier.unread}); if it did not, this one looks different, and the earlier one still looks as it did.`,
+    };
+  const from = earlier.cameraRules;
+  if (way(from) === way(to)) return {};
+  return {
+    cameraRulesChanged: {
+      from,
+      to,
+      sentence: `This video ${FRAMES[way(to)]}. Earlier videos of this flow ${FRAMED[way(from)]}, and still look as they did.`,
+    },
   };
 }
 
@@ -1297,6 +1397,69 @@ function returnsPannedOf(
             : `script step ${record.index + 1}: ${scriptStepLabel(record.step)}`,
         note: "the camera pans here from the zoom before instead of returning through full frame, because the video has no room for the return",
       };
+    }),
+  };
+}
+
+/**
+ * The zooms of a zones take whose pull back the video leaves short of
+ * room, each said as the spec's copy has it (2026-12 camera zones, "Copy"),
+ * by script step, or by action id when this run has no record of it.
+ */
+function returnsSqueezedOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+): { returnsSqueezed?: string[] } {
+  const squeezed = walk.returnsSqueezed ?? [];
+  if (squeezed.length === 0) return {};
+  return {
+    returnsSqueezed: squeezed.map((actionId) => {
+      const record = steps.find((s) => s.actionId === actionId);
+      const step =
+        record === undefined
+          ? `Action ${actionId}`
+          : `Step ${record.index + 1}`;
+      return `${step}: the camera pulls back in less time than it needs, because the page moved faster than planned.`;
+    }),
+  };
+}
+
+/**
+ * The zooms on a line of the zone rule that took the rule's own side with
+ * nothing earlier to read, each said with the side the take records for it
+ * (spec 2026-12 camera zones, "Copy"). Named by action id when this run has
+ * no record of its step, as `returnsPannedOf` does.
+ */
+function zoneBandOf(
+  walk: WalkResultLike,
+  steps: readonly AuthoredStep[],
+  scene: SceneDocument | null,
+): { zoneBand?: string[] } {
+  const bands = walk.zoneBands ?? [];
+  if (bands.length === 0) return {};
+  const words = { hold: "staying put", pan: "panning", return: "pulling back" };
+  const does = { hold: "stays put", pan: "pans", return: "pulls back" };
+  return {
+    zoneBand: bands.map(({ actionId, line, untold }) => {
+      const record = steps.find((s) => s.actionId === actionId);
+      const step =
+        record === undefined
+          ? `Action ${actionId}`
+          : `Step ${record.index + 1}`;
+      const [a, b] =
+        line === "deadZone"
+          ? (["hold", "pan"] as const)
+          : (["pan", "return"] as const);
+      const side = scene?.camera.find(
+        (c) => c.kind === "zoom" && c.marker.actionId === actionId,
+      )?.arrives;
+      const it =
+        side === undefined ? "it is drawn as recorded" : `it ${does[side]}`;
+      const why =
+        "none" in untold
+          ? "no earlier video of this flow said which"
+          : `the flow's earlier video could not be read to say which (${untold.unread})`;
+      return `${step}: this zoom sits on the line between ${words[a]} and ${words[b]}, and ${why}; ${it}, and the next video will do the same.`;
     }),
   };
 }

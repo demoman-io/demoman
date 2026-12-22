@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 18
+      "const": 19
     },
     "meta": {
       "type": "object",
@@ -512,6 +512,10 @@
                 ],
                 "additionalProperties": false
               },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
+              },
               "kind": {
                 "type": "string",
                 "const": "moveTo"
@@ -577,6 +581,10 @@
                   "height"
                 ],
                 "additionalProperties": false
+              },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
               },
               "dialogs": {
                 "type": "array",
@@ -773,6 +781,10 @@
                 ],
                 "additionalProperties": false
               },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
+              },
               "dialogs": {
                 "type": "array",
                 "items": {
@@ -904,6 +916,10 @@
                 ],
                 "additionalProperties": false
               },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
+              },
               "kind": {
                 "type": "string",
                 "const": "scrollTo"
@@ -969,6 +985,10 @@
                   "height"
                 ],
                 "additionalProperties": false
+              },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
               },
               "kind": {
                 "type": "string",
@@ -1036,6 +1056,10 @@
                   "height"
                 ],
                 "additionalProperties": false
+              },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
               },
               "kind": {
                 "type": "string",
@@ -1229,6 +1253,10 @@
                 ],
                 "additionalProperties": false
               },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
+              },
               "dialogs": {
                 "type": "array",
                 "items": {
@@ -1356,6 +1384,10 @@
                   "height"
                 ],
                 "additionalProperties": false
+              },
+              "startedLoad": {
+                "type": "boolean",
+                "const": true
               },
               "dialogs": {
                 "type": "array",
@@ -1545,8 +1577,13 @@
             "type": "string",
             "enum": [
               "pan",
-              "return"
+              "return",
+              "hold"
             ]
+          },
+          "banded": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -1609,7 +1646,8 @@
       "type": "string",
       "enum": [
         "clock",
-        "beats"
+        "beats",
+        "zones"
       ]
     },
     "zoomsSkipped": {

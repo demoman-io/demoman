@@ -546,8 +546,8 @@ export interface RoomPolicy {
   /**
    * Designed ms the camera needs from the latest act's end to a zoomed
    * click's marker: the settle, the push-in and the lead-in — or none for a
-   * click the camera pans to from the zoom before it (spec 2026-10-22):
-   * 0 exactly when `arrives` says "pan".
+   * click the camera pans to from the zoom before it (spec 2026-10-22), or
+   * holds on: 0 exactly when `arrives` says "pan" or "hold".
    * `heldUntilMs` is what that zoom holds until as the camera counts it:
    * a zoomed click's marker plus `leadInMs`, a zoomed drag's release; null
    * before the first zoom. `clickMs` is this click's marker as it will land
@@ -562,19 +562,24 @@ export interface RoomPolicy {
    * `neededMs`, with `clickMs` where the click lands with its room.
    */
   returnShortMs(gap: { heldUntilMs: number | null; clickMs: number }): number;
-  /** How the camera arrives at a click: "pan" from the zoom before it, or
-   *  "return" through full frame ("return" when `heldUntilMs` is null).
-   *  `gap` as for `neededMs`, in designed ms. */
+  /** How the camera arrives at a click: "hold" on the window of the zoom
+   *  before it, "pan" from it, or "return" through full frame ("return"
+   *  when `heldUntilMs` is null). Asked after `zooms` for that click; never
+   *  asked after a known wait, which the walk returns through itself
+   *  (`waitedSince`). `gap` as for `neededMs`, in designed ms. */
   arrives(gap: {
     heldUntilMs: number | null;
     clickMs: number;
-  }): "pan" | "return";
+  }): "hold" | "pan" | "return";
   /** Whether the camera will zoom to this click. Asked once per click and
    *  per drag (its `rect` the box round both ends), in order, with its
    *  marker time as it will be with all added room taken out — under a beat
    *  plan, its designed marker before any room for it. Keeps its own
    *  record of the last zoom. */
   zooms(click: {
+    /** A known wait came since the last zoom (`waitedSince`): the gap rule
+     *  asks this click as a first zoom. */
+    afterWait?: boolean;
     actionId: string;
     anchorId: string;
     rect: Rect;
@@ -588,6 +593,32 @@ export interface RoomPolicy {
    * on until then, so the decision is recorded in its frames.
    */
   settledAfterMs(heldUntilMs: number): number;
+  /** The rule `arrives` decides by, when it is the zone rule (hold, pan or
+   *  pull back by where the target is): the take is stamped with it
+   *  (`SceneDocument.cameraRules`). Absent: the clock's pan or return. */
+  readonly cameraRules?: "zones";
+  /** The default zoom its windows were decided at (the one a held take's
+   *  stills are expected to back). Assembly compares it with the default
+   *  the stills it got back (`AuthoredResult.zoneScaleDiffers`). Absent: a
+   *  policy that decides nothing by window. */
+  readonly defaultScale?: number;
+  /** The zooms whose hold, pan or pull back sat within the zone rule's
+   *  band, by action id, as `arrives` last answered them: each is recorded
+   *  `banded: true`. Absent: a policy that decides nothing by window. */
+  readonly banded?: ReadonlyMap<string, ZoneBand>;
+}
+
+/** A zoom on the line between two of the zone rule's sides
+ *  (`RoomPolicy.banded`). */
+export interface ZoneBand {
+  /** Which line: between holding and panning (`deadZone`), or between
+   *  panning and pulling back (`reach`). */
+  line: "deadZone" | "reach";
+  /** Why the side is the rule's own rather than the flow's last take's, for
+   *  the run report: `none`, no earlier recording of the flow said which;
+   *  `unread`, the earlier take could not be read. Absent: nothing to say
+   *  (the last take's side was taken, or that take had another script). */
+  untold?: { none: true } | { unread: string };
 }
 
 /**
@@ -1102,6 +1133,11 @@ export async function runWalk(
    *  act started (a link, a submit, a fetch then `location.assign`). A load
    *  is owned by the step it started in, not by when a server let it. */
   let navsCounted = 0;
+  /** The counted steps a load started during (`ReplayResult.loadsStarted`),
+   *  and the loads seen before the first step: the opening one is no
+   *  step's. */
+  const loadsStarted: string[] = [];
+  let navsAtSteps = Number.POSITIVE_INFINITY;
   /** `navsCounted` when the last zoomed click or drag was decided, before
    *  its act: loads its own step and later ones start count after it. */
   let navsAtZoom = 0;
@@ -1112,10 +1148,9 @@ export async function runWalk(
    *  Decided from the script and from whether a load started, never from
    *  how long either took, which a server sets. A `waitFor` met at once
    *  counts too: the author accepted that pause (2026-11-24).
-   *  shortcut: whether a click after a wait zooms at all is still the gap
-   *  rule's on the designed clock, which counts the wait as no time (the
-   *  walk's `room.zooms` and the take's `cameraFor` both ask it); upgrade
-   *  by handing both the wait, if a ruling wants a zoom there. */
+   *  The wait also resets the gap rule: the click after it is asked as a
+   *  first zoom, which the walk records (`ZoomDecision.afterWait`) and the
+   *  take's `cameraFor` reads (`cameraInputs`), so both ask alike. */
   const waitedSince = (): boolean =>
     designedHeldUntil !== null && (waitedSinceZoom || navsCounted > navsAtZoom);
   /** Rest the plan added for the camera (room, a return's shortfall) to the
@@ -1188,6 +1223,9 @@ export async function runWalk(
     stepPlan = null;
     if (beats === undefined || plan === null) return;
     pausedSinceCounted = 0;
+    // Counted as `waitedSince` counts it, from after the opening load.
+    if (navigationsSeen > Math.max(navsCounted, navsAtSteps))
+      loadsStarted.push(action.id);
     navsCounted = navigationsSeen;
     plannedBeats.push(plan.beat);
     designed = plan.markerMs + beats.actMs(action);
@@ -3937,6 +3975,7 @@ export async function runWalk(
     }
 
     navsAtThisStep = navsBeforeStart;
+    navsAtSteps = navigationsSeen;
     // --- the loop ----------------------------------------------------------
     for await (const step of signedOut === null ? source.steps() : NO_STEPS) {
       navsAtPreviousStep = navsAtThisStep;
@@ -4382,13 +4421,21 @@ export async function runWalk(
         const ahead = journeyMs + SETTLE_MS;
         const scale = viewportTransforms.at(-1)?.scale ?? 1;
         const unwaitedMs = at() + ahead - roomAdded - roomHere;
+        // Decided once for this click: the gap rule, the return and the
+        // record all read it.
+        const afterWait = waitedSince();
         decided.set(
           step.action.id,
           beats === undefined
             ? { unwaitedMs, scale }
-            : { designedMs: askedMs, scale },
+            : {
+                designedMs: askedMs,
+                scale,
+                ...(afterWait ? { afterWait: true as const } : {}),
+              },
         );
         const zooms = room.zooms({
+          afterWait,
           actionId: step.action.id,
           anchorId: step.action.anchorId as string,
           rect:
@@ -4412,12 +4459,12 @@ export async function runWalk(
           if (plannedBeats.length > 0) {
             // After a wait, a return's room, as before a first zoom.
             roomMs = room.neededMs({
-              heldUntilMs: waitedSince() ? null : designedHeldUntil,
+              heldUntilMs: afterWait ? null : designedHeldUntil,
               clickMs: unroomedMs,
             });
             planRoom(0);
           }
-          const arrives = waitedSince()
+          const arrives = afterWait
             ? "return"
             : room.arrives({
                 heldUntilMs: designedHeldUntil,
@@ -4438,6 +4485,7 @@ export async function runWalk(
             designedMs: askedMs,
             scale,
             arrives,
+            ...(afterWait ? { afterWait: true as const } : {}),
           });
           navsAtZoom = navsCounted;
           zoomedClick = dragPlan === null;
@@ -5087,6 +5135,7 @@ export async function runWalk(
     hoverSensitive,
     counters,
     ...(room === undefined ? {} : { decided }),
+    ...(beats === undefined ? {} : { loadsStarted }),
     // Planned through the last counted step, however the run ended: the
     // tail is that step's, from its designed act end (`designed`).
     // A held plan was played, not handed on.

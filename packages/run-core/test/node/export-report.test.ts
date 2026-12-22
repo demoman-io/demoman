@@ -11,6 +11,7 @@ import { proceduralBundle } from "../../../replay-engine/test/helpers/bundles";
 import {
   CLICK_NAME_MAX,
   cameraUnrecordedNotes,
+  cursorOffPressNotes,
   type ExportReport,
   exportVerdict,
   fileSize,
@@ -19,6 +20,7 @@ import {
   settleRender,
   type VideoCap,
   type VideoStep,
+  withSummary,
   zoomWarnings,
 } from "../../src/export/report.js";
 import type { RenderedFile } from "../../src/export/target.js";
@@ -135,6 +137,28 @@ describe("reportForSave", () => {
       outcome: "saved",
       file: { path: "/x/a.mp4", byteLength: 10, downloadId: null },
     });
+  });
+
+  // The record and the sentence both say a reduced-motion file; a full
+  // one says neither, as every export did before the option.
+  it("says reduced motion in the report and its sentence, and a full export says nothing", () => {
+    const saved = {
+      ...base,
+      saved: {
+        kind: "saved" as const,
+        downloadId: null,
+        savedAs: "demo.mp4",
+        path: "/D/demo.mp4",
+      },
+    };
+    const reduced = withSummary(reportForSave({ ...saved, motion: "reduced" }));
+    expect(reduced).toMatchObject({ outcome: "saved", motion: "reduced" });
+    expect(reduced.summary).toMatch(
+      /^Saved \/D\/demo\.mp4 \(1920×1080, 60 fps, reduced motion\)/,
+    );
+    const full = withSummary(reportForSave(saved));
+    expect(full).not.toHaveProperty("motion");
+    expect(full.summary).not.toContain("reduced");
   });
 
   it("a measured save is saved, with the absolute path", () => {
@@ -1046,6 +1070,66 @@ describe("a zoom with no recorded pan or return", () => {
     expect(report).toMatchObject({
       outcome: "saved",
       warnings: { detailViolations: [], cameraUnrecorded: notes },
+    });
+  });
+});
+
+// A press whose drawn pointer misses where it pressed, or that could not be
+// checked, in the copy the spec gives (camera-zones, "Copy"), and carried
+// in the saved report's warnings: the export is not refused.
+describe("a pointer off its press", () => {
+  const presses = [
+    { actionId: "a3", step: 3, press: "click", distancePx: 3, boundPx: 2 },
+    {
+      actionId: "a2",
+      step: 2,
+      press: "dragRelease",
+      distancePx: 2.5,
+      boundPx: 1.33,
+    },
+    {
+      actionId: "a5",
+      step: 5,
+      press: "click",
+      unchecked: "the run measured no box for its target",
+    },
+    { presses: 4, unchecked: "no pointer position was kept" },
+    { presses: null, unchecked: "the check failed: boom" },
+  ] as const;
+
+  it("says each press, its distance and the bound, or why it was not checked", () => {
+    expect(cursorOffPressNotes(presses)).toEqual([
+      "At step 3 the pointer is drawn 3 px from where the click landed (allowed 2).",
+      "At step 2 the pointer is drawn 2.5 px from where the drag let go (allowed 1.33).",
+      "At step 5 the pointer could not be checked against the click: the run measured no box for its target.",
+      "The pointer could not be checked at 4 presses: no pointer position was kept.",
+      "The pointer could not be checked at any press: the check failed: boom.",
+    ]);
+    expect(cursorOffPressNotes([])).toEqual([]);
+  });
+
+  // Red if `warningsOf` drops it: a pointer off its button would read as a
+  // clean export.
+  it("rides a saved export's warnings", () => {
+    const notes = cursorOffPressNotes(presses);
+    const report = reportForSave({
+      screens: NO_SCREENS,
+      fileType: "mp4",
+      takeId: "t1",
+      file: { ...FILE, ref: "t1:a.mp4", name: "a.mp4" },
+      saved: {
+        kind: "saved",
+        downloadId: null,
+        savedAs: "a.mp4",
+        path: "/x/a.mp4",
+      },
+      aspect: "16:9",
+      target: TARGET,
+      cursorOffPress: notes,
+    });
+    expect(report).toMatchObject({
+      outcome: "saved",
+      warnings: { cursorOffPress: notes },
     });
   });
 });

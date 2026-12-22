@@ -33,6 +33,8 @@ export {
   type CameraKey,
   type CameraSegment,
   clampCameraCenter,
+  DEAD_INSET,
+  drawnZoomScale,
   fitScaleFor,
   frameCamera,
   heldThroughEndMs,
@@ -40,10 +42,14 @@ export {
   MIN_PAN_MS,
   type MotionTimings,
   motionTimings,
+  PAN_REACH,
   pullOutLandsAt,
   returnsBetween,
   sampleCamera,
   solveCamera,
+  ZONE_BAND,
+  zoneArrives,
+  zoomWindow,
 } from "./plan/camera.js";
 export {
   type CameraTrack,
@@ -60,6 +66,13 @@ export {
   sampleSegment,
   segmentDurationMs,
 } from "./plan/cursor.js";
+export {
+  ANCHOR_PX_AT_1920,
+  anchorPx,
+  type CursorOffPress,
+  cursorOffPress,
+  type PressKind,
+} from "./plan/cursor-anchors.js";
 export {
   DIALOG_BEAT_MS,
   DIALOG_PRESS_MS,
@@ -103,6 +116,7 @@ export {
   cursorMotionSpans,
   cursorRestSpans,
   decideCamera,
+  decideZonesAgain,
   type LoweredZoom,
   type ResolvedCosmetic,
   type ResolvedDialogCard,
@@ -110,6 +124,7 @@ export {
   type ResolvedSelectCard,
   resolvePlan,
   sampleCursor,
+  squeezedReturns,
 } from "./plan/resolve.js";
 export { inScreenSpace, transformAt } from "./plan/screen-space.js";
 export {
@@ -181,6 +196,7 @@ export { cssRectToOutput, cssToOutput, renderFrame } from "./render/compose.js";
 export {
   type Composition,
   composeForTarget,
+  coverWindow,
   followInReach,
 } from "./render/compose-for-target.js";
 export {
@@ -277,6 +293,7 @@ export {
   SHARE_VERTICAL,
   STILL_1440,
   STILL_VERTICAL_1080,
+  type StillSizes,
   VERTICAL_1080,
   verticalCameraIntents,
 } from "./render/target.js";

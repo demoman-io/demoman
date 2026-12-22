@@ -102,7 +102,7 @@ describe("planCameraIntents", () => {
       // because nothing typechecked this directory — `planCameraIntents` only
       // reads `actions` and `camera`, so the test kept passing against a
       // document shape that no longer exists.
-      schemaVersion: 18 as const,
+      schemaVersion: 19 as const,
       meta: {
         id: "scene-sort-diverge",
         name: "Sort order test",

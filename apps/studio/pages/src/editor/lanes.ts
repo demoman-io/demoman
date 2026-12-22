@@ -1,6 +1,8 @@
 import {
+  cursorOffPress,
   type FrameBundle,
   motionTimings,
+  type Presentation,
   type Rect,
   type ResolvedPlan,
   type TimeSpan,
@@ -8,6 +10,7 @@ import {
 } from "@demoman/compositor";
 import {
   cameraUnrecordedNotes,
+  cursorOffPressNotes,
   zoomDefaultMs,
   zoomSkippedNote,
 } from "@demoman/run-core";
@@ -152,6 +155,10 @@ export interface ZoomSeg {
   drawnEndMs: number;
   endAuthored: boolean;
   scale: number;
+  /** The camera stays on the shot of the zoom before (`arrives: "hold"`),
+   *  so the video draws that zoom's level, not `scale`. False before the
+   *  first render, which says where a zoom before it is. */
+  holds: boolean;
   target: ZoomTarget;
   /** Why the aim is not what the click asked for, from the event's note. */
   aimFallback: string | null;
@@ -209,6 +216,14 @@ export interface LaneModelArgs {
   /** The platform's re-film line (`nav.rerun`): every notice below that
    *  advises filming the take again says it whole (ruling R18). */
   rerunLine: string;
+  /** What the pointer check needs beside `resolved` (`cursorOffPress`):
+   *  the composition's presentation and target, and the file's width,
+   *  which its distances are said at. Absent: no pointer notes. */
+  pointerCheck?: {
+    presentation: Presentation;
+    target: { width: number; height: number };
+    saidAtWidth: number;
+  } | null;
 }
 
 /**
@@ -332,10 +347,21 @@ export function buildLaneModel(args: LaneModelArgs): LaneModel {
   notices.push(
     ...cameraUnrecordedNotes(scene, resolved?.cameraUnrecorded ?? []),
   );
+  // A press whose drawn pointer misses where it pressed, or that could not
+  // be checked: said here as the export says it.
+  if (resolved !== null && bundle !== null && args.pointerCheck) {
+    notices.push(
+      ...cursorOffPressNotes(
+        cursorOffPress({ resolved, scene, bundle, ...args.pointerCheck }),
+      ),
+    );
+  }
 
   const segmentOf = new Map(
     (resolved?.cameraSegments ?? []).map((s) => [s.id, s] as const),
   );
+  // A hold is drawn only after a zoom: the first segment has none before it.
+  const firstDrawn = resolved?.cameraSegments[0]?.id;
   // The document's own pull-out, so an estimated end sits where the render
   // will put it at the author's smoothness, not at the default's.
   const { smoothness } = scene.motion ?? MOTION_DEFAULTS;
@@ -384,6 +410,10 @@ export function buildLaneModel(args: LaneModelArgs): LaneModel {
         drawnEndMs: endMs,
         endAuthored: event.end !== undefined,
         scale,
+        holds:
+          event.arrives === "hold" &&
+          segment !== undefined &&
+          event.id !== firstDrawn,
         target,
         aimFallback: event.note ?? null,
         timing: segment

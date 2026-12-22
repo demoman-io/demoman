@@ -193,6 +193,9 @@ export function zoomsForClicks(
   intentOf?: ZoomIntentOf,
   // What the take's stills back (`zoomDefaultFor`); absent: the camera's default.
   backing?: StillBacking,
+  // A known wait came since the last zoom, as the walk recorded it: the gap
+  // rule asks that click as a first zoom. Absent: none did.
+  afterWait?: (action: SceneDocument["actions"][number]) => boolean,
 ): ClickZooms {
   const { leadInMs } = CAMERA_DEFAULTS;
   const backed =
@@ -214,6 +217,7 @@ export function zoomsForClicks(
     // a zoom on its start alone would lose the drop.
     const box = action.kind === "drag" ? dragBox(action) : undefined;
     const intent = intentOf?.(action.id);
+    if (afterWait?.(action) === true) last = null;
     const decided = decideZoom(
       last,
       box === undefined ? action : { ...action, rect: box },
@@ -328,9 +332,9 @@ function fittedScale(
  * crop) in the take's own branding, from its narrowest still, since the
  * clamp reads the still before each zoom. Never above the camera's default.
  * Never under `ZOOM_FLOOR_SCALE`, so the floor still decides alone which
- * clicks zoom, and the room policy (`room.ts`), which asks that at the
- * camera's default, reads the same answer: a cut to the floor is still
- * reported by the clamp. A smaller export backs more than this; a larger
+ * clicks zoom. The room policy (`room.ts`) asks it before the walk, from
+ * the scale every held frame is captured at, to decide in the window the
+ * take is drawn in: a cut to the floor is still reported by the clamp. A smaller export backs more than this; a larger
  * one is cut, and reported.
  */
 export function zoomDefaultFor(

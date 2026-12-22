@@ -77,7 +77,7 @@ function clickAction(i: number): SceneDocument["actions"][number] {
  *  the same length would produce. */
 function sceneOf(steps: number): SceneDocument {
   return {
-    schemaVersion: 18,
+    schemaVersion: 19,
     meta: {
       id: "scene-run-report-fixture",
       name: "run report fixture",
@@ -1905,6 +1905,97 @@ describe("RunReport opening, trim and zoom notes", () => {
     );
   });
 
+  // Red if `buildRunReport` drops `zoneScaleDiffers`: a take drawn at
+  // another default than its hold, pan or pull back was decided at would
+  // read like one decided where it is drawn.
+  it("a default zoom the stills back otherwise than the walk decided at says both", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    expect(buildRunReport(built).zoneScale).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: { ...built.walk, zoneScaleDiffers: { walk: 1.2, drawn: 1.8 } },
+    });
+    expect(report.zoneScale).toBe(
+      "The camera's hold, pan or pull back between zooms was decided at the walk's 1.2x default zoom, and is drawn at 1.8x, the one the video's frames back: they were captured at another size than the walk expected, so a target near the edge of a shot may be framed differently than it was decided. The script is not at fault.",
+    );
+  });
+
+  // Red if `buildRunReport` drops `zoneBands`: a zoom on the line with no
+  // earlier take to read would go unsaid, as would a take that could not be
+  // read. The side named is the one the take records for the zoom.
+  it("a zoom on the line with nothing earlier to read says its side, and why", () => {
+    const built = opening({});
+    if (!("walk" in built) || built.scene === null)
+      throw new Error("walked, with a scene");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    const { actionId } = click;
+    // Premise: nothing on the line, nothing said.
+    expect(buildRunReport(built).zoneBand).toBeUndefined();
+    const camera = [
+      {
+        id: "z-1",
+        kind: "zoom" as const,
+        marker: { actionId, offsetMs: 0 },
+        arrives: "return" as const,
+        banded: true as const,
+      },
+    ];
+    const report = buildRunReport({
+      ...built,
+      scene: { ...built.scene, camera },
+      walk: {
+        ...built.walk,
+        zoneBands: [
+          { actionId, line: "reach", untold: { none: true } },
+          {
+            actionId,
+            line: "reach",
+            untold: { unread: "video t-1 is missing" },
+          },
+        ],
+      },
+    });
+    expect(report.zoneBand).toEqual([
+      "Step 3: this zoom sits on the line between panning and pulling back, and no earlier video of this flow said which; it pulls back, and the next video will do the same.",
+      "Step 3: this zoom sits on the line between panning and pulling back, and the flow's earlier video could not be read to say which (video t-1 is missing); it pulls back, and the next video will do the same.",
+    ]);
+  });
+
+  // The dead zone's line has words of its own: between staying put and
+  // panning. Red if the report names every band the reach's line.
+  it("a zoom on the dead zone's line says it stays put", () => {
+    const built = opening({});
+    if (!("walk" in built) || built.scene === null)
+      throw new Error("walked, with a scene");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    const { actionId } = click;
+    const report = buildRunReport({
+      ...built,
+      scene: {
+        ...built.scene,
+        camera: [
+          {
+            id: "z-1",
+            kind: "zoom" as const,
+            marker: { actionId, offsetMs: 0 },
+            arrives: "hold" as const,
+            banded: true as const,
+          },
+        ],
+      },
+      walk: {
+        ...built.walk,
+        zoneBands: [{ actionId, line: "deadZone", untold: { none: true } }],
+      },
+    });
+    expect(report.zoneBand).toEqual([
+      "Step 3: this zoom sits on the line between staying put and panning, and no earlier video of this flow said which; it stays put, and the next video will do the same.",
+    ]);
+  });
+
   // Red if `buildRunReport` drops `returnsPanned`, or names the zoom by
   // anything but its script step: a return the video draws as a pan would
   // go unsaid, as the renderer's conversion did.
@@ -1934,6 +2025,45 @@ describe("RunReport opening, trim and zoom notes", () => {
     ]);
   });
 
+  // Red if `buildRunReport` drops `returnsSqueezed`, or names the zoom by
+  // anything but its script step: a pull back drawn squeezed would go
+  // unsaid (spec 2026-12 camera zones, "Copy").
+  it("a zones pull back left short of room says which step, in the spec's words", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    const click = built.steps.find((s) => s.index === 2);
+    if (click?.actionId == null) throw new Error("the fixture has a click");
+    // Premise: nothing squeezed, nothing said.
+    expect(buildRunReport(built).returnsSqueezed).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: {
+        ...built.walk,
+        returnsSqueezed: [click.actionId, "act-gone"],
+      },
+    });
+    expect(report.returnsSqueezed).toEqual([
+      "Step 3: the camera pulls back in less time than it needs, because the page moved faster than planned.",
+      "Action act-gone: the camera pulls back in less time than it needs, because the page moved faster than planned.",
+    ]);
+  });
+
+  // Red if `buildRunReport` drops `squeezeUnchecked`: a zones take whose
+  // squeeze check threw would read as one where nothing was squeezed.
+  it("says when a zones take's pull backs could not be checked", () => {
+    const built = opening({});
+    if (!("walk" in built)) throw new Error("walked");
+    expect(buildRunReport(built).squeezeUnchecked).toBeUndefined();
+    const report = buildRunReport({
+      ...built,
+      walk: { ...built.walk, squeezeUnchecked: "the frames went away" },
+    });
+    expect(report.squeezeUnchecked).toBe(
+      "Demoman could not check whether each pull back between zooms has the time it needs when the video was saved (the frames went away); the camera is drawn as recorded, and a pull back may be drawn faster than planned without being named. The script is not at fault.",
+    );
+    expect(report.returnsSqueezed).toBeUndefined();
+  });
+
   // Red if `buildRunReport` stops carrying the scene's stamp.
   it("names the rules that decided the camera", () => {
     const built = opening({});
@@ -1947,6 +2077,66 @@ describe("RunReport opening, trim and zoom notes", () => {
       scene: { ...built.scene, cameraRules: "beats" },
     });
     expect(report.cameraRules).toBe("beats");
+  });
+
+  // Spec 2026-12 camera zones §B7: the first new video of a flow whose last
+  // one was made by older rules says so. Red if `buildRunReport` stops
+  // comparing the flow's earlier take with the new stamp.
+  describe("a flow's earlier video under other camera rules", () => {
+    const zones = () => {
+      const built = opening({});
+      if (!("walk" in built) || built.scene === null)
+        throw new Error("walked, with a scene");
+      return {
+        ...built,
+        scene: { ...built.scene, cameraRules: "zones" as const },
+      };
+    };
+    const earlier = (cameraRules: "clock" | "beats" | "zones") => ({
+      cameraRules,
+      sameScript: true,
+      zooms: new Map(),
+    });
+
+    it("a zones video after a beats one says the camera changed, and how", () => {
+      const report = buildRunReport({ ...zones(), earlier: earlier("beats") });
+      expect(report.cameraRulesChanged).toEqual({
+        from: "beats",
+        to: "zones",
+        sentence:
+          "This video frames the camera by where each step is on screen. Earlier videos of this flow decided it by the time between clicks, and still look as they did.",
+      });
+      expect(report.cameraRulesUnread).toBeUndefined();
+    });
+
+    it("a second zones video, and a flow's first, say nothing", () => {
+      const again = buildRunReport({ ...zones(), earlier: earlier("zones") });
+      expect(again.cameraRulesChanged).toBeUndefined();
+      expect(again.cameraRulesUnread).toBeUndefined();
+      const first = buildRunReport({ ...zones(), earlier: { none: true } });
+      expect(first.cameraRulesChanged).toBeUndefined();
+      expect(first.cameraRulesUnread).toBeUndefined();
+      // Two older rules decide alike: the camera did not change its way.
+      const older = buildRunReport({
+        ...zones(),
+        scene: { ...zones().scene, cameraRules: "beats" },
+        earlier: earlier("clock"),
+      });
+      expect(older.cameraRulesChanged).toBeUndefined();
+    });
+
+    // CLAUDE.md "Report before you forgive": an earlier take that cannot be
+    // read is said as itself, never as the same rules.
+    it("an earlier video that cannot be read says so, with why", () => {
+      const report = buildRunReport({
+        ...zones(),
+        earlier: { unread: "video t-1 is missing" },
+      });
+      expect(report.cameraRulesChanged).toBeUndefined();
+      expect(report.cameraRulesUnread).toBe(
+        "This video frames the camera by where each step is on screen. The flow's earlier video could not be read to say whether it did too (video t-1 is missing); if it did not, this one looks different, and the earlier one still looks as it did.",
+      );
+    });
   });
 
   it("a start trim whose step never ran says so", () => {

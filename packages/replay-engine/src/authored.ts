@@ -24,6 +24,7 @@
  * step, so it moves the clock without entering the log.
  */
 import {
+  CAMERA_DEFAULTS,
   type CursorSegment,
   cameraRulesOf,
   cursorEntryPoint,
@@ -37,7 +38,9 @@ import {
   planScene,
   resolvePlan,
   SELECT_BEAT_MS,
+  type StillSizes,
   sourceDurationOf,
+  squeezedReturns,
   toOutputMs,
   transformAt,
   VERBS,
@@ -101,6 +104,7 @@ import {
   type WaitSaw,
   type WalkSource,
   type WalkStep,
+  type ZoneBand,
 } from "./walk.js";
 
 /**
@@ -301,6 +305,11 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
     /** The script's zoom intent per action: the run's one lookup, the
      *  same function `cameraFor` is handed. */
     intentOf: ZoomIntentOf,
+    /** What the camera will be drawn in, which the zone rule decides in. */
+    drawn: DrawnLook,
+    /** The script step (0-based, pauses counted) an action was minted for:
+     *  the band matches a zoom to the flow's last take by it. */
+    stepOf: (actionId: string) => number | undefined,
   ): RoomPolicy;
   /**
    * Resolves an intent against the live page and captures a real anchor from
@@ -380,6 +389,9 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
     /** What a held take's stills back, for the default zoom; absent in
      *  real time, whose 3x stills back the camera's default. */
     backing?: StillBacking,
+    /** Whether a known wait came since the last zoom, by action: the gap
+     *  rule asks that click as a first zoom (`cameraInputs`). */
+    afterWait?: (action: SceneAction) => boolean,
   ): CameraPlan;
 }
 
@@ -388,9 +400,19 @@ export interface AuthoredDeps extends Omit<EngineDeps, "madeFrom" | "room"> {
  *  zoom from. */
 export interface StillBacking {
   /** The take's frames: its stills and the size they were recorded at. */
-  bundle: FrameBundle;
+  bundle: StillSizes;
   branding: SceneBranding;
   aspect: SceneAspect;
+}
+
+/** The frame the take will be drawn in, known before the walk: its look,
+ *  as `assembleAuthored` writes it, and a held take's still scale
+ *  (`HeldClock.scale`, at which every frame is captured), null in real
+ *  time, whose 3x stills back the camera's default. */
+export interface DrawnLook {
+  branding: SceneBranding;
+  aspect: SceneAspect;
+  stillScale: number | null;
 }
 
 /** What `AuthoredDeps.cameraFor` answers: the zooms, every click they left
@@ -446,6 +468,29 @@ export interface AuthoredResult extends ReplayResult {
    *  frame that the check at assembly recorded as a pan instead: the take's
    *  own timeline had no room for the return. Absent when none was. */
   returnsPanned?: string[];
+  /** On a zones take: the action of each zoom recorded as a return that
+   *  the take's own timeline leaves short of room for one (motion the
+   *  designed clock does not count took some back). Kept as recorded and
+   *  drawn squeezed (`squeezedReturns`). Absent when none was. */
+  returnsSqueezed?: string[];
+  /** On a zones take: why its pull backs could not be checked for room
+   *  (`squeezedReturns` threw). The records stand, stamped, and are drawn
+   *  as recorded; only `returnsSqueezed` is unknown. Absent otherwise. */
+  squeezeUnchecked?: string;
+  /** The default zoom the walk decided hold, pan or pull back at
+   *  (`RoomPolicy.defaultScale`, from the scale a held clock captures at)
+   *  and the one the take's stills back and its zooms are drawn at
+   *  (`CameraPlan.zoomDefault`), when the two differ: stills that came back
+   *  at another size than the clock's. The frames still draw what the
+   *  stills back. Absent when they agree, or with no room policy. */
+  zoneScaleDiffers?: { walk: number; drawn: number };
+  /** The zooms on a line of the zone rule whose side is the rule's own,
+   *  and why (`ZoneBand.untold`), for the run report. Absent when none. */
+  zoneBands?: {
+    actionId: string;
+    line: ZoneBand["line"];
+    untold: NonNullable<ZoneBand["untold"]>;
+  }[];
 }
 
 /**
@@ -655,6 +700,8 @@ interface AuthoredRun {
   /** The script's zoom intent per action id. Filled when the action is
    *  minted, because the room asks about a click before it commits. */
   zoomIntentOf: ZoomIntentOf;
+  /** The script step an action was minted for, filled as `zoomIntentOf`. */
+  stepOf: (actionId: string) => number | undefined;
   /** Why the SOURCE stopped, or null. Not the walk's own reason. */
   stop(): ReplayStopReason | null;
   firstCursor: Vec;
@@ -703,6 +750,7 @@ export function createAuthoredRun(
   const anchors: SceneAnchor[] = [];
   const madeFrom: MadeFromStep[] = [];
   const zoomIntents = new Map<string, ZoomIntent>();
+  const stepIndices = new Map<string, number>();
   const timings = new Map<string, StepTiming>();
   let stop: ReplayStopReason | null = null;
   const touchDevice =
@@ -1221,6 +1269,7 @@ export function createAuthoredRun(
           step.zoom !== undefined
         )
           zoomIntents.set(action.id, step.zoom);
+        stepIndices.set(action.id, index);
 
         // Set by `onResolved`. Cast so the checker does not narrow it to the
         // `null` it starts as: it is written inside a callback it cannot see.
@@ -1388,6 +1437,7 @@ export function createAuthoredRun(
     anchors,
     madeFrom,
     zoomIntentOf: (actionId) => zoomIntents.get(actionId),
+    stepOf: (actionId) => stepIndices.get(actionId),
     stop: () => stop,
     firstCursor,
   };
@@ -1458,6 +1508,9 @@ export function assembleAuthored(
     /** The room policy's `settledAfterMs`, which a planned take's zoom-outs
      *  are placed with; absent with no room. */
     settledAfterMs?: (heldUntilMs: number) => number;
+    /** The room policy's `cameraRules`: which rule its records were made
+     *  by; absent with no room, or a policy that names none. */
+    roomRules?: RoomPolicy["cameraRules"];
   },
 ): {
   document: SceneDocument | null;
@@ -1468,6 +1521,8 @@ export function assembleAuthored(
   trimPlanFailed?: string;
   cameraUnchecked?: string;
   returnsPanned?: string[];
+  returnsSqueezed?: string[];
+  squeezeUnchecked?: string;
 } {
   if (args.actions.length === 0) return { document: null, error: null };
 
@@ -1512,7 +1567,13 @@ export function assembleAuthored(
       renderMode: "screen",
     },
     anchors: args.anchors,
-    actions: args.actions,
+    // Each step a load started during, as the walk counted it, so an edit
+    // in the Studio returns through it as the walk did.
+    actions: args.actions.map((action) =>
+      args.walked.loadsStarted?.includes(action.id) === true
+        ? { ...action, startedLoad: true as const }
+        : action,
+    ),
     // The caller's (`AuthoredDeps.cameraFor`): a zoom on every click, as a
     // recorded take opens with. Spec 2026-10-01 §1.2. The clicks it left out
     // ride beside it, as `finalize` writes them: only when there is one.
@@ -1594,18 +1655,40 @@ export function assembleAuthored(
       ...(trim.trim === undefined ? {} : { trim: trim.trim }),
     },
   };
+  // Written whether or not the check below ran or threw: it says which
+  // rules made the walk's records, not that they were checked. A held walk
+  // hands on no `pacing`, so the bundle's clock is its mark. A take whose
+  // plan failed still carries `pacing` and is `beats`: the walk made its
+  // records on the beats, whatever placing them on the frames did after.
+  // The reader's own fallback writes it, read before the field is set, so
+  // the two are one. A take the room policy decided by zones (every walk
+  // the executor's policy paces) says so where it would say `beats`: the
+  // same records, made by the zone rule. Written before the check, which
+  // reads it: a zones take's records are kept as made.
+  const rules = cameraRulesOf(document, bundle);
+  document = {
+    ...document,
+    cameraRules:
+      rules === "beats" && args.roomRules === "zones" ? "zones" : rules,
+  };
+
   // The walk decided pan or return on the designed clock; the take's
   // record is final once stamped (the renderer never decides over it), so
   // the record is checked here, once, on the take as the renderer will draw
   // it: this document, trimmed and with its zoom held through the cut, on
-  // these frames. A return with no room for one is recorded as the pan it
-  // will draw, and said (`returnsPanned`). A held take played its plan as
-  // page time, so its own frames are that timeline (author's ruling
-  // 2026-11-29); a real-time take with no plan keeps the clock's rule, as
-  // it always has (`resolvePlan`'s upcast). The check's own failure costs
-  // nothing placed: the take stays without `arrivesFinal`, and is upcast by
-  // the same rule each time it is drawn, which is said.
+  // these frames. On a `beats` take a return with no room for one is
+  // recorded as the pan it will draw, and said (`returnsPanned`); on a
+  // `zones` take it is kept and drawn squeezed, and said
+  // (`returnsSqueezed`): there that pan could be a whip across the page. A
+  // held take played its plan as page time, so its own frames are that
+  // timeline (author's ruling 2026-11-29); a real-time take with no plan
+  // keeps the clock's rule, as it always has (`resolvePlan`'s upcast). The
+  // check's own failure costs nothing placed: the take stays without
+  // `arrivesFinal`, and is upcast by the same rule each time it is drawn,
+  // which is said.
   let returnsPanned: string[] = [];
+  let returnsSqueezed: string[] = [];
+  let squeezeUnchecked: string | undefined;
   if (
     bundle !== null &&
     planFailed === undefined &&
@@ -1618,15 +1701,20 @@ export function assembleAuthored(
     } catch (error) {
       cameraUnchecked = error instanceof Error ? error.message : String(error);
     }
+    // A zones take's records stand stamped whether or not the squeeze is
+    // read: a check that throws costs the saying, never the stamp.
+    if (document.cameraRules === "zones" && cameraUnchecked === undefined) {
+      try {
+        const squeezed = new Set(squeezedReturns(document, bundle));
+        returnsSqueezed = document.camera.flatMap((c) =>
+          squeezed.has(c.id) ? [c.marker.actionId] : [],
+        );
+      } catch (error) {
+        squeezeUnchecked =
+          error instanceof Error ? error.message : String(error);
+      }
+    }
   }
-
-  // Written whether or not the check ran or threw: it says which rules made
-  // the walk's records, not that they were checked. A held walk hands on no
-  // `pacing`, so the bundle's clock is its mark. A take whose plan failed
-  // still carries `pacing` and is `beats`: the walk made its records on the
-  // beats, whatever placing them on the frames did after. The reader's own
-  // fallback writes it, read before the field is set, so the two are one.
-  document = { ...document, cameraRules: cameraRulesOf(document, bundle) };
 
   // Self-validating, as `finalize` is: nothing leaves this door that the
   // schema would reject. Reported rather than thrown, because a throw here
@@ -1644,6 +1732,8 @@ export function assembleAuthored(
       ...(planFailed === undefined ? {} : { trimPlanFailed: planFailed }),
       ...(cameraUnchecked === undefined ? {} : { cameraUnchecked }),
       ...(returnsPanned.length === 0 ? {} : { returnsPanned }),
+      ...(returnsSqueezed.length === 0 ? {} : { returnsSqueezed }),
+      ...(squeezeUnchecked === undefined ? {} : { squeezeUnchecked }),
     };
   }
   return {
@@ -1968,7 +2058,11 @@ export function cameraInputs(
    * The scale is used either way.
    */
   decided: ReadonlyMap<string, ZoomDecision> = new Map(),
-): { actions: SceneAction[]; scaleAt: (action: SceneAction) => number } {
+): {
+  actions: SceneAction[];
+  scaleAt: (action: SceneAction) => number;
+  afterWait: (action: SceneAction) => boolean;
+} {
   const realAt = new Map(actions.map((a) => [a.id, a.timestamp]));
   return {
     actions: unwaitedActions(actions, markers).map((action) => {
@@ -1984,6 +2078,11 @@ export function cameraInputs(
       transformAt(transforms, realAt.get(action.id) ?? action.timestamp)
         ?.scale ??
       1,
+    // As the walk recorded it, never re-derived from measured time.
+    afterWait: (action) => {
+      const d = decided.get(action.id);
+      return d !== undefined && "afterWait" in d && d.afterWait === true;
+    },
   };
 }
 
@@ -2046,7 +2145,18 @@ export async function runAuthored(
 
   // Each click's zoom is decided once, by the walk; the take is handed what
   // it was decided on (`ReplayResult.decided`, `cameraInputs`).
-  const room = deps.roomFor?.(viewport, run.zoomIntentOf);
+  // The take's look, as `assembleAuthored` writes it: the zone rule decides
+  // in the frame it is drawn in, and a held take's stills back its zooms.
+  const look = {
+    branding: script.look?.branding ?? deps.startingBranding,
+    aspect: script.look?.canvas?.aspect ?? CANVAS_DEFAULTS.aspect,
+  };
+  const room = deps.roomFor?.(
+    viewport,
+    run.zoomIntentOf,
+    { ...look, stillScale: deps.held?.scale ?? null },
+    run.stepOf,
+  );
   const walked = await runWalk(
     run.source,
     // The log these frames were made from, which for an authored run is what
@@ -2091,33 +2201,48 @@ export async function runAuthored(
     walked.decided,
   );
   // Held: every still is a held frame at the flow's scale, which may back
-  // less than the camera's default. Branding and aspect as
-  // `assembleAuthored` writes them.
+  // less than the camera's default.
   const backing: StillBacking | undefined =
     deps.held === undefined || walked.bundle === null
       ? undefined
-      : {
-          bundle: walked.bundle,
-          branding: script.look?.branding ?? deps.startingBranding,
-          aspect: script.look?.canvas?.aspect ?? CANVAS_DEFAULTS.aspect,
-        };
+      : { bundle: walked.bundle, ...look };
   const camera = deps.cameraFor(
     inputs.actions,
     viewport,
     inputs.scaleAt,
     run.zoomIntentOf,
     backing,
+    inputs.afterWait,
   );
+  // The walk decided its windows at the default it expected the stills to
+  // back; the zooms are drawn at the one they did. Drawn as backed, never
+  // upscaled, and said when the two differ.
+  const drawnDefault =
+    camera.zoomDefault?.scale ?? CAMERA_DEFAULTS.defaultZoomScale;
+  const zoneScaleDiffers =
+    room?.defaultScale === undefined || room.defaultScale === drawnDefault
+      ? undefined
+      : { walk: room.defaultScale, drawn: drawnDefault };
   // Pan or return, as the walk decided it for the click: recorded on the
   // zoom so the renderer reads it rather than asking again.
   const arrivesOf = (actionId: string) => {
     const d = walked.decided?.get(actionId);
     return d !== undefined && "arrives" in d ? d.arrives : undefined;
   };
+  // And whether it sat on a line of the zone rule, so the flow's next
+  // recording reads its side rather than deciding again.
   camera.camera = camera.camera.map((c) => {
     const arrives = arrivesOf(c.marker.actionId);
-    return c.kind === "zoom" && arrives !== undefined ? { ...c, arrives } : c;
+    if (c.kind !== "zoom" || arrives === undefined) return c;
+    return room?.banded?.has(c.marker.actionId) === true
+      ? { ...c, arrives, banded: true as const }
+      : { ...c, arrives };
   });
+  const zoneBands = [...(room?.banded ?? [])].flatMap(([actionId, band]) =>
+    band.untold === undefined
+      ? []
+      : [{ actionId, line: band.line, untold: band.untold }],
+  );
   const assembled = assembleAuthored(script, {
     sceneId: deps.sceneId,
     createdAt: deps.createdAt,
@@ -2139,6 +2264,7 @@ export async function runAuthored(
     ...(deps.region === undefined ? {} : { region: deps.region }),
     steps: run.steps,
     ...(room === undefined ? {} : { settledAfterMs: room.settledAfterMs }),
+    ...(room?.cameraRules === undefined ? {} : { roomRules: room.cameraRules }),
   });
 
   // A target the source could not capture after a step opened two or more
@@ -2190,6 +2316,14 @@ export async function runAuthored(
     ...(assembled.returnsPanned === undefined
       ? {}
       : { returnsPanned: assembled.returnsPanned }),
+    ...(assembled.returnsSqueezed === undefined
+      ? {}
+      : { returnsSqueezed: assembled.returnsSqueezed }),
+    ...(assembled.squeezeUnchecked === undefined
+      ? {}
+      : { squeezeUnchecked: assembled.squeezeUnchecked }),
+    ...(zoneScaleDiffers === undefined ? {} : { zoneScaleDiffers }),
+    ...(zoneBands.length === 0 ? {} : { zoneBands }),
   };
 }
 

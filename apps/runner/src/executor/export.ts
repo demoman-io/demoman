@@ -11,6 +11,7 @@ import {
 import {
   cameraUnrecordedNotes,
   contentTypeFor,
+  cursorOffPressNotes,
   DEFAULT_EXPORT_QUALITY,
   type ExportAnswer,
   type ExportQuality,
@@ -22,6 +23,7 @@ import {
   fileDigest,
   frameOf,
   GIF_BUDGET_BYTES,
+  isExportMotion,
   isExportQuality,
   isRecordingFrameRate,
   lookDigest,
@@ -168,6 +170,7 @@ export async function exportTake(
       | "invalidFileType"
       | "invalidStillsOptions"
       | "invalidQuality"
+      | "invalidMotion"
       | "invalidMaxMB"
       | "versionExpired",
     detail: string,
@@ -218,6 +221,23 @@ export async function exportTake(
   if (typeof quality === "object") {
     return refused("invalidQuality", quality.refusal);
   }
+  // Every door checks it first (the MCP schema, the Studio's route, a kept
+  // file's parse), so a bad value here is a caller's bug, as `aspect` is.
+  if (args.motion !== undefined && !isExportMotion(args.motion)) {
+    throw new Error(
+      `export's motion is "full" or "reduced", not ${JSON.stringify(args.motion)}`,
+    );
+  }
+  // Refused, as the Studio's route refuses it and as a quality on a GIF is
+  // refused: a stills folder saved without a word would read as the
+  // reduced export that was asked for.
+  if (args.motion === "reduced" && asked === "stills") {
+    return refused(
+      "invalidMotion",
+      'stills have no motion to reduce — ask for an mp4 or a gif with motion "reduced", or for stills without it',
+    );
+  }
+  const reduced = args.motion === "reduced";
   const maxBytes = maxBytesOf(args.maxMB, asked);
   if (maxBytes !== null && typeof maxBytes === "object") {
     return refused("invalidMaxMB", maxBytes.refusal);
@@ -330,6 +350,7 @@ export async function exportTake(
       asked,
       stills,
       quality,
+      reduced,
       where,
       ...(settingUnreadable === undefined ? {} : { settingUnreadable }),
       maxBytes,
@@ -425,6 +446,9 @@ async function listed(
       renderedAt: new Date().toISOString(),
       sceneDigest: sceneDigest(scene),
       report: answer,
+      ...(answer.fileType !== "stills" && answer.motion !== undefined
+        ? { motion: answer.motion }
+        : {}),
     });
     return answer;
   } catch (error) {
@@ -533,6 +557,8 @@ async function exportLeased(a: {
   asked: FileType;
   stills: StillsOptions;
   quality: ExportQuality;
+  /** An MP4 or a GIF asked for with reduced motion. */
+  reduced: boolean;
   /** Where the file goes, decided by `exportTake`. */
   where: { folder: string; from: "given" | "setting" | "default" };
   /** Why the Settings quality could not be read, when `quality` is the
@@ -555,6 +581,7 @@ async function exportLeased(a: {
     asked,
     stills,
     quality,
+    reduced,
     settingUnreadable,
     maxBytes,
     scene,
@@ -736,6 +763,7 @@ async function exportLeased(a: {
       // than the recording, and the whole window rather than the video's
       // camera, which at a step's own instant is often mid-move.
       ...(asked === "stills" ? { stills } : {}),
+      ...(reduced ? { motion: "reduced" as const } : {}),
       times,
       onFrame: (done, total, width, pass) =>
         onProgress({
@@ -778,6 +806,11 @@ async function exportLeased(a: {
     // A stamped take's zoom with no record, decided by the clock as before:
     // said, since the take should have recorded it.
     cameraUnrecorded: cameraUnrecordedNotes(scene, rendered.cameraUnrecorded),
+    // A press whose drawn pointer misses where it pressed, or that could
+    // not be checked: said, and the file is kept (the check moves nothing).
+    ...(rendered.cursorOffPress === undefined
+      ? {}
+      : { cursorOffPress: cursorOffPressNotes(rendered.cursorOffPress) }),
     // What reading the take took away from it (schema 12: text overlays),
     // or may have moved (schema 13: a mask drawn before 0.7.3).
     migration: notes,
@@ -834,6 +867,15 @@ async function exportLeased(a: {
   }
   // A render that answered with no file is a failed render, not a saved one.
   const [file] = rendered.files;
+  // Asked reduced and drawn full is a file that is not what was asked for:
+  // said, never saved as if it were.
+  if (reduced && rendered.motion !== "reduced") {
+    return withSummary({
+      outcome: "renderFailed",
+      takeId,
+      error: "the render drew full motion where reduced motion was asked for",
+    });
+  }
   if (file === undefined) {
     return withSummary({
       outcome: "renderFailed",
@@ -882,6 +924,9 @@ async function exportLeased(a: {
       ...(rendered.gifBudget === undefined
         ? {}
         : { gifSize: rendered.gifBudget }),
+      // What the render says it drew, not what was asked: a lost option
+      // reads as full motion, never as a cut that was not made.
+      ...(rendered.motion === undefined ? {} : { motion: rendered.motion }),
       // An MP4 says what it was made at and how big it came out; a GIF or
       // stills export sets neither, so its summary stays as it was.
       ...(asked === "mp4"

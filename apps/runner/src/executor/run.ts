@@ -11,6 +11,7 @@ import {
 import {
   type BrandKitsRead,
   buildRunReport,
+  type EarlierTake,
   type FilmedCode,
   type FinalStill,
   filmForRun,
@@ -125,6 +126,10 @@ export interface RunDeps {
   /** Why the flow's recorded scale could not be read (`flowScaleOf`'s
    *  `why`): the run recorded at the constant, and says so on `size.error`. */
   flowScaleUnread?: string;
+  /** The flow's last take as its camera recorded it (`flowTakeOf`), which
+   *  the zone rule's band reads. Absent: the run joins no flow, so it is a
+   *  first recording. */
+  earlierTake?: EarlierTake;
   /** The frame rate this run records at, decided once at the door
    *  (`resolveRecordingFrameRate`): the held clock and the page's frames
    *  both read it, and the report names it. */
@@ -723,6 +728,8 @@ export async function runScript(
     script,
     ...(detail === undefined ? {} : { detail }),
     size,
+    // The same read the band used, so the two never disagree on it.
+    ...(deps.earlierTake === undefined ? {} : { earlier: deps.earlierTake }),
   });
   times.mark("store");
   // After the take is whole (scene, frames muxed): the film as it exports.

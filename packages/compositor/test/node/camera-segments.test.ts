@@ -5,6 +5,7 @@ import {
   sampleCamera,
   solveCamera,
 } from "../../src/plan/camera";
+import { sampleTrack, solveFollow } from "../../src/plan/camera-follow";
 import { legacyArrives } from "../../src/plan/camera-legacy";
 import { planScene } from "../../src/plan/plan";
 import { resolvePlan } from "../../src/plan/resolve";
@@ -291,7 +292,7 @@ describe("returnsBetween", () => {
   // An unrecorded pair, as `resolvePlan` upcasts it: decided by
   // `legacyArrives`, then drawn from that record.
   it("pans exactly where returnsBetween says there is no room to return", () => {
-    const solve = (gapMs: number, arrives?: "pan" | "return") =>
+    const solve = (gapMs: number, arrives?: "hold" | "pan" | "return") =>
       solveCamera(
         [
           zoom({ id: "a", actionId: "act-1", offsetMs: 0 }),
@@ -325,5 +326,155 @@ describe("returnsBetween", () => {
     expect(a1?.endMs).toBe(b1?.startMs);
     expect(returnsBetween(0, room, { zoomInMs, zoomOutMs })).toBe(true);
     expect(a0?.endMs).toBeLessThan(b0?.departMs ?? 0);
+  });
+});
+
+// A hold is a pan whose destination is the zoom before's window: the second
+// zoom's target is already in that shot, so the camera stays where it is
+// and the shot's hold and pull-out count from the second zoom's arrival.
+describe("solveCamera draws a hold", () => {
+  const pairOf = (arrives: "hold" | "pan" | "return") =>
+    solveCamera(
+      [
+        zoom({ id: "a", point: { x: 300, y: 500 }, scale: 2 }),
+        // 100 px from the first, at a scale of its own, a second later.
+        zoom({
+          id: "b",
+          offsetMs: 1000,
+          point: { x: 400, y: 500 },
+          scale: 2.5,
+          arrives,
+        }),
+      ],
+      rectOf,
+      timeline,
+      markerSourceMs,
+      viewport,
+    ).keys;
+  const aMs = act("act-2");
+  const bMs = act("act-2") + 1000;
+  const pullOutMs =
+    bMs + CAMERA_DEFAULTS.neutral.zoomHoldMs + CAMERA_DEFAULTS.zoomOutMs;
+  const between = Array.from({ length: 21 }, (_, i) => aMs + i * 50);
+
+  it("keeps the first zoom's centre and scale until the second's pull-out, with follow off", () => {
+    const keys = pairOf("hold");
+    // Fixture guard: the pull-out lands inside the take, so it is placed
+    // from the arrival rather than clamped to the end.
+    expect(pullOutMs).toBeLessThan(timeline.outputDurationMs);
+    expect(between.at(-1)).toBe(bMs);
+    for (const t of [...between, pullOutMs - CAMERA_DEFAULTS.zoomOutMs]) {
+      expect(sampleCamera(keys, t)).toEqual({
+        center: { x: 300, y: 500 },
+        scale: 2,
+      });
+    }
+    // One pull-out, after the second zoom's hold, not the first's.
+    expect(
+      keys.filter((k) => k.scale === 1).map((k) => k.outputTimeMs),
+    ).toEqual([0, pullOutMs]);
+
+    // Control: the same pair as a pan moves, in centre and in scale.
+    const pan = pairOf("pan");
+    expect(sampleCamera(pan, bMs)).toEqual({
+      center: { x: 400, y: 500 },
+      scale: 2.5,
+    });
+  });
+
+  it("keeps the scale and the one stretch with follow on", () => {
+    const follow = (keys: ReturnType<typeof pairOf>) => {
+      const cameraFollow = solveFollow({
+        keys,
+        // The hand travels on past both targets.
+        cursorAt: (t) => ({ x: 300 + Math.max(0, t - aMs) / 5, y: 500 }),
+        holds: [],
+        outputDurationMs: timeline.outputDurationMs,
+        rate: 10,
+      });
+      return { cameraFollow, track: { cameraKeys: keys, cameraFollow } };
+    };
+    const hold = follow(pairOf("hold"));
+    expect(hold.cameraFollow.map((s) => s.startMs)).toEqual([aMs]);
+    const scales = new Set(
+      between.map((t) => sampleTrack(hold.track, t).scale),
+    );
+    expect([...scales]).toEqual([2]);
+    // Premise: the follow is on, so the drawn centre left the keys' aim.
+    expect(sampleTrack(hold.track, bMs).center.x).toBeGreaterThan(310);
+
+    // Controls: a pan changes the scale; a return starts a second stretch.
+    expect(sampleTrack(follow(pairOf("pan")).track, bMs).scale).toBe(2.5);
+    expect(
+      follow(pairOf("return")).cameraFollow.map((s) => s.startMs),
+    ).toHaveLength(2);
+  });
+
+  // A point target fits a 86 px window at 1.79x (`fitScaleFor`: 86 / 48),
+  // so a fit narrows both zooms' scales. Its window there is 48 px wide
+  // (86 / 1.79), 276 to 324: `stepPx` 10 keeps every target in the first
+  // zoom's, 100 puts the later two outside it.
+  const chainOf = (arrives: "hold" | "pan", stepPx = 10) =>
+    solveCamera(
+      [
+        zoom({ id: "a", point: { x: 300, y: 500 }, scale: 2 }),
+        zoom({
+          id: "b",
+          offsetMs: 500,
+          point: { x: 300 + stepPx, y: 500 },
+          arrives,
+        }),
+        zoom({
+          id: "c",
+          offsetMs: 1000,
+          point: { x: 300 + 2 * stepPx, y: 500 },
+          scale: 2.5,
+          arrives,
+        }),
+      ],
+      rectOf,
+      timeline,
+      markerSourceMs,
+      viewport,
+      { width: 86, height: 86 },
+    );
+
+  it("keeps the first window through a hold after a hold, and reports no fit it did not draw", () => {
+    const hold = chainOf("hold");
+    expect(sampleCamera(hold.keys, bMs)).toEqual({
+      center: { x: 300, y: 500 },
+      scale: 1.79,
+    });
+    expect(hold.segments.map((s) => s.fitted)).toEqual([
+      { from: 2, to: 1.79, cap: null },
+      null,
+      null,
+    ]);
+    // Control: as pans, each goes to its own target and reports its own fit.
+    const pan = chainOf("pan");
+    expect(sampleCamera(pan.keys, bMs).center).toEqual({ x: 320, y: 500 });
+    expect(pan.segments.map((s) => s.fitted)).toEqual([
+      { from: 2, to: 1.79, cap: null },
+      { from: 2, to: 1.79, cap: null },
+      { from: 2.5, to: 1.79, cap: null },
+    ]);
+  });
+
+  // A hold was decided in the take's own frame. An output drawn in a
+  // narrower one (a landscape take kept as 9:16) may not show the target
+  // in the zoom before's window there. Red if the hold stands: the press
+  // at 500 would be played outside a window that ends at 324.
+  it("draws a hold as the pan when this output's window does not show the target", () => {
+    const far = chainOf("hold", 100);
+    expect(sampleCamera(far.keys, bMs)).toEqual(
+      sampleCamera(chainOf("pan", 100).keys, bMs),
+    );
+    expect(sampleCamera(far.keys, bMs).center).toEqual({ x: 500, y: 500 });
+    // Control: in the take's own frame the same records hold (`pairOf`
+    // above, whose 100 px step is inside the viewport's window at 2x).
+    expect(sampleCamera(pairOf("hold"), bMs).center).toEqual({
+      x: 300,
+      y: 500,
+    });
   });
 });

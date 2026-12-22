@@ -30,7 +30,7 @@ const PACING: NonNullable<SceneDocument["pacing"]> = {
   tailMs: 1000,
 };
 
-type Arrives = "pan" | "return" | undefined;
+type Arrives = "hold" | "pan" | "return" | undefined;
 
 /** Each zoom's target, far apart so a pan moves the centre, and inside the
  *  centres a 1.8 zoom of a 1280x800 page can show (`clampCameraCenter`:
@@ -225,9 +225,9 @@ export interface TakeDecisions {
   keys: CameraKey[];
   /** Per zoom with a zoom before it, what the keys draw: a key at full
    *  frame between the two arrivals is a return, none is a pan. */
-  drawn: Record<string, "pan" | "return">;
+  drawn: Record<string, "hold" | "pan" | "return">;
   /** `ResolvedPlan.cameraDecided`: what `decideCamera` would record. */
-  decided: Record<string, "pan" | "return">;
+  decided: Record<string, "hold" | "pan" | "return">;
 }
 
 /** Every number in `value` to 0.001, whatever its shape. */
@@ -251,7 +251,7 @@ export function decisionsOf(take: DecisionTake): TakeDecisions {
   const arrivals = [...plan.cameraSegments].sort(
     (a, b) => a.startMs - b.startMs,
   );
-  const drawn: Record<string, "pan" | "return"> = {};
+  const drawn: Record<string, "hold" | "pan" | "return"> = {};
   for (const [i, seg] of arrivals.entries()) {
     const before = arrivals[i - 1];
     if (before === undefined) continue;

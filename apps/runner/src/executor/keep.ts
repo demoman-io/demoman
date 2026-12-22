@@ -60,7 +60,7 @@ import { messageOf } from "../report.js";
 import { type AccountsFound, chooseAccount, findAccounts } from "./accounts.js";
 import { type ExportDeps, exportTake, type PinnedScene } from "./export.js";
 import { readTag } from "./export-tag.js";
-import { filmedScale } from "./flow-size.js";
+import { filmedScale, takeCameraOf } from "./flow-size.js";
 import { readKeptFlows, repoFlowFiles } from "./kept-flows.js";
 import type { Library } from "./library.js";
 import { readLogo } from "./logo-ref.js";
@@ -507,6 +507,7 @@ export async function keepVideo(
           unlisted: true,
           // A GIF has no quality to choose; export refuses one.
           ...(o.fileType === "mp4" ? { quality: o.quality } : {}),
+          ...(o.motion === undefined ? {} : { motion: o.motion }),
         },
         { ...deps.export, outDir: temp, pinned },
         () => undefined,
@@ -534,6 +535,17 @@ export async function keepVideo(
         ? null
         : await deps.library.getJson(built.takeId, "report.json");
 
+    // The delivered video's camera, for refresh's zone band; one that
+    // cannot be read leaves the receipt without it, said here and by the
+    // refresh that finds it missing.
+    const camera =
+      deliver === "files" || screens === undefined
+        ? null
+        : await takeCameraOf(deps.library, built.takeId);
+    if (camera !== null && "unread" in camera)
+      deps.log(
+        `add: ${receiptRel} keeps no camera record, so the next refresh decides the camera's band afresh: ${camera.unread}`,
+      );
     const receipt: KeptReceipt | null =
       deliver === "files" || screens === undefined
         ? null
@@ -547,6 +559,9 @@ export async function keepVideo(
             screens,
             recordedRevision: made.from.recordedRevision,
             scriptDigest: scriptDigest(kept.script),
+            ...(camera === null || "unread" in camera
+              ? {}
+              : { camera: camera.camera }),
           };
     const written: string[] = [];
     try {
@@ -1014,6 +1029,7 @@ async function buildKept(
       fileType: o.fileType,
       aspect: o.aspect ?? scene.canvas.aspect,
       quality: o.quality,
+      ...(o.motion === undefined ? {} : { motion: o.motion }),
     })),
     report: a.report,
   };

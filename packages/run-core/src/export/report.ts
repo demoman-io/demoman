@@ -1,4 +1,5 @@
 import type {
+  CursorOffPress,
   DetailViolation,
   LoweredZoom,
   Screens,
@@ -155,6 +156,43 @@ export function cameraUnrecordedNotes(
   });
 }
 
+/** What a press is, as a pointer note names where it landed. */
+type PressKind = Extract<CursorOffPress, { step: number }>["press"];
+const PRESS_LANDED: Record<PressKind, string> = {
+  click: "the click landed",
+  selectOpen: "the click landed",
+  dragPress: "the drag pressed",
+  dragRelease: "the drag let go",
+};
+const PRESS_NAME: Record<PressKind, string> = {
+  click: "the click",
+  selectOpen: "the click",
+  dragPress: "the drag's press",
+  dragRelease: "the drag's release",
+};
+
+/**
+ * Each press whose drawn pointer misses where it pressed, or that could
+ * not be checked (`RenderResult.cursorOffPress`), as the export's warnings
+ * and the Studio's notes say it: a reason that holds for every press once,
+ * with how many it covers. The export is not refused for either.
+ */
+export function cursorOffPressNotes(
+  presses: readonly CursorOffPress[],
+): string[] {
+  return presses.map((p) =>
+    !("step" in p)
+      ? `The pointer could not be checked at ${
+          p.presses === null
+            ? "any press"
+            : `${p.presses} ${p.presses === 1 ? "press" : "presses"}`
+        }: ${p.unchecked}.`
+      : "unchecked" in p
+        ? `At step ${p.step} the pointer could not be checked against ${PRESS_NAME[p.press]}: ${p.unchecked}.`
+        : `At step ${p.step} the pointer is drawn ${p.distancePx} px from where ${PRESS_LANDED[p.press]} (allowed ${p.boundPx}).`,
+  );
+}
+
 /**
  * Where a rendered file was saved, as the CLI's folder save
  * (`apps/runner/src/executor/save.ts`) says. `downloadId` was the retired
@@ -185,6 +223,8 @@ export type ExportRefusal =
   | "invalidFileType"
   | "invalidStillsOptions"
   | "invalidQuality"
+  /** Motion was asked of stills, which have no motion to reduce. */
+  | "invalidMotion"
   | "invalidMaxMB"
   | "fileTypeUnsupported"
   /** The take's frames expired (local video library §5): re-record it. */
@@ -205,6 +245,11 @@ export interface ExportWarnings {
    *  Absent: this door does not report them; empty: every zoom drew its
    *  record, or the take predates final records. */
   cameraUnrecorded?: string[];
+  /** Presses whose drawn pointer is off the press point by more than the
+   *  bound, or that could not be checked (`cursorOffPressNotes`), one
+   *  sentence each. Absent: this door does not check (stills); empty:
+   *  every press was drawn on its point. */
+  cursorOffPress?: string[];
   /** Steps a stills export made no file for (`UnplacedStill`). Present on
    *  a stills report only. */
   unplacedStills?: UnplacedStill[];
@@ -372,6 +417,9 @@ export type ExportReport =
        *  `screens`), as it found them. Nothing compares them: refresh
        *  compares the take's page screens (a `screensOnly` export). */
       screens?: Screens;
+      /** "reduced": drawn with reduced motion (`ExportMotion`), as the
+       *  render says it drew. Absent: full. */
+      motion?: "reduced";
     })
   | (SavedCommon & {
       fileType: "stills";
@@ -446,6 +494,8 @@ export function reportForSave(args: {
   zooms?: ZoomWarning[];
   /** See `warnings.cameraUnrecorded`. */
   cameraUnrecorded?: string[];
+  /** See `warnings.cursorOffPress`. */
+  cursorOffPress?: string[];
   /** See `warnings.migration`. */
   migration?: string[];
   /** See `warnings.editedSinceRecorded`. */
@@ -464,6 +514,8 @@ export function reportForSave(args: {
   videoSize?: VideoSize;
   /** See `ExportReport`'s `screens`. */
   screens?: Screens;
+  /** See `ExportReport`'s `motion`. */
+  motion?: "reduced";
   /** See `warnings.untagged`. */
   untagged?: { error: string };
   /** See `warnings.taggedWithoutCommit`. */
@@ -510,6 +562,7 @@ export function reportForSave(args: {
         height: args.target.height,
         fps: args.target.fps,
         ...(args.screens === undefined ? {} : { screens: args.screens }),
+        ...(args.motion === undefined ? {} : { motion: args.motion }),
         warnings: warningsOf(
           {
             logoWarning: file.logoWarning ?? null,
@@ -536,6 +589,7 @@ function warningsOf(
   args: {
     zooms?: ZoomWarning[];
     cameraUnrecorded?: string[];
+    cursorOffPress?: string[];
     migration?: string[];
     editedSinceRecorded?: EditedStep[];
     targetCheck?: TargetCheck;
@@ -559,6 +613,9 @@ function warningsOf(
     ...(args.cameraUnrecorded === undefined
       ? {}
       : { cameraUnrecorded: args.cameraUnrecorded }),
+    ...(args.cursorOffPress === undefined
+      ? {}
+      : { cursorOffPress: args.cursorOffPress }),
     ...(facts.unplacedStills === undefined
       ? {}
       : { unplacedStills: facts.unplacedStills }),
@@ -906,13 +963,17 @@ export function exportVerdict(report: ExportReport): string {
       const but = exportCaveats(report);
       const capClause =
         report.fileType === "stills" ? null : videoCapClause(videoSize, report);
+      const reduced =
+        report.fileType !== "stills" && report.motion === "reduced"
+          ? ", reduced motion"
+          : "";
       const head =
         report.fileType === "stills"
           ? `Saved ${plural(report.folder.files.length, "still", "stills")} in ${report.folder.path} (${report.width}×${report.height})`
           : capClause !== null && videoSize !== undefined
             ? // The size leaves the brackets to lead what the cap cost.
-              `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps), ${fileSize(videoSize.byteLength)}${capClause}`
-            : `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps${videoSize === undefined ? "" : `, ${fileSize(videoSize.byteLength)}`})`;
+              `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps${reduced}), ${fileSize(videoSize.byteLength)}${capClause}`
+            : `Saved ${report.file.path} (${report.width}×${report.height}, ${report.fps} fps${reduced}${videoSize === undefined ? "" : `, ${fileSize(videoSize.byteLength)}`})`;
       const said =
         but.length === 0 ? `${head}.` : `${head}, but ${but.join("; ")}.`;
       const listing =

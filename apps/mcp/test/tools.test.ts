@@ -717,6 +717,27 @@ describe("demoman-mcp's tools", () => {
     expect((calls[1]?.args as object) ?? {}).not.toHaveProperty("quality");
   });
 
+  // Red if the tool drops motion on its way to the CLI's executor, or
+  // sends one nobody asked for.
+  it("passes motion through to the CLI's export, and only when set", async () => {
+    const { client, calls } = await connect(
+      { export: async () => ({ ok: true, value: { outcome: "saved" } }) },
+      200,
+      undefined,
+    );
+    await client.callTool({
+      name: "export",
+      arguments: { videoId: "t1", motion: "reduced" },
+    });
+    await client.callTool({ name: "export", arguments: { videoId: "t1" } });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({
+      op: "export",
+      args: { takeId: "t1", motion: "reduced" },
+    });
+    expect((calls[1]?.args as object) ?? {}).not.toHaveProperty("motion");
+  });
+
   // Red if the tool drops maxMB on its way to the CLI's executor, or lets
   // a cap of 0 through to it.
   it("passes maxMB through to the CLI's export, and only a positive one", async () => {

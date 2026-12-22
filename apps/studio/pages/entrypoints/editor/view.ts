@@ -981,6 +981,9 @@ export interface ExportState {
   /** An MP4's quality, picked here or the Export quality setting; null or
    *  absent where the platform has none (no Quality row). */
   quality?: ExportQualityChoice | null;
+  /** This page's motion for an MP4 or a GIF; absent where the platform has
+   *  no choice (no Reduced motion row). Page-local, like the file types. */
+  motion?: "full" | "reduced";
   /** The scene's aspect, picked under the preview. Named here, not set. */
   aspect: SceneAspect;
   /** `targetFor(fileType, aspect, bundle, frame)` for each file row; the
@@ -1191,6 +1194,8 @@ export function renderExport(
     /** A failed file's Retry: a press of that file alone. */
     onRetry(fileType: FileType): void;
     onQuality(next: ExportQualityChoice): void;
+    /** The Reduced motion box ticked or unticked. */
+    onMotion?(next: "full" | "reduced"): void;
     onSaveAgain(refs: string[]): void;
     onReveal(target: RevealTarget): void;
     onAddToRepo?(): void;
@@ -1297,6 +1302,30 @@ export function renderExport(
         : el("span", "file-status", fileStatus(file, state.run, state.files));
     if (file !== undefined) aside.setAttribute("data-file-status", value);
     row.append(tick, el("span", "file-name", FILE_TYPE_TITLES[value]), aside);
+    types.append(row);
+  }
+  // Under the files it applies to, the last row of their list so it keeps
+  // their spacing: an MP4's and a GIF's camera, locked (with the reason)
+  // while neither is ticked. The copy's full sentence is its tooltip.
+  if (state.motion !== undefined) {
+    const moving = state.fileTypes.some((t) => t !== "stills");
+    const row = el("label", "file-type");
+    const tick = el("input");
+    tick.type = "checkbox";
+    tick.checked = state.motion === "reduced";
+    tick.setAttribute("data-export-motion", "");
+    tick.disabled = busy || !moving;
+    row.title = moving
+      ? "Reduced motion: the camera cuts instead of moving."
+      : "Reduced motion applies to an MP4 or a GIF: tick one to choose";
+    tick.addEventListener("click", () =>
+      handlers.onMotion?.(tick.checked ? "reduced" : "full"),
+    );
+    row.append(
+      tick,
+      el("span", "file-name", "Reduced motion"),
+      el("span", "file-facts", "the camera cuts"),
+    );
     types.append(row);
   }
   typeRow.append(types);
