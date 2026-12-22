@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { fitH264Frame } from "@demoman/compositor";
 import { DEFAULT_RUN_SIZE } from "@demoman/run-core";
 import type { Display } from "./launch.js";
 import { noDisplay } from "./platform.js";
@@ -29,9 +30,32 @@ export function displayUnreadSentence(read: DisplayUnread): string {
 export const CAPTURE_SCALE = { desktop: 2, tablet: 2, phone: 3 } as const;
 
 /**
+ * The scale of a held desktop run whose page fits an H.264 frame at it
+ * (1280x816 is the tallest at that width). A held take's stills are its
+ * frames, and at 2x a 1280-wide page can be zoomed only 1.2x before it blurs,
+ * at 3x 1.8x (the author's choice, 2026-12-21). A larger page zooms further at
+ * 2x, and its 3x frames would be shrunk to fit; a real-time take's stills are
+ * 3x already. The flow keeps it if a later run records in real time, where
+ * the larger frames spend `CAPTURE_MOTION_BUDGET_BYTES` sooner (the run says
+ * when they do).
+ */
+export const HELD_DESKTOP_SCALE = 3;
+
+const fitsAtHeldScale = ({ width, height }: Size): boolean => {
+  const w = width * HELD_DESKTOP_SCALE;
+  const h = height * HELD_DESKTOP_SCALE;
+  // An odd side is only evened, not shrunk.
+  const fit = fitH264Frame(w, h);
+  return fit.width >= w - 1 && fit.height >= h - 1;
+};
+
+type Size = { width: number; height: number };
+
+/**
  * The one place a headless run's scale is decided: `DEMOMAN_DISPLAY`'s when
  * it is set and reads (how refresh passes a kept flow's scale, how a test
  * names a display, how someone opts out), else the flow's recorded scale,
+ * else `HELD_DESKTOP_SCALE` for a `held` desktop page (its size) that fits,
  * else `CAPTURE_SCALE` for the script's device. The take records what this
  * answers (`meta.capture.displayScale`), and the flow's next run reads it.
  */
@@ -39,16 +63,22 @@ export function captureScale(
   env: NodeJS.ProcessEnv,
   recorded?: number,
   device: keyof typeof CAPTURE_SCALE = "desktop",
+  held?: Size,
 ): number {
   const m = DISPLAY_SETTING.exec(env.DEMOMAN_DISPLAY?.trim() ?? "");
   const named = m === null ? 0 : Number(m[3]);
-  return named > 0 ? named : (recorded ?? CAPTURE_SCALE[device]);
+  if (named > 0) return named;
+  if (recorded !== undefined) return recorded;
+  return device === "desktop" && held !== undefined && fitsAtHeldScale(held)
+    ? HELD_DESKTOP_SCALE
+    : CAPTURE_SCALE[device];
 }
 
 /** The size and scale headless records a new flow at, for `status`: the
  *  screen `DEMOMAN_DISPLAY` names, else the default. */
 export function newFlowDisplay(
   env: NodeJS.ProcessEnv,
+  held: boolean,
 ): { width: number; height: number; scale: number } | { unreadable: string } {
   const named = namedDisplay(env);
   if (named !== undefined && "failed" in named) {
@@ -58,7 +88,16 @@ export function newFlowDisplay(
     };
   }
   const { width, height } = named ?? DEFAULT_RUN_SIZE;
-  return { width, height, scale: captureScale(env) };
+  return {
+    width,
+    height,
+    scale: captureScale(
+      env,
+      undefined,
+      "desktop",
+      held ? { width, height } : undefined,
+    ),
+  };
 }
 
 /** Why the display could not be read; `noWindow` where there is no display

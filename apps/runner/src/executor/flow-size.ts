@@ -2,6 +2,7 @@ import { cameraRulesOf, type FrameBundle } from "@demoman/compositor";
 import {
   type EarlierTake,
   type KeptReceipt,
+  type KeptVideo,
   type ReceiptCamera,
   scriptDigest,
 } from "@demoman/run-core";
@@ -80,7 +81,8 @@ export async function latestOf(store: VideoStore, video: VideoRecord) {
  * The scale a flow's later headless runs record motion at: what its latest
  * video recorded (`meta.capture.displayScale`, as `keep` reads it), so a flow
  * first recorded at 1x stays 1x when the constant says 2 (spec 2026-11-13
- * part 2). Absent with no video yet. A video that does not say, or cannot be
+ * part 2). With no video in this library, the repo's kept file says it;
+ * absent for a flow with neither. A record that does not say, or cannot be
  * read, is `why`, for the run to say where it records at the constant.
  */
 export async function flowScaleOf(
@@ -91,7 +93,11 @@ export async function flowScaleOf(
 ): Promise<{ scale?: number; why?: string }> {
   try {
     const latest = await (known ?? latestOf(store, video));
-    if (latest === undefined) return {};
+    if (latest === undefined) {
+      if (video.kept === undefined) return {};
+      const found = await keptOf(video, video.kept.root);
+      return "kept" in found ? { scale: found.kept.scale } : found;
+    }
     const scene = await library.getScene(latest.takeId);
     if (scene === null) return { why: `video ${latest.takeId} is missing` };
     const { displayScale, viewport } = scene.meta.capture;
@@ -331,22 +337,36 @@ export async function flowRegionOf(
   }
   const why = () => (unread.length === 0 ? {} : { why: unread.join("; ") });
   if (video.kept === undefined) return { pin: "thisMachine", ...why() };
+  const found = await keptOf(video, video.kept.root);
+  if ("kept" in found) {
+    return found.kept.region === undefined
+      ? { pin: "none", why: NOT_PINNED_WHY }
+      : { pin: found.kept.region };
+  }
+  unread.push(found.why);
+  return { pin: "thisMachine", ...why() };
+}
+
+/** The repo's kept file for the flow, or why it could not be read. */
+async function keptOf(
+  video: VideoRecord,
+  root: string,
+): Promise<{ kept: KeptVideo } | { why: string }> {
+  const unread = (why: string) => ({
+    why: `the repo's DemoScript for the flow could not be read (${why})`,
+  });
   try {
-    const found = await findKept(video.kept.root, video.id);
-    if (found !== null && "kept" in found) {
-      return found.kept.region === undefined
-        ? { pin: "none", why: NOT_PINNED_WHY }
-        : { pin: found.kept.region };
-    }
-    unread.push(
-      `the repo's DemoScript for the flow could not be read (${found === null ? `no file keeps flow ${video.id}` : "duplicate" in found ? `${found.duplicate.join(" and ")} both keep it` : found.unreadable.join("; ")})`,
+    const found = await findKept(root, video.id);
+    if (found === null) return unread(`no file keeps flow ${video.id}`);
+    if ("kept" in found) return { kept: found.kept };
+    return unread(
+      "duplicate" in found
+        ? `${found.duplicate.join(" and ")} both keep it`
+        : found.unreadable.join("; "),
     );
   } catch (error) {
-    unread.push(
-      `the repo's DemoScript for the flow could not be read (${messageOf(error)})`,
-    );
+    return unread(messageOf(error));
   }
-  return { pin: "thisMachine", ...why() };
 }
 
 /**

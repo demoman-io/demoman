@@ -13,6 +13,7 @@ import {
 import { authoredTotal, type ReplayProgress } from "@demoman/replay-engine";
 import {
   checkScript,
+  DEFAULT_RUN_SIZE,
   isFlowId,
   isHttpUrl,
   lookForRun,
@@ -52,6 +53,7 @@ import {
   resolveRecordingFrameRate,
 } from "./frame-rate.js";
 import { createGh, defaultGhRun } from "./gh.js";
+import { heldClockAsked } from "./held.js";
 import { rewriteKept } from "./keep.js";
 import {
   adoptKept,
@@ -474,13 +476,21 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       return { unreadable: messageOf(error) };
     }
   }
+  /** Whether a desktop run records on a held clock (`recordingOf`'s word on
+   *  the run itself): what its scale depends on. */
+  const recordsHeld = options.headless && heldClockAsked();
   const session = createBrowserSession({
     headless: options.headless,
     ...(options.standInDisplay === true
       ? {
           readDisplay: () => readDisplay(options.env ?? process.env),
           // A snapshot or probe with no browser up: no flow, no device.
-          defaultScale: captureScale(options.env ?? process.env),
+          defaultScale: captureScale(
+            options.env ?? process.env,
+            undefined,
+            "desktop",
+            recordsHeld ? DEFAULT_RUN_SIZE : undefined,
+          ),
         }
       : {}),
     ...(options.executablePath === undefined
@@ -972,6 +982,11 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         options.env ?? process.env,
         flowScale.scale,
         script.device,
+        // A flow whose recorded scale cannot be read is no new flow: its page
+        // may be any size, so it records at the constant.
+        recordsHeld && flowScale.why === undefined
+          ? (script.viewport ?? DEFAULT_RUN_SIZE)
+          : undefined,
       );
       if (flowScale.why !== undefined && into !== null) {
         log(
@@ -1555,7 +1570,12 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
                 // why it cannot be read — before anything is recorded at
                 // its window's size.
                 ...(options.headless && options.standInDisplay === true
-                  ? { display: newFlowDisplay(options.env ?? process.env) }
+                  ? {
+                      display: newFlowDisplay(
+                        options.env ?? process.env,
+                        recordsHeld,
+                      ),
+                    }
                   : {}),
                 pullRequests,
                 recordingFrameRate,

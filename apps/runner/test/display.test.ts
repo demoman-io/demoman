@@ -10,9 +10,10 @@ import {
 describe("newFlowDisplay", () => {
   // Red if status goes back to naming this computer's screen, or its scale.
   it("is the default size at headless's own scale, whatever this screen is", () => {
-    expect(newFlowDisplay({})).toEqual({
-      width: 1280,
-      height: 720,
+    const size = { width: 1280, height: 720 };
+    expect(newFlowDisplay({}, true)).toEqual({ ...size, scale: 3 });
+    expect(newFlowDisplay({}, false)).toEqual({
+      ...size,
       scale: CAPTURE_SCALE.desktop,
     });
   });
@@ -459,7 +460,35 @@ describe("captureScale", () => {
     expect(captureScale({}, undefined, "phone")).toBe(3);
     expect(captureScale({}, undefined, "tablet")).toBe(2);
     expect(captureScale({})).toBe(2);
+    // They win over a held page's 3 as well.
+    const small = { width: 1280, height: 720 };
+    expect(captureScale({}, 2, "desktop", small)).toBe(2);
+    expect(
+      captureScale(
+        { DEMOMAN_DISPLAY: "1280x720@1" },
+        undefined,
+        "desktop",
+        small,
+      ),
+    ).toBe(1);
     // A setting that does not read names no scale (`readDisplay` says why).
     expect(captureScale({ DEMOMAN_DISPLAY: "wide" }, 1)).toBe(1);
+  });
+
+  // Red if a page whose 3x frames Chrome would refuse, so be shrunk, is
+  // recorded at 3x, or one that fits is not.
+  it.each([
+    [1280, 720, 3],
+    [1025, 641, 3],
+    [1280, 816, 3],
+    [1280, 817, 2],
+    [1440, 900, 2],
+    [1920, 1080, 2],
+  ])("records a held %ix%i desktop page at %ix", (width, height, scale) => {
+    expect(captureScale({}, undefined, "desktop", { width, height })).toBe(
+      scale,
+    );
+    // A tablet of any size keeps its own.
+    expect(captureScale({}, undefined, "tablet", { width, height })).toBe(2);
   });
 });
