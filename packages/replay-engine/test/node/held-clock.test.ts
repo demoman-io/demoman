@@ -1218,14 +1218,15 @@ describe("createHeldClock", () => {
 
   // Measured 2026-11-16: a page left paused made the final still, rendered
   // beside it, take 7.2 s against 0.5 s. Red if the page is left held, or
-  // left running the app at the free clock's pace.
-  it("lets the page go: its clock runs free, and it is blanked at once", async () => {
+  // left running the app at the free clock's pace. Measured 2026-12-21: the
+  // blank page left running kept a core at 100 %. Red if it is not stopped.
+  it("lets the page go: its clock stopped, then blanked", async () => {
     const { clock, policies, sent } = setup();
     await clock.hold(START);
     await clock.sleep(HELD_FRAME_MS);
     const before = sent.length;
     await clock.release();
-    expect(policies.at(-1)).toEqual({ policy: "advance" });
+    expect(policies.at(-1)).toEqual({ policy: "pause" });
     expect(sent.slice(before)).toEqual([
       "Emulation.setVirtualTimePolicy",
       "Page.navigate",

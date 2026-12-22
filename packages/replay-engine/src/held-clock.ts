@@ -12,6 +12,16 @@ export const HELD_FRAME_MS = 1000 / 30;
  *  own long task, short enough to say what happened. */
 export const GRANT_EXPIRY_TIMEOUT_MS = 15_000;
 
+/** Tasks a page may run back to back in a grant before Chrome moves its
+ *  clock on regardless. Under `advance` page time moves only once the page
+ *  has nothing left to run, so work that repeats until time passes never
+ *  ends: React restarts a navigation's render until about 270 ms have gone,
+ *  and 4 of 5 recordings of one app's form stopped there (2026-12-21).
+ *  Above ordinary work, whose task count can differ between machines (at
+ *  most 379 in 50 ms, measured on that app); low enough that a page of 2 ms
+ *  tasks is moved on in about 1 s, well inside `GRANT_EXPIRY_TIMEOUT_MS`. */
+export const GRANT_TASK_CAP = 500;
+
 /** Real time a second read of the page is given once a frame's read went
  *  unanswered: a page whose script is not running answers in milliseconds. */
 export const SECOND_READ_MS = 1000;
@@ -1448,11 +1458,11 @@ export interface HeldClock extends Clock {
    *  until `read` settles: for a read after the recording that a paused page
    *  never answers (its storage). */
   through<T>(read: Promise<T>): Promise<T>;
-  /** Lets the page go, after the recording's last read of it: its clock
-   *  runs again and it is put on a blank document, so nothing of the app
-   *  runs on at that clock's pace. A page left paused slows every other page
-   *  of its browser: the final still rendered in 7.2 s beside one against
-   *  0.5 s (measured 2026-11-16, compare/held-probe-two-runs.mjs). */
+  /** Lets the page go, after the recording's last read of it: it is put on
+   *  a blank document with its clock stopped, so nothing of the app runs on.
+   *  An app left paused slows every other page of its browser: the final
+   *  still rendered in 7.2 s beside one against 0.5 s (measured 2026-11-16,
+   *  compare/held-probe-two-runs.mjs). */
   release(): Promise<void>;
   /** Why the clock gave up on the page, once a frame's read of it went
    *  unanswered (`abandon` has closed it); the run's stop. Else null. */
@@ -1932,7 +1942,11 @@ export function createHeldClock(deps: {
       // Listening before the send: the event can come before the answer.
       const off = cdp.on("Emulation.virtualTimeBudgetExpired", () => settle());
       cdp
-        .send("Emulation.setVirtualTimePolicy", { policy: "advance", budget })
+        .send("Emulation.setVirtualTimePolicy", {
+          policy: "advance",
+          budget,
+          maxVirtualTimeTaskStarvationCount: GRANT_TASK_CAP,
+        })
         .catch((e: Error) =>
           settle(
             new Error(
@@ -2384,11 +2398,17 @@ export function createHeldClock(deps: {
       return done;
     },
     async release() {
-      // Chrome has no policy for "the real clock": an advance with no budget
-      // runs the page's time as fast as it will go, so the page is blanked
-      // at once (probe-storage: a 1 s timer fired 125 times in a second).
-      await cdp.send("Emulation.setVirtualTimePolicy", { policy: "advance" });
-      await cdp.send("Page.navigate", { url: "about:blank" });
+      // Blanked with its clock stopped, so no timer of the app's can fire and
+      // send it back: one that redirected every 50 ms stayed on the app 10
+      // times of 10 with its clock running. Left stopped: Chrome has no
+      // policy for "the real clock", and an advance with no budget keeps a
+      // whole core busy until the browser closes.
+      await cdp.send("Emulation.setVirtualTimePolicy", { policy: "pause" });
+      const { errorText } = (await cdp.send("Page.navigate", {
+        url: "about:blank",
+      })) as { errorText?: string };
+      // A navigation Chrome gave up on is an answer, not a rejection.
+      if (errorText) throw new Error(`it would not go blank: ${errorText}`);
     },
     onFrame(listener) {
       listeners.push(listener);
