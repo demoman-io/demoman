@@ -434,7 +434,7 @@ describe("the step-settle probe in a real page", () => {
         document.body.append(video);
       });
       // Not autoplay: a paused one is neither said nor paced.
-      expect(await pin(0), "premise: not yet playing").toEqual({
+      expect(await pin(0), "premise: not yet playing").toMatchObject({
         said: [],
         moved: 0,
         video: false,
@@ -445,7 +445,7 @@ describe("the step-settle probe in a real page", () => {
       await page.evaluate(() =>
         (document.getElementById("clip") as HTMLVideoElement).play(),
       );
-      expect(await pin(33)).toEqual({
+      expect(await pin(33)).toMatchObject({
         said: ["a playing video runs on its own clock: it was not held"],
         moved: 0,
         video: true,
@@ -453,7 +453,7 @@ describe("the step-settle probe in a real page", () => {
         videos: [],
         unjudged: [],
       });
-      expect(await pin(66)).toEqual({
+      expect(await pin(66)).toMatchObject({
         said: [],
         moved: 0,
         video: true,
@@ -494,7 +494,7 @@ describe("the step-settle probe in a real page", () => {
   it("the held clock's pin says an animation the page's script paused, which played on", async () => {
     await withHeldPage(async (page) => {
       await page.click("#spinbtn");
-      expect(await saidAt(page, 1000)).toEqual({
+      expect(await saidAt(page, 1000)).toMatchObject({
         said: [],
         moved: 0,
         video: false,
@@ -516,7 +516,7 @@ describe("the step-settle probe in a real page", () => {
       });
       await page.evaluate(PAGE_CAPTURE_HOLD);
       await page.evaluate(PAGE_CAPTURE_RELEASE);
-      expect(await saidAt(page, 1066)).toEqual({
+      expect(await saidAt(page, 1066)).toMatchObject({
         said: [],
         moved: 0,
         video: false,
@@ -531,7 +531,7 @@ describe("the step-settle probe in a real page", () => {
         return a?.playState;
       });
       expect(paused, "premise: the page paused it").toBe("paused");
-      expect(await saidAt(page, 1100)).toEqual({
+      expect(await saidAt(page, 1100)).toMatchObject({
         said: [
           "spin on div: the page paused it, and it played on: the held clock does not see a script's pause",
         ],
@@ -600,7 +600,7 @@ describe("the step-settle probe in a real page", () => {
         frameHeld: true,
       });
       // Not paced either (`video` is the pin's own), which the words say.
-      expect(await saidAt(page, 1000)).toEqual({
+      expect(await saidAt(page, 1000)).toMatchObject({
         said: [
           "a video in a shadow root plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
           "a video in a frame plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
@@ -644,7 +644,7 @@ describe("the step-settle probe in a real page", () => {
       // Premise: it plays, and the frame ran the held frames script, as
       // production installs it.
       expect(held).toEqual({ playing: true, frameHeld: true });
-      expect(await saidAt(page, 1000)).toEqual({
+      expect(await saidAt(page, 1000)).toMatchObject({
         said: [
           "a video in a frame plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
         ],

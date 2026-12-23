@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GRANT_EXPIRY_TIMEOUT_MS,
+  GRANT_TASK_CAP,
   HELD_EPS_MS,
   HELD_FRAMES_SCRIPT,
   SECOND_READ_MS,
+  STARVED_TASK_CAP,
   WALK_GAP_CREDIT_MS,
 } from "../../src/held-clock.js";
 import {
@@ -199,6 +201,9 @@ function setup(
     policies.flatMap((p) =>
       p.budget === undefined ? [] : [p.budget as number],
     );
+  const event = (name: string, p: Record<string, unknown>) => {
+    for (const h of handlers.get(name) ?? []) h(p);
+  };
   const listeners = () =>
     [...handlers.values()].reduce((n, s) => n + s.size, 0);
   const advance = (ms: number) => {
@@ -212,6 +217,7 @@ function setup(
     log,
     pins,
     listeners,
+    event,
     advance,
     sent,
   };
@@ -269,6 +275,49 @@ describe("createHeldClock", () => {
     expect(
       policies.filter((p) => p.budget !== undefined).map((p) => p.policy),
     ).toEqual(Array(30).fill("advance"));
+  });
+
+  // The pin says the page is behind, frame after frame. Red if the small cap
+  // outlasts STARVED_MS (a page kept behind by it never catches up), stays
+  // once the page is idle, or is given to a document that loads or has just
+  // come (its request can be over before the next grant).
+  it("caps a starved page's grants small, for a while, and never a load's", async () => {
+    let starved = true;
+    let loading = false;
+    const { clock, policies, event } = setup({
+      pin: () => ({ said: [], video: false, starved }),
+      loading: () => loading,
+    });
+    const caps = () =>
+      policies
+        .splice(0)
+        .filter((p) => p.policy === "advance")
+        .map((p) => p.maxVirtualTimeTaskStarvationCount);
+    const [whole, small] = [GRANT_TASK_CAP, STARVED_TASK_CAP];
+    await clock.hold(START);
+    await clock.sleep(HELD_FRAME_MS * 14);
+    expect(caps()).toEqual([
+      whole,
+      ...Array(10).fill(small),
+      ...Array(3).fill(whole),
+    ]);
+    starved = false;
+    await clock.sleep(HELD_FRAME_MS);
+    starved = true;
+    await clock.sleep(HELD_FRAME_MS * 2);
+    // Idle once, it is starved anew.
+    expect(caps()).toEqual([whole, whole, small]);
+    loading = true;
+    await clock.sleep(HELD_FRAME_MS);
+    expect(caps()).toEqual([whole]);
+    loading = false;
+    // A frame inside the page is not the page.
+    event("Page.frameNavigated", { frame: { id: "in", parentId: "top" } });
+    await clock.sleep(HELD_FRAME_MS);
+    expect(caps()).toEqual([small]);
+    event("Page.frameNavigated", { frame: { id: "top" } });
+    await clock.sleep(HELD_FRAME_MS);
+    expect(caps()).toEqual([whole]);
   });
 
   // A repo that records at 60 fps. Red if any grant, or the
@@ -1305,15 +1354,18 @@ describe("createHeldClock", () => {
       policy: (p) => (p.budget === undefined ? "expire" : "silent"),
     });
     await clock.hold(START);
+    const before = listeners();
     const slept = clock.sleep(100);
     const said = expect(slept).rejects.toThrow(
       /virtualTimeBudgetExpired.*15000 ms/,
     );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listeners()).toBe(before + 1);
     await vi.advanceTimersByTimeAsync(GRANT_EXPIRY_TIMEOUT_MS);
     await said;
     expect(frames).toHaveLength(0);
     expect(clock.now()).toBe(0);
-    expect(listeners()).toBe(0);
+    expect(listeners()).toBe(before);
   });
 
   // Default-readiness, 2026-11-18: a page spinning on performance.now()
@@ -3040,6 +3092,7 @@ describe("PIN_ANIMATIONS", () => {
       expect(videoPin(paused)(0)).toEqual({
         said: [],
         moved: 0,
+        starved: false,
         video: false,
         holding: false,
         videos: [],
@@ -3125,6 +3178,7 @@ describe("PIN_ANIMATIONS", () => {
     expect(pin(0)).toEqual({
       said: ["a playing video runs on its own clock: it was not held"],
       moved: 0,
+      starved: false,
       video: true,
       holding: false,
       videos: [],
@@ -4202,6 +4256,7 @@ describe("PIN_ANIMATIONS", () => {
     expect(pin(40)).toEqual({
       said: ["a video streams its data: it was not held"],
       moved: 0,
+      starved: false,
       video: true,
       holding: false,
       unjudged: [],
@@ -4215,6 +4270,72 @@ describe("PIN_ANIMATIONS", () => {
       ],
     });
   });
+
+  // The pin's two tasks, run at each time Chrome was seen to run them in a
+  // 33 ms frame. After some clicks it holds both back, on an idle page (so a
+  // browser test of it came up only some of the time).
+  // Red: judge the background task alone, and a held-back pair reads as a page
+  // that is behind.
+  // Each also with the page's own clock moved on 700 ms, as by a loop in an
+  // animation frame, between the tasks and the look. Red: judge by that clock,
+  // and a loop up to the frame's end reads as a page that keeps up.
+  const F60 = 1000 / 60;
+  const ranAt = [
+    ["an idle page", 33.3, { at: 1, idleAt: 1 }, false],
+    ["a background task 10 ms late", 33.3, { at: 10, idleAt: 20 }, false],
+    ["a loop up to the frame's end", 33.3, { at: 1, idleAt: 33.3 }, true],
+    ["a loop past it", 33.3, { at: 1 }, true],
+    ["both held back to its end", 33.3, { at: 33.3, idleAt: 33.3 }, false],
+    ["both held back past it", 33.3, {}, false],
+    // At 60 fps. Red: ask only that the first task ran before the end, and a
+    // background task 10 ms late, not run yet, reads as a page behind.
+    ["a background task 10 ms late, at 60", F60, { at: 1, idleAt: 11 }, false],
+    ["one not run yet, at 60", F60, { at: 10 }, false],
+    ["a loop up to the frame's end, at 60", F60, { at: 1, idleAt: F60 }, true],
+    ["a loop past it, at 60", F60, { at: 1 }, true],
+  ] as [string, number, { at?: number; idleAt?: number }, boolean][];
+  it.each(
+    ranAt.flatMap(([what, frame, ran, starved]) =>
+      [0, 700].map((ms) => [what, ms, frame, ran, starved] as const),
+    ),
+  )(
+    "reads whether the page is behind: %s, its clock moved on %i ms",
+    (_, movedMs, frame, ran, starved) => {
+      let now = 0;
+      let moved = 0;
+      const posted: { run: () => void; options: object }[] = [];
+      const pin = new Function(
+        "document",
+        "window",
+        "performance",
+        `return (${PIN_ANIMATIONS})`,
+      )(
+        { getAnimations: () => [], querySelectorAll: () => [] },
+        {
+          __demomanPostTask: (run: () => void, options: object) =>
+            posted.push({ run, options }),
+          __demomanNow: () => now,
+        },
+        { now: () => now + moved },
+      ) as (heldMs: number) => { starved: boolean };
+      expect(pin(0).starved, "no grant yet").toBe(false);
+      for (const [time, options] of [
+        [ran.at, { delay: 1 }],
+        [ran.idleAt, { priority: "background" }],
+      ] as const) {
+        if (time === undefined) break;
+        now = time;
+        const task = posted.shift();
+        expect(task?.options).toEqual(options);
+        task?.run();
+      }
+      now = frame;
+      moved = movedMs;
+      expect(pin(frame).starved).toBe(starved);
+      // A frame taken again at the same held time: the same answer.
+      expect(pin(frame).starved).toBe(starved);
+    },
+  );
 
   // R4: one page call a frame, the page's animation frames before the pin.
   it("runs the page's animation frames before it pins", () => {

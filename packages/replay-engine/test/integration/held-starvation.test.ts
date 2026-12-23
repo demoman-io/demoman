@@ -6,7 +6,10 @@ import {
   CLOCK_READ_CAP,
   createHeldClock,
   GRANT_TASK_CAP,
+  HELD_FRAME_MS,
   HELD_FRAMES_SCRIPT,
+  heldFramesScript,
+  STARVED_TASK_CAP,
 } from "../../src/held-clock.js";
 import { createNetworkWatch } from "../../src/network-watch.js";
 import type { CdpSession } from "../../src/types.js";
@@ -20,15 +23,21 @@ afterAll(async () => {
 });
 
 /** A held clock on `page`, wired as the runner wires one. */
-async function heldClock(page: Page) {
+async function heldClock(page: Page, frameMs = HELD_FRAME_MS) {
   const session = await page.context().newCDPSession(page);
   const cdp = session as unknown as CdpSession;
   const on = (event: string, handler: (p: never) => void) => {
     session.on(event as never, handler as never);
     return () => void session.off(event as never, handler as never);
   };
+  /** The task cap of every grant, in order. */
+  const caps: unknown[] = [];
   const wired: CdpSession = {
-    send: (method, params) => cdp.send(method, params),
+    send: (method, params) => {
+      if (params?.policy === "advance")
+        caps.push(params.maxVirtualTimeTaskStarvationCount);
+      return cdp.send(method, params);
+    },
     on: on as CdpSession["on"],
     detach: async () => {},
   };
@@ -36,6 +45,7 @@ async function heldClock(page: Page) {
     cdp: wired,
     network: await createNetworkWatch(wired, Date.now),
     scale: 1,
+    frameMs,
     realNow: Date.now,
     capture: async () => ({ bytes: new Uint8Array(), width: 1, height: 1 }),
     evaluate: async (source, arg, server) => {
@@ -54,8 +64,36 @@ async function heldClock(page: Page) {
       })) as { result: { value: unknown } }
     ).result.value;
   clock.onFrame(async () => {});
-  return { clock, read };
+  return { clock, read, caps };
 }
+
+/** A page with the held frames script, as every document of a recording has,
+ *  its clock held and settled. */
+async function heldPage(
+  html = "<title>loops</title>",
+  frameMs = HELD_FRAME_MS,
+) {
+  const page = await browser.newPage();
+  await page.addInitScript(heldFramesScript(frameMs));
+  await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+  const held = await heldClock(page, frameMs);
+  await held.clock.hold(Date.now());
+  await held.clock.sleep(100);
+  /** `read`, or why not: a loop that never ends leaves no answer. */
+  const answer = (expression: string) =>
+    Promise.race([
+      held.read(expression),
+      new Promise((r) => setTimeout(() => r("no answer in 5 s"), 5_000)),
+    ]);
+  return { page, ...held, answer };
+}
+
+/** Page script: `run(more, done)`, a task after a task while `more()`. */
+const RUN = `window.run = (more, done) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => more() ? port2.postMessage(0) : done();
+  port2.postMessage(0);
+};`;
 
 // React restarts a navigation's render, task after task, until about 270 ms
 // have passed. On a held clock none do while a task is waiting to run.
@@ -89,23 +127,6 @@ it("moves past a page that runs tasks until time passes", async () => {
   expect(clock.now()).toBeCloseTo(400, 0);
   await page.close();
 }, 60_000);
-
-/** A page with the held frames script, as every document of a recording has. */
-async function heldPage() {
-  const page = await browser.newPage();
-  await page.addInitScript(HELD_FRAMES_SCRIPT);
-  await page.goto("data:text/html,<title>loops</title>");
-  const { clock, read } = await heldClock(page);
-  await clock.hold(Date.now());
-  await clock.sleep(100);
-  /** `read`, or why not: a loop that never ends leaves no answer. */
-  const answer = (expression: string) =>
-    Promise.race([
-      read(expression),
-      new Promise((r) => setTimeout(() => r("no answer in 5 s"), 5_000)),
-    ]);
-  return { page, clock, answer };
-}
 
 // One task that loops until time passes: the task cap above never sees it
 // end. Red: drop the reads' count from heldFramesScript, and each answers
@@ -236,6 +257,155 @@ it("carries a moved clock to the page's frames and to the next page", async () =
     await page.close();
     server.close();
   }
+}, 60_000);
+
+// The loop above was given the whole cap in every frame, and again for every
+// timer due in it: seconds a frame. It reads its clock too seldom for
+// `CLOCK_READ_CAP` to end it.
+// Counted in the page's tasks, not timed: the tasks are what the seconds were.
+// Red: always grant `GRANT_TASK_CAP`, and the loop runs about 18000 turns.
+it.each([30, 60])(
+  "does not give every frame of a loop the whole cap, at %i fps",
+  async (fps) => {
+    const frameMs = 1000 / fps;
+    const { page, clock, read, caps } = await heldPage(
+      "<title>loop</title>",
+      frameMs,
+    );
+    await read(`(() => {
+    ${RUN}
+    const from = performance.now();
+    window.turns = window.ticks = 0;
+    const timer = setInterval(() => { ticks++; }, 10);
+    run(() => (turns++, performance.now() - from < 270), () => {
+      clearInterval(timer);
+      window.landed = true;
+    });
+  })()`);
+    await clock.sleep(400);
+    expect(await read("window.landed")).toBe(true);
+    const [turns, ticks] = (await read("[turns, ticks]")) as [number, number];
+    // The fixture did starve, with timers due: a cap at the least for the
+    // first frame, and timers in every one.
+    expect(turns).toBeGreaterThan(GRANT_TASK_CAP);
+    expect(ticks).toBeGreaterThan(20);
+    // The first frame at the full cap, the rest at the small one: each wake-up
+    // (a timer, the pin's own 1 ms one, a frame's end) costs a cap.
+    const frames = Math.ceil(270 / frameMs);
+    const wakeUps = Math.ceil(frameMs / 10) + 2;
+    expect(turns).toBeLessThan(
+      wakeUps * (GRANT_TASK_CAP + frames * STARVED_TASK_CAP) + GRANT_TASK_CAP,
+    );
+    expect(caps).toContain(STARVED_TASK_CAP);
+
+    // Over, the page has its whole cap back: ordinary work ends in the frame it
+    // began in.
+    expect(caps.at(-1)).toBe(GRANT_TASK_CAP);
+    await read(`(() => {
+    let left = ${GRANT_TASK_CAP - 100};
+    const from = performance.now();
+    run(() => --left > 0, () => { window.tookMs = performance.now() - from; });
+  })()`);
+    await clock.sleep(100);
+    expect(await read("window.tookMs")).toBeLessThan(1);
+    await page.close();
+  },
+  60_000,
+);
+
+// Red: call a grant starved by the tasks it ran, or by real time, and work
+// longer than the small cap spreads over the frames after it. After a loop:
+// hold the small cap for as long as the page is behind, and it never is not.
+it.each([
+  ["from the start", 0],
+  ["after a loop", 270],
+])(
+  "keeps the whole cap for a page that is only busy, %s",
+  async (_, loopMs) => {
+    const { page, clock, read, caps } = await heldPage("<title>busy</title>");
+    // Every frame, work of many times the small cap, and some of it slow.
+    await read(`(() => {
+      ${RUN}
+      const start = performance.now();
+      if (${loopMs}) run(() => performance.now() - start < ${loopMs}, () => {});
+      window.took = [];
+      setInterval(() => {
+        let left = ${GRANT_TASK_CAP - 100};
+        const from = performance.now();
+        run(() => {
+          for (let i = 0, x = 0; i < 1e4; i++) x += i % 7;
+          return --left > 0;
+        }, () => took.push(performance.now() - from));
+      }, 33);
+    })()`);
+    await clock.sleep(1500);
+    // The fixture did starve, or did not.
+    expect(caps.includes(STARVED_TASK_CAP)).toBe(loopMs > 0);
+    const took = (await read("took")) as number[];
+    expect(took.length).toBeGreaterThan(30);
+    expect(Math.max(...took.slice(-10))).toBeLessThan(1);
+    expect(caps.at(-1)).toBe(GRANT_TASK_CAP);
+    await page.close();
+  },
+  60_000,
+);
+
+// Both kinds of waiting on one page: every animation frame loops on the
+// page's clock for 50 ms, which moves that clock on, and tasks run until 8 of
+// them have. The frames run after the pin's tasks and before its look.
+// Red: read the page's own `performance.now()` in the pin's look, and a
+// task that ran at the frame's end is 50 ms early: no small cap.
+it.each([
+  ["and is behind", 8],
+  ["and keeps up", 0],
+])(
+  "judges a page that loops on its clock, %s",
+  async (_, frames) => {
+    const { page, clock, answer, caps } = await heldPage();
+    await answer(`(() => {
+    ${RUN}
+    window.frames8 = 0;
+    const from = performance.now();
+    const tick = () => {
+      const at = performance.now();
+      while (performance.now() < at + 50);
+      if (++frames8 < 8) requestAnimationFrame(tick);
+      else window.took = performance.now() - from;
+    };
+    requestAnimationFrame(tick);
+    if (${frames}) run(() => frames8 < ${frames}, () => { window.landed = true; });
+  })()`);
+    const before = caps.length;
+    await clock.sleep(HELD_FRAME_MS * 12);
+    // The fixture did move the page's clock on, 50 ms in each of 8 frames, on
+    // top of the time held.
+    expect(await answer("frames8")).toBe(8);
+    expect(await answer("window.took")).toBeGreaterThan(8 * 50 + 7 * 33);
+    const small = caps.slice(before).filter((c) => c === STARVED_TASK_CAP);
+    if (frames === 0) expect(small).toEqual([]);
+    else {
+      expect(await answer("window.landed")).toBe(true);
+      // Every frame of the loop after its first.
+      expect(small.length, `caps ${caps.slice(before)}`).toBeGreaterThanOrEqual(
+        6,
+      );
+    }
+    expect(caps.at(-1)).toBe(GRANT_TASK_CAP);
+    await page.close();
+  },
+  60_000,
+);
+
+// Red: post the pin's tasks through the page's `scheduler`, and the first
+// frame stops the recording: "postTask is not a function".
+it("does not take the page's own scheduler for Chrome's", async () => {
+  const { page, clock, read } = await heldPage(
+    "<script>function Scheduler() {}; window.scheduler = new Scheduler();</script>",
+  );
+  expect(await read("typeof scheduler.postTask")).toBe("undefined");
+  await clock.sleep(100);
+  expect(clock.now()).toBeCloseTo(200, 0);
+  await page.close();
 }, 60_000);
 
 // Red: end `release()` on an `advance` with no budget, and the blank page

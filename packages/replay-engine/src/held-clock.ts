@@ -19,8 +19,29 @@ export const GRANT_EXPIRY_TIMEOUT_MS = 15_000;
  *  and 4 of 5 recordings of one app's form stopped there (2026-12-21).
  *  Above ordinary work, whose task count can differ between machines (at
  *  most 379 in 50 ms, measured on that app); low enough that a page of 2 ms
- *  tasks is moved on in about 1 s, well inside `GRANT_EXPIRY_TIMEOUT_MS`. */
+ *  tasks is moved on in about 1 s, well inside `GRANT_EXPIRY_TIMEOUT_MS`.
+ *  Chrome starts the count again at every timer of the page's that falls due,
+ *  so one grant can cost several caps. */
 export const GRANT_TASK_CAP = 500;
+
+/** The cap for a grant that follows one the page ran past its cap
+ *  (`starved` in `pinAnimationsScript`): work repeating until time passes
+ *  goes on doing so, at the full cap for 1.6 to 4.7 s a frame (React's 300 ms
+ *  of it, 22 s of a 46 s recording, measured 2026-12-22). React reads its
+ *  clock so often that `CLOCK_READ_CAP` now ends that loop first; this is for
+ *  tasks that read it less. Still more tasks a frame than such a page gets on
+ *  a real clock (about 20 of 1.6 ms). Below ordinary work, so how many tasks a
+ *  machine runs can decide which frame that work shows in: only while the page
+ *  has more than it can finish, and for `STARVED_MS`. */
+export const STARVED_TASK_CAP = 50;
+
+/** Held time the small cap holds for; the whole one is back after it, until
+ *  the page has been idle. Past React's 300 ms, so its loop is over by then,
+ *  and a page behind only because the cap is small catches up. A page whose
+ *  clock was moved on (`CLOCK_READ_CAP`) is past its wait sooner, never later.
+ *  shortcut: a loop that runs longer costs whole caps from there on; upgrade
+ *  if an app shows one. */
+export const STARVED_MS = 330;
 
 /** Reads of its clock a page may make at one held instant before each further
  *  one moves that page's clock on (`heldFramesScript`). Page time stands
@@ -371,7 +392,34 @@ export const pinAnimationsScript = (frameMs: number): string => {
       unpinned.push("a video stopped on one frame while playing (at " + m.currentTime.toFixed(2) + " s of " + m.duration.toFixed(2) + ", readyState " + m.readyState + ", buffered to " + b.toFixed(2) + " s, networkState " + m.networkState + ")");
     }
   }
-  return { said: unpinned, moved: window.__demomanMoved ? window.__demomanMoved.ms : 0, video, holding, videos: hold ? window.__demomanHeldVideos() : [], unjudged: hold ? window.__demomanUnjudged(v) : [] };
+  // Whether the page still had tasks to run when its last grant ended: a
+  // background task runs once they are done, so one that had to wait for the
+  // end was behind work the cap moved the time past. Posted 1 ms into the
+  // frame: work that starts with the frame can start after a task posted now
+  // has run. From an ordinary task, which Chrome also holds back for a frame
+  // after a click or a key: if that one was late too, this says nothing. Late
+  // is less than 10 ms before the end: Chrome can start a background task that
+  // long after its turn on an idle page, over half a frame at 60 fps. By
+  // Chrome's page time, so the same on any machine; the page's own clock can
+  // stand moved on past a loop since a task ran (\`__demomanMoved\`), and every
+  // time before it reads as early. A frame taken again at one held time has
+  // had no grant since.
+  const last = window.__demomanIdle;
+  const post = window.__demomanPostTask;
+  if (post && last?.v !== v) {
+    const now = window.__demomanNow;
+    const end = now() - 1;
+    const next = (window.__demomanIdle = {
+      v,
+      starved: last?.at < end - 10 && !(last.idleAt < end),
+    });
+    const idle = () => { next.idleAt = now(); };
+    post(() => {
+      next.at = now();
+      post(idle, { priority: "background" });
+    }, { delay: 1 });
+  }
+  return { said: unpinned, moved: window.__demomanMoved ? window.__demomanMoved.ms : 0, starved: window.__demomanIdle ? window.__demomanIdle.starved : false, video, holding, videos: hold ? window.__demomanHeldVideos() : [], unjudged: hold ? window.__demomanUnjudged(v) : [] };
 }`;
 };
 
@@ -1460,6 +1508,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   Object.defineProperty(window, "__demomanRaf", { value: request });
   Object.defineProperty(window, "__demomanFlushFrames", { value: flush });
   Object.defineProperty(window, "__demomanQuery", { value: query });
+  // Chrome's own, for the pin: a page may have a \`scheduler\` of its own, and
+  // its clock may be moved on.
+  Object.defineProperty(window, "__demomanNow", { value: () => ownNow.call(perf) });
+  Object.defineProperty(window, "__demomanPostTask", { value: window.scheduler?.postTask?.bind(window.scheduler) });
   Object.defineProperty(window, "__demomanHoldVideo", { value: holdVideo });
   Object.defineProperty(window, "__demomanHeldVideos", { value: () => records });
   Object.defineProperty(window, "__demomanSeekVideos", { value: seekVideos });
@@ -1716,6 +1768,15 @@ export function createHeldClock(deps: {
   /** The last pin held a video: each grant seeks the held videos, and each
    *  frame waits for their pictures (`landVideos`). */
   let holding = false;
+  /** The held time from which every grant has left the page tasks still to
+   *  run, as the pin found it; null while the page keeps up. */
+  let starvedFrom: number | null = null;
+  // A new document is not what starved, and can come with no pin before its
+  // first grant. For the session's life, as the clock.
+  cdp.on("Page.frameNavigated", (p) => {
+    if ((p.frame as { parentId?: string } | undefined)?.parentId === undefined)
+      starvedFrom = null;
+  });
   /** When `hold` held the page, and when the latest grant ended, in real time. */
   let heldAtReal = 0;
   let grantEnd = 0;
@@ -2030,13 +2091,20 @@ export function createHeldClock(deps: {
         );
       };
       let timer = setTimeout(expired, GRANT_EXPIRY_TIMEOUT_MS);
+      // Never while a document loads, nor (`Page.frameNavigated`) after.
+      const cap =
+        starvedFrom !== null &&
+        held - starvedFrom < STARVED_MS &&
+        !network.loading()
+          ? STARVED_TASK_CAP
+          : GRANT_TASK_CAP;
       // Listening before the send: the event can come before the answer.
       const off = cdp.on("Emulation.virtualTimeBudgetExpired", () => settle());
       cdp
         .send("Emulation.setVirtualTimePolicy", {
           policy: "advance",
           budget,
-          maxVirtualTimeTaskStarvationCount: GRANT_TASK_CAP,
+          maxVirtualTimeTaskStarvationCount: cap,
         })
         .catch((e: Error) =>
           settle(
@@ -2318,6 +2386,7 @@ export function createHeldClock(deps: {
       said?: unknown;
       moved?: unknown;
       video?: unknown;
+      starved?: unknown;
       holding?: unknown;
       videos?: unknown;
       unjudged?: unknown;
@@ -2341,6 +2410,7 @@ export function createHeldClock(deps: {
     if (typeof pinned.moved === "number" && pinned.moved > movedOn)
       await carryMoved(pinned.moved);
     holding = pinned.holding === true;
+    starvedFrom = pinned.starved === true ? (starvedFrom ?? held) : null;
     if (Array.isArray(pinned.videos))
       for (const r of pinned.videos as {
         key: string;
@@ -2489,8 +2559,10 @@ export function createHeldClock(deps: {
     async rehold() {
       if (startEpochMs === null) throw new Error("rehold before hold");
       await pause((startEpochMs + held) / 1000);
-      // A new document holds no video until its pin says so.
+      // A new document holds no video, and starves nothing, until its pin
+      // says so.
       holding = false;
+      starvedFrom = null;
     },
     async through(read) {
       let settled = false;
