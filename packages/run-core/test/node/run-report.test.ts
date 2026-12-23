@@ -700,6 +700,7 @@ describe("RunReport", () => {
       "Every frame was kept, but not all of the page was on the video's clock:",
     );
     expect(own).toContain("(animationUnpinned)");
+    expect(own).toContain("waited in a loop for time to pass");
     expect(own).toContain("(connectionIgnored)");
     expect(own).not.toContain("The video is intact");
     expect(own).toContain(" For refresh: ");

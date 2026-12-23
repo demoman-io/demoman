@@ -1434,6 +1434,44 @@ v.requestVideoFrameCallback(each);`,
     }
   });
 
+  // A page whose clock was moved on past a loop (CLOCK_READ_CAP) draws from
+  // `now - start`, start read off performance.now(). Red if a frame callback
+  // is given Chrome's own time. Moved by 100 s: a video that is not held runs
+  // some hundred ms off the page's clock by itself.
+  it.each([
+    ["held", loopPage("barcode-6s-gop2s.webm"), "document"],
+    [
+      "not held",
+      `<div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = '<video id="v" src="/barcode-6s-gop2s.webm" muted autoplay loop></video>';</script>`,
+      "document.getElementById('host').shadowRoot",
+    ],
+  ])(
+    "gives the frame callbacks of a video %s the page's moved clock",
+    async (kind, html, root) => {
+      const h = await heldPage(`moved-${kind.replace(" ", "-")}`, html);
+      try {
+        await h.until(
+          (p) => (kind === "held" ? p.holding : p.said.length > 0),
+          "the video seen",
+        );
+        await h.ev(`(() => {
+          window.__demomanMoved.ms = 100000;
+          window.gaps = [];
+          const v = ${root}.querySelector("#v");
+          const each = (now, meta) => { const p = performance.now(); gaps.push([p - now, p - meta.presentationTime, p - meta.expectedDisplayTime]); v.requestVideoFrameCallback(each); };
+          v.requestVideoFrameCallback(each);
+        })()`);
+        for (let k = 0; k < 30; k++) await h.frame();
+        const gaps = await h.ev<number[][]>("gaps");
+        expect(gaps.length).toBeGreaterThan(0);
+        for (const gap of gaps.flat())
+          expect(Math.abs(gap), JSON.stringify(gaps)).toBeLessThan(10_000);
+      } finally {
+        await h.page.close();
+      }
+    },
+  );
+
   // Spec §6: a page that froze the media element's prototype before the
   // held frames script ran leaves nothing to hide the hold with. Red if
   // the video is held anyway (unholdable's hide clause gone), or unsaid.

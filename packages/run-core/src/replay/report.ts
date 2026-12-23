@@ -1658,7 +1658,7 @@ export const DEGRADATION_WORDS: Record<Degradation["kind"], string> = {
   videoHoldSlow:
     "holding the page's videos on the video's clock made this video slow to record on this machine; the video is right",
   animationUnpinned:
-    "part of the page could not be held on the video's clock (an animation that could not be paused, a playing video, or a frame from another site, whose timers, animations and requests run on their own), so it ran in real time and may not match the video's pacing; or the page asked for a smooth scroll, which shows as a jump",
+    "part of the page could not be held on the video's clock (an animation that could not be paused, a playing video, or a frame from another site, whose timers, animations and requests run on their own), so it ran in real time and may not match the video's pacing; or the page asked for a smooth scroll, which shows as a jump; or a script on it waited in a loop for time to pass, and that wait is not in the video",
 };
 
 /** A repo set 60 fps and the run recorded in real time, so it did not

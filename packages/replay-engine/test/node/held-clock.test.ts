@@ -3039,6 +3039,7 @@ describe("PIN_ANIMATIONS", () => {
     ])
       expect(videoPin(paused)(0)).toEqual({
         said: [],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],
@@ -3123,6 +3124,7 @@ describe("PIN_ANIMATIONS", () => {
     // window.__demomanHoldVideo), so nothing is held: today's path.
     expect(pin(0)).toEqual({
       said: ["a playing video runs on its own clock: it was not held"],
+      moved: 0,
       video: true,
       holding: false,
       videos: [],
@@ -4199,6 +4201,7 @@ describe("PIN_ANIMATIONS", () => {
     // clock" follows the hold's reason for the same video.
     expect(pin(40)).toEqual({
       said: ["a video streams its data: it was not held"],
+      moved: 0,
       video: true,
       holding: false,
       unjudged: [],
