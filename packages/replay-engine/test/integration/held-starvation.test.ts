@@ -2,7 +2,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createHeldClock, GRANT_TASK_CAP } from "../../src/held-clock.js";
+import {
+  CLOCK_READ_CAP,
+  createHeldClock,
+  GRANT_TASK_CAP,
+  HELD_FRAMES_SCRIPT,
+} from "../../src/held-clock.js";
 import { createNetworkWatch } from "../../src/network-watch.js";
 import type { CdpSession } from "../../src/types.js";
 
@@ -84,6 +89,87 @@ it("moves past a page that runs tasks until time passes", async () => {
   expect(clock.now()).toBeCloseTo(400, 0);
   await page.close();
 }, 60_000);
+
+/** A page with the held frames script, as every document of a recording has. */
+async function heldPage() {
+  const page = await browser.newPage();
+  await page.addInitScript(HELD_FRAMES_SCRIPT);
+  await page.goto("data:text/html,<title>loops</title>");
+  const { clock, read } = await heldClock(page);
+  await clock.hold(Date.now());
+  await clock.sleep(100);
+  /** `read`, or why not: a loop that never ends leaves no answer. */
+  const answer = (expression: string) =>
+    Promise.race([
+      read(expression),
+      new Promise((r) => setTimeout(() => r("no answer in 5 s"), 5_000)),
+    ]);
+  return { page, clock, answer };
+}
+
+// One task that loops until time passes: the task cap above never sees it
+// end. Red: drop the reads' count from heldFramesScript, and each answers
+// "no answer in 5 s".
+it.each([
+  ["Date.now()", "Date.now()"],
+  ["performance.now()", "performance.now()"],
+  ["new Date()", "new Date().getTime()"],
+])(
+  "ends a script that loops on %s until time passes",
+  async (_, now) => {
+    const { page, clock, answer } = await heldPage();
+    // How far the page's clock stands from its animation frames' timestamps.
+    // Not 0: a document that starts off the frame grid is put on it.
+    const behind = async () => {
+      await answer(
+        `requestAnimationFrame((t) => { window.behind = performance.now() - t; })`,
+      );
+      await clock.sleep(100);
+      return (await answer("window.behind")) as number;
+    };
+    const before = await behind();
+    const heldAt = clock.now();
+    const waited = await answer(
+      `(() => { const from = ${now}; while (${now} < from + 700); return ${now} - from; })()`,
+    );
+    expect(waited).toBeGreaterThanOrEqual(700);
+    expect(waited).toBeLessThan(702);
+    // The recording's own time did not move for it.
+    expect(clock.now()).toBe(heldAt);
+
+    // The page's clocks still agree once it goes on: an animation measures its
+    // frames' time from a performance.now() of its own.
+    expect(Math.abs((await behind()) - before)).toBeLessThan(1);
+
+    // Said, once however often it loops.
+    await answer(
+      `(() => { const from = ${now}; while (${now} < from + 50); })()`,
+    );
+    await clock.sleep(100);
+    expect(clock.unpinned().map((u) => u.what)).toEqual([
+      "a script on the page waited in a loop for time to pass: the page's clock was moved on for it, and the wait is not in the video",
+    ]);
+    await page.close();
+  },
+  30_000,
+);
+
+// Red: count from the first read, or never start the count again.
+it("leaves the page's clock alone for a script that only reads it often", async () => {
+  const { page, clock, answer } = await heldPage();
+  const reads = `(() => { const from = performance.now(); for (let i = 0; i < ${CLOCK_READ_CAP - 10}; i++) performance.now(); return performance.now() - from; })()`;
+  expect(await answer(reads)).toBe(0);
+  await clock.sleep(100);
+  expect(await answer(reads)).toBe(0);
+  expect(clock.unpinned()).toEqual([]);
+  // The page still sees the dates it asks for, and its own Date.
+  expect(
+    await answer(
+      `[new Date(5).getTime(), new Date(2020, 1, 3).getDate(), typeof Date(), new Date() instanceof Date, new Date().constructor === Date].join()`,
+    ),
+  ).toBe("5,3,string,true,true");
+  await page.close();
+}, 30_000);
 
 // Red: end `release()` on an `advance` with no budget, and the blank page
 // takes a whole core for as long as the browser lives.

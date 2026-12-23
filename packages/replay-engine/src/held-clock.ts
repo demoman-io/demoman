@@ -22,6 +22,21 @@ export const GRANT_EXPIRY_TIMEOUT_MS = 15_000;
  *  tasks is moved on in about 1 s, well inside `GRANT_EXPIRY_TIMEOUT_MS`. */
 export const GRANT_TASK_CAP = 500;
 
+/** Reads of its clock a page may make at one held instant before each further
+ *  one moves that page's clock on (`heldFramesScript`). Page time stands
+ *  still while a script runs, so one that loops until time passes
+ *  (`while (Date.now() < end);`) never ends, and the task cap above never
+ *  sees its one task end. Counted, not timed, so the page reads the same times
+ *  on any machine. Real Chrome makes at least 8 million such reads a second
+ *  (measured 2026-12-22): far more than a page's own work makes at one instant,
+ *  and under a tenth of a second of a loop's. */
+export const CLOCK_READ_CAP = 100_000;
+
+/** Page ms each read past `CLOCK_READ_CAP` moves the clock on: about the time
+ *  a read takes, so a script that only reads often drifts by what it would
+ *  have cost, and a 700 ms loop ends within a tenth of a second. */
+const CLOCK_READ_MS = 0.001;
+
 /** Real time a second read of the page is given once a frame's read went
  *  unanswered: a page whose script is not running answers in milliseconds. */
 export const SECOND_READ_MS = 1000;
@@ -394,9 +409,46 @@ export const PIN_ANIMATIONS = pinAnimationsScript(HELD_FRAME_MS);
  *  it; the pin names it), and a playing video in this frame or in an open
  *  shadow root of the page, which no one holds or paces.
  *
+ *  A script that loops until time passes has the page's clock moved on for it
+ *  (`CLOCK_READ_CAP`), and it stays moved: `Date`, `performance.now()` and the
+ *  animation frames' timestamps go on together, `moved` ms ahead of held
+ *  time, as after a wait. Answered once: the wait is not in the video.
+ *  shortcut: a loop in a worker still never ends, an event's `timeStamp` does
+ *  not move with the rest, and a frame this script cannot say (below) moves on
+ *  unsaid; upgrade if an app shows one.
+ *
  *  Built for the clock's frame length, so the page's grid is the clock's. */
 export const heldFramesScript = (frameMs: number): string => `(() => {
   if (window.__demomanFlushFrames) return;
+  // The page's clocks, moved on past a loop that waits on them. Before the
+  // return below: a loop in such a frame holds the page's renderer too.
+  const perf = performance;
+  const ownNow = perf.now;
+  let readAt = -1;
+  let reads = 0;
+  let moved = 0;
+  const movedOn = () => {
+    const t = ownNow.call(perf);
+    if (t !== readAt) {
+      readAt = t;
+      reads = 0;
+    } else if (++reads > ${CLOCK_READ_CAP}) moved += ${CLOCK_READ_MS};
+    return moved;
+  };
+  if (window.Performance && window.Date) {
+    const Own = window.Date;
+    const ownDateNow = Own.now;
+    const dateNow = () => Math.floor(ownDateNow() + movedOn());
+    window.Performance.prototype.now = function now() {
+      return ownNow.call(this) + movedOn();
+    };
+    Own.now = function now() { return dateNow(); };
+    window.Date = new Proxy(Own, {
+      construct: (own, args, as) => Reflect.construct(own, args.length ? args : [dateNow()], as),
+      apply: (own) => new own(dateNow()).toString(),
+    });
+    Own.prototype.constructor = window.Date;
+  }
   if (window !== window.parent) {
     // Queued only for a parent that runs the queue (its script ran before
     // this frame existed); one that cannot be reached, or itself kept
@@ -466,6 +518,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     return o === "null" ? "a sandboxed frame" : "a frame from " + o;
   };
   const SMOOTH = "the page asked for a smooth scroll, which the held clock does not play: it showed as a jump";
+  const LOOPED = "a script on the page waited in a loop for time to pass: the page's clock was moved on for it, and the wait is not in the video";
   let jumped = false;
   let asked = [];
   // Where everything el scrolls in stands: its own scroll, each box around it, the window.
@@ -1329,10 +1382,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   };
   const flush = (v, server) => {
     tell(v);
-    if (origin === null) origin = FRAME * Math.round((v - performance.now()) / FRAME);
+    if (origin === null) origin = FRAME * Math.round((v - ownNow.call(perf)) / FRAME);
     window.__demomanServerFrame = !!server;
     const due = [...queue.keys()];
-    const t = v - origin;
+    const t = v - origin + moved;
     for (const id of due) {
       const callback = queue.get(id);
       if (callback === undefined) continue;
@@ -1343,6 +1396,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     try { if (asked.some((a) => where(a.el) !== a.before)) jumped = true; } catch (e) {}
     asked = [];
     if (jumped && !said.has(SMOOTH)) { said.add(SMOOTH); out.push(SMOOTH); }
+    if (moved > 0 && !said.has(LOOPED)) { said.add(LOOPED); out.push(LOOPED); }
     const look = looks++ % 15 === 0;
     if (look && !said.has(UNSEEN)) {
       let what = null;
@@ -1956,9 +2010,9 @@ export function createHeldClock(deps: {
         );
     });
 
-  /** A frame's read of the page, bounded: page time stands still while a
-   *  script runs, so a loop that waits on `performance.now()` or
-   *  `Date.now()` never ends and its page never answers. `what`: the read,
+  /** A frame's read of the page, bounded: a script that never lets go of the
+   *  page leaves it unanswered (one that loops until time passes is moved on,
+   *  `CLOCK_READ_CAP`; a loop in a worker is not). `what`: the read,
    *  as the sentence names it. `retake`: a page that answers a second read
    *  rejects with a `Retake`, the page left open, for `shoot` to take the
    *  frame again. */
@@ -2073,7 +2127,7 @@ export function createHeldClock(deps: {
       };
     return {
       error: new Error(
-        `${head}, and a second read too: a script on it is still running, as one that waits in a loop on performance.now() or Date.now() does, and on a held clock that loop never ends; ${facts}; record this page in real time with DEMOMAN_HELD_CLOCK=0`,
+        `${head}, and a second read too: a script on it is still running and has not let go of the page, or a loop in a web worker is waiting for time to pass, which on a held clock never ends; ${facts}; record this page in real time with DEMOMAN_HELD_CLOCK=0`,
       ),
       answers: false,
     };
