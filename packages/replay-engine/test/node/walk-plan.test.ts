@@ -18,6 +18,7 @@ import {
 } from "@demoman/scene-schema";
 import { describe, expect, it, vi } from "vitest";
 import { assembleAuthored } from "../../src/authored.js";
+import { COVER_MARKER } from "../../src/cover.js";
 import type {
   AuthoredDeps,
   AuthoredResult,
@@ -153,6 +154,8 @@ async function run(
     missThird?: boolean;
     /** The second step is a drag 300 px to the right, and lands. */
     dragSecond?: boolean;
+    /** Something floats over every target. */
+    covered?: boolean;
     /** The script's trim. */
     trim?: DemoScript["trim"];
     /** The take's camera: `gapCamera`, or none. */
@@ -166,6 +169,7 @@ async function run(
   };
   const slept: number[] = [];
   const scrolledAt: number[] = [];
+  const aims: (string | undefined)[] = [];
   let belowFold = false;
   const send = cdp.send.bind(cdp);
   cdp.send = async (method, params) => {
@@ -174,11 +178,20 @@ async function run(
       String(params?.functionDeclaration ?? "").includes(SCROLL_MARKER)
     ) {
       scrolledAt.push(clock);
+      aims.push(
+        /block: "(\w+)"/.exec(String(params?.functionDeclaration))?.[1],
+      );
       belowFold = false;
       return {
         result: { type: "object", value: { settled: true, movedPx: 2000 } },
       };
     }
+    if (
+      opts.covered === true &&
+      method === "Runtime.callFunctionOn" &&
+      String(params?.functionDeclaration ?? "").includes(COVER_MARKER)
+    )
+      return { result: { type: "string", value: "a <div>" } };
     if (method === "DOM.getBoxModel" && belowFold) {
       const { model } = (await send(method, params)) as {
         model: { border: number[]; content: number[] };
@@ -288,7 +301,7 @@ async function run(
   // Each step's journey, as the walk handed it to the rule (the last ask
   // per step is the one its rest came from).
   const journeys = restBefore.mock.calls.map(([i]) => i.journeyMs);
-  return { result, slept, asked, journeys, scrolledAt };
+  return { result, slept, asked, journeys, scrolledAt, aims };
 }
 
 /**
@@ -383,6 +396,13 @@ const DRAG_B = {
   from: { on: { stableId: "b" } },
   to: { by: { x: 300, y: 0 } },
 } as never;
+
+// Both of a drag's ends must stay in view, and centring one can lose the
+// other. Red: centre a drag whose box is covered, as a click is.
+it("leaves a drag's approach as it was, whatever covers its box", async () => {
+  const { aims } = await run([DRAG_B], { covered: true });
+  expect(aims).toEqual(["nearest"]);
+});
 
 describe("the walk plans its pauses", () => {
   // Red if `commitPlan` sets `designed` from the walk's clock (`at()`)

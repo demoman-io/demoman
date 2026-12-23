@@ -378,6 +378,13 @@ export type ReplayStopReason =
    */
   | "clickNotDelivered"
   /**
+   * Something that floats over the page (a banner, a dialog's backdrop)
+   * covers the target, no scroll cleared it, and it did not go by itself
+   * (`COVER_WAIT_MS`). The click was not sent: it
+   * would have gone to the cover.
+   */
+  | "targetCovered"
+  /**
    * A click step said how to answer a dialog (`dialog`) and its click opened
    * none: the take does not match the script.
    */

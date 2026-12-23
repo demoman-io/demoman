@@ -163,6 +163,9 @@ export const SCROLL_SETTLE_TIMEOUT_MS = 1500;
  */
 export const HELD_SCROLL_MS = 600;
 export const WAIT_POLL_MS = 150;
+/** How long a click waits for what floats over its target to go by itself: a
+ *  toast stands for 3 to 5 s. Then the run stops with `targetCovered`. */
+export const COVER_WAIT_MS = 6000;
 /** How long a paused replay waits for its window to become visible again. */
 export const OCCLUSION_TIMEOUT_MS = 60_000;
 /**

@@ -51,6 +51,7 @@ import {
 } from "./click-probe.js";
 import {
   ACT_CEILING_MS,
+  COVER_WAIT_MS,
   HELD_SCROLL_MS,
   HELD_STEP_QUIET_MS,
   KEYFRAME_QUALITY,
@@ -77,6 +78,7 @@ import {
   WAIT_POLL_MS,
   WAIT_TIMEOUT_MS,
 } from "./constants.js";
+import { coverOf } from "./cover.js";
 import {
   applyDevice,
   DeviceEmulationError,
@@ -96,6 +98,7 @@ import {
   inViewport,
   rangeThumb,
 } from "./drag.js";
+import { evaluatedValue } from "./evaluated.js";
 import {
   type LumaBlocks,
   lumaBlocks,
@@ -876,20 +879,6 @@ const PROBE_GRACE_MS = 1000;
 function describeSettleError(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
-}
-
-/** A by-value `Runtime.evaluate` reply's value; throws what the page threw,
- *  which CDP answers with rather than rejecting. */
-function evaluatedValue(reply: Record<string, unknown>): unknown {
-  const thrown = reply.exceptionDetails as
-    | { text?: string; exception?: { description?: string } }
-    | undefined;
-  if (thrown !== undefined) {
-    throw new Error(
-      thrown.exception?.description ?? thrown.text ?? "the page threw",
-    );
-  }
-  return (reply.result as { value?: unknown } | undefined)?.value;
 }
 
 /**
@@ -3791,6 +3780,14 @@ export async function runWalk(
     lastCompletedActionId = armed.lastCompletedActionId;
     return true;
   };
+  /** Stops a click whose target is covered; as the earlier step's instead,
+   *  when that one's dialog never opened: the cover may be what did. */
+  const coveredStop = (kind: string, cover: string): void => {
+    if (dialogsSettled()) return;
+    reason = "targetCovered";
+    failureNote = `the ${kind} was not sent: its target is under ${cover} that floats over the page`;
+    unmarkInFlight();
+  };
   /** Before a click, type, press or select: ends the step armed before it,
    *  and arms this one. True when what the earlier step opened stops the run. */
   const armDialogs = (step: WalkStep, actionId: string): boolean => {
@@ -4226,7 +4223,20 @@ export async function runWalk(
       const aim: ScrollAim =
         VERBS[step.action.kind].approach === "landing"
           ? scrollAimOf(step, located.handle?.rect ?? null)
-          : "nearest";
+          : // Not a drag: centring one end can lose the other.
+            step.action.kind !== "drag" &&
+              located.handle !== null &&
+              (
+                await coverOf(
+                  cdp,
+                  located.handle.objectId,
+                  pressSpot(step.action),
+                  true,
+                )
+              ).cover !== null
+            ? // The shortest scroll would leave it under something floating.
+              "center"
+            : "nearest";
       // Only where there is travel to show. See `scrollWillMove`.
       // Continuous recording keeps the scroll anyway; only sampled mode
       // opens a span for it.
@@ -4278,13 +4288,40 @@ export async function runWalk(
       // viewport-relative, so the rect from before the scroll is stale by
       // definition. An element that vanished between the two reports the same
       // thing a missing one does, which is the honest answer either way.
-      const handle =
+      let handle =
         located.handle === null
           ? null
           : await bringIntoView(located.handle, aim);
+      let cover: string | null = null;
+      if (step.action.kind === "click" || step.action.kind === "type") {
+        const spot = pressSpot(step.action);
+        const covered = async () =>
+          handle === null
+            ? null
+            : (await coverOf(cdp, handle.objectId, spot, false)).cover;
+        cover = await covered();
+        // A panel that scrolls by itself: its shortest scroll was not foretold.
+        if (cover !== null && handle !== null && aim === "nearest") {
+          handle = await bringIntoView(handle, "center");
+          cover = await covered();
+        }
+        // A toast goes by itself; a banner or a dialog does not.
+        for (
+          let waited = 0;
+          cover !== null && waited < COVER_WAIT_MS;
+          waited += WAIT_POLL_MS
+        ) {
+          await clock.sleep(WAIT_POLL_MS);
+          cover = await covered();
+        }
+      }
       if (record) await recorder?.close();
       if (handle === null) {
         reason = located.stop ?? stopForResolveFailure(located.failureReason);
+        break;
+      }
+      if (cover !== null) {
+        coveredStop(step.action.kind, cover);
         break;
       }
       twoTabsWaiting = null;
@@ -4587,6 +4624,25 @@ export async function runWalk(
         };
       }
       if (zoomedClick) lastHeldUntil = lastZoom?.arrivalMs ?? null;
+      // Asked once more as the click is due, for what came up on the cursor's
+      // way: it would go to that, on the author's real app, so it is not sent.
+      if (step.action.kind === "click" || step.action.kind === "type") {
+        const { cover: late, unasked } = await coverOf(
+          cdp,
+          handle.objectId,
+          pressSpot(step.action),
+          false,
+        );
+        if (late !== null) {
+          coveredStop(step.action.kind, late);
+          break;
+        }
+        if (unasked !== undefined) {
+          const note = `the ${step.action.kind}: the page could not say what covers its target (${unasked})`;
+          degradations.push(degradation("clickUnconfirmed", at(), at(), note));
+          unconfirmedClicks.push({ actionId: step.action.id, note });
+        }
+      }
       await stepStill(step.action.id);
       // A click, a type's click or a select's change handler keeps what it
       // opens; a press is armed above.
@@ -5146,6 +5202,10 @@ export async function runWalk(
         }),
   };
 }
+
+/** Where in its target's box a verb lands, 0 to 1 each way. */
+const pressSpot = (action: SceneAction): { x: number; y: number } =>
+  (action.kind === "click" ? action.at : undefined) ?? { x: 0.5, y: 0.5 };
 
 /**
  * The verb itself, dispatched at wherever the cursor path ended.

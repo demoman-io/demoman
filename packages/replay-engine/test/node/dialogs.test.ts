@@ -1,6 +1,7 @@
 import type { AnchorIntent } from "@demoman/resolver";
 import { BRANDING_DEFAULTS, type DemoScript } from "@demoman/scene-schema";
 import { describe, expect, it, vi } from "vitest";
+import { COVER_MARKER } from "../../src/cover.js";
 import type {
   AuthoredDeps,
   CdpSession,
@@ -513,6 +514,37 @@ describe("a dialog the page opens after the step's verb", () => {
     expect(action && "dialogs" in action ? action.dialogs : null, said).toEqual(
       [expect.objectContaining({ message: "Delete account?", by: "script" })],
     );
+  });
+
+  // The app's own modal opened instead, and covers the next step's target.
+  // Red: stop for the cover before the earlier step's answer is settled.
+  it("a step that asked for one and got a modal is the one the run stops on", async () => {
+    const cdp = createCdpFake();
+    const send = cdp.send.bind(cdp);
+    let asked = 0;
+    cdp.send = async (method, params) => {
+      const clicked = cdp.calls.some((c) => c.params?.type === "mouseReleased");
+      if (
+        clicked &&
+        method === "Runtime.callFunctionOn" &&
+        String(params?.functionDeclaration ?? "").includes(COVER_MARKER)
+      ) {
+        asked++;
+        return { result: { type: "string", value: 'a <div> reading "Sure?"' } };
+      }
+      return send(method, params);
+    };
+    const result = await runAuthored(
+      script([
+        { do: "click", on: { stableId: "save" }, dialog: "accept" },
+        { do: "click", on: { stableId: "name" } },
+      ]),
+      deps(cdp),
+    );
+    expect(asked).toBeGreaterThan(0);
+    expect(result.reason).toBe("dialogNotOpened");
+    // Counted as the first step's stop, not the covered one's.
+    expect(result.completed).toBe(0);
   });
 
   it("a step that asked for one stops dialogNotOpened at the next step's arming, as itself", async () => {
