@@ -22,6 +22,27 @@ export const GRANT_EXPIRY_TIMEOUT_MS = 15_000;
  *  tasks is moved on in about 1 s, well inside `GRANT_EXPIRY_TIMEOUT_MS`. */
 export const GRANT_TASK_CAP = 500;
 
+/** Reads of its clock a page may make at one held instant before each further
+ *  one moves that page's clock on (`heldFramesScript`). Page time stands
+ *  still while a script runs, so one that loops until time passes
+ *  (`while (Date.now() < end);`) never ends, and the task cap above never
+ *  sees its one task end. Counted, not timed, so the page reads the same times
+ *  on any machine. Real Chrome makes at least 8 million such reads a second
+ *  (measured 2026-12-22): far more than a page's own work makes at one instant,
+ *  and under a tenth of a second of a loop's. */
+export const CLOCK_READ_CAP = 100_000;
+
+/** Page ms the first reads past `CLOCK_READ_CAP` move the clock on, each:
+ *  about the time a read takes, so a script that only reads a little too often
+ *  drifts by what it would have cost. */
+const CLOCK_READ_MS = 0.001;
+/** Every so many reads past the cap the step doubles, `CLOCK_READ_DOUBLINGS`
+ *  times at most: a loop that works on each pass makes few passes a second,
+ *  and must end inside `GRANT_EXPIRY_TIMEOUT_MS`. A 700 ms loop ends in
+ *  162,000 passes, a 5 s one in 190,000. */
+const CLOCK_READ_DOUBLE = 10_000;
+const CLOCK_READ_DOUBLINGS = 9;
+
 /** Real time a second read of the page is given once a frame's read went
  *  unanswered: a page whose script is not running answers in milliseconds. */
 export const SECOND_READ_MS = 1000;
@@ -350,7 +371,7 @@ export const pinAnimationsScript = (frameMs: number): string => {
       unpinned.push("a video stopped on one frame while playing (at " + m.currentTime.toFixed(2) + " s of " + m.duration.toFixed(2) + ", readyState " + m.readyState + ", buffered to " + b.toFixed(2) + " s, networkState " + m.networkState + ")");
     }
   }
-  return { said: unpinned, video, holding, videos: hold ? window.__demomanHeldVideos() : [], unjudged: hold ? window.__demomanUnjudged(v) : [] };
+  return { said: unpinned, moved: window.__demomanMoved ? window.__demomanMoved.ms : 0, video, holding, videos: hold ? window.__demomanHeldVideos() : [], unjudged: hold ? window.__demomanUnjudged(v) : [] };
 }`;
 };
 
@@ -394,14 +415,82 @@ export const PIN_ANIMATIONS = pinAnimationsScript(HELD_FRAME_MS);
  *  it; the pin names it), and a playing video in this frame or in an open
  *  shadow root of the page, which no one holds or paces.
  *
+ *  A script that loops until time passes has the page's clock moved on for it
+ *  (`CLOCK_READ_CAP`), and it stays moved: `Date`, `performance.now()` and the
+ *  frames' timestamps (animation and video) go on together, `moved.ms` ahead
+ *  of held time, as after a wait. One count for a page and the frames it can
+ *  reach, and the clock hands it to the next document (`createHeldClock`), so
+ *  no page's `Date` is before the last one's. Said once a loop's own wait is
+ *  1 ms: the wait is not in the video.
+ *  shortcut: a loop in a worker still never ends, an event's `timeStamp` does
+ *  not move with the rest, and a frame this script cannot say (below) moves on
+ *  unsaid; upgrade if an app shows one.
+ *
  *  Built for the clock's frame length, so the page's grid is the clock's. */
 export const heldFramesScript = (frameMs: number): string => `(() => {
   if (window.__demomanFlushFrames) return;
+  // The page's clocks, moved on past a loop that waits on them. Before the
+  // return below: a loop in such a frame holds the page's renderer too.
+  const perf = performance;
+  const ownNow = perf.now;
+  let readAt = -1;
+  let reads = 0;
+  let moved = { ms: 0 };
+  try { moved = window.parent.__demomanMoved || moved; } catch (e) {} // another origin's parent: its own count
+  Object.defineProperty(window, "__demomanMoved", { value: moved });
+  let waited = 0; // by this document's own reads
+  const movedOn = () => {
+    const t = ownNow.call(perf);
+    if (t !== readAt) {
+      readAt = t;
+      reads = 0;
+    } else if (++reads > ${CLOCK_READ_CAP}) {
+      const step = ${CLOCK_READ_MS} * 2 ** Math.min(${CLOCK_READ_DOUBLINGS}, Math.floor((reads - ${CLOCK_READ_CAP}) / ${CLOCK_READ_DOUBLE}));
+      waited += step;
+      moved.ms += step;
+    }
+    return moved.ms;
+  };
+  // A callback Chrome runs with its own time, given the page's.
+  const onPageTime = (cb) => typeof cb !== "function" ? cb : (at, meta) =>
+    meta === undefined ? cb(at + moved.ms) : cb(at + moved.ms, {
+      ...meta,
+      presentationTime: meta.presentationTime + moved.ms,
+      expectedDisplayTime: meta.expectedDisplayTime + moved.ms,
+    });
+  if (window.Performance && window.Date) {
+    const Own = window.Date;
+    const ownDateNow = Own.now;
+    const dateNow = () => Math.floor(ownDateNow() + movedOn());
+    window.Performance.prototype.now = function now() {
+      return ownNow.call(this) + movedOn();
+    };
+    Own.now = function now() { return dateNow(); };
+    window.Date = new Proxy(Own, {
+      construct: (own, args, as) => Reflect.construct(own, args.length ? args : [dateNow()], as),
+      apply: (own) => new own(dateNow()).toString(),
+    });
+    Own.prototype.constructor = window.Date;
+  }
   if (window !== window.parent) {
     // Queued only for a parent that runs the queue (its script ran before
     // this frame existed); one that cannot be reached, or itself kept
     // Chrome's frames, runs none: Chrome's own frames.
-    try { if (!window.parent.__demomanFlushFrames) return; } catch (e) { return; }
+    let run = false;
+    try { run = !!window.parent.__demomanFlushFrames; } catch (e) {}
+    if (!run) {
+      const own = window.requestAnimationFrame;
+      window.requestAnimationFrame = function requestAnimationFrame(callback) {
+        return own.call(window, onPageTime(callback));
+      };
+      const video = window.HTMLVideoElement && window.HTMLVideoElement.prototype;
+      const ownFrame = video && video.requestVideoFrameCallback;
+      if (ownFrame)
+        video.requestVideoFrameCallback = function requestVideoFrameCallback(callback) {
+          return ownFrame.call(this, onPageTime(callback));
+        };
+      return;
+    }
   }
   const request = window.requestAnimationFrame.bind(window);
   // Read before the page's own scripts run: a page that replaces it (a hostile
@@ -466,6 +555,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     return o === "null" ? "a sandboxed frame" : "a frame from " + o;
   };
   const SMOOTH = "the page asked for a smooth scroll, which the held clock does not play: it showed as a jump";
+  const LOOPED = "a script on the page waited in a loop for time to pass: the page's clock was moved on for it, and the wait is not in the video";
   let jumped = false;
   let asked = [];
   // Where everything el scrolls in stands: its own scroll, each box around it, the window.
@@ -586,7 +676,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   // Out of the hold: the page's frame callbacks asked for while held go to
   // Chrome.
   const leave = (e, state) => {
-    if (e.state === 1) for (const cb of e.cbs.values()) own.frame.call(e.el, cb);
+    if (e.state === 1) for (const cb of e.cbs.values()) own.frame.call(e.el, onPageTime(cb));
     if (e.cbs) e.cbs.clear();
     e.state = state;
     e.fresh = false;
@@ -787,7 +877,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     });
     swap("requestVideoFrameCallback", "value", function requestVideoFrameCallback(cb) {
       const e = heldOf(this);
-      if (!e || typeof cb !== "function") return own.frame.apply(this, arguments);
+      if (!e || typeof cb !== "function") return own.frame.call(this, onPageTime(cb));
       e.cbs.set(++frameIds, cb);
       return frameIds;
     }, videoProto);
@@ -1023,7 +1113,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
             const cb = e.cbs.get(id);
             if (cb === undefined) continue;
             e.cbs.delete(id);
-            try { cb(at, meta); } catch (err) { reportError(err); }
+            try { onPageTime(cb)(at, meta); } catch (err) { reportError(err); }
           }
         }
       }
@@ -1329,10 +1419,10 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
   };
   const flush = (v, server) => {
     tell(v);
-    if (origin === null) origin = FRAME * Math.round((v - performance.now()) / FRAME);
+    if (origin === null) origin = FRAME * Math.round((v - ownNow.call(perf)) / FRAME);
     window.__demomanServerFrame = !!server;
     const due = [...queue.keys()];
-    const t = v - origin;
+    const t = v - origin + moved.ms;
     for (const id of due) {
       const callback = queue.get(id);
       if (callback === undefined) continue;
@@ -1343,6 +1433,7 @@ export const heldFramesScript = (frameMs: number): string => `(() => {
     try { if (asked.some((a) => where(a.el) !== a.before)) jumped = true; } catch (e) {}
     asked = [];
     if (jumped && !said.has(SMOOTH)) { said.add(SMOOTH); out.push(SMOOTH); }
+    if (waited >= 1 && !said.has(LOOPED)) { said.add(LOOPED); out.push(LOOPED); }
     const look = looks++ % 15 === 0;
     if (look && !said.has(UNSEEN)) {
       let what = null;
@@ -1956,9 +2047,9 @@ export function createHeldClock(deps: {
         );
     });
 
-  /** A frame's read of the page, bounded: page time stands still while a
-   *  script runs, so a loop that waits on `performance.now()` or
-   *  `Date.now()` never ends and its page never answers. `what`: the read,
+  /** A frame's read of the page, bounded: a script that never lets go of the
+   *  page leaves it unanswered (one that loops until time passes is moved on,
+   *  `CLOCK_READ_CAP`; a loop in a worker is not). `what`: the read,
    *  as the sentence names it. `retake`: a page that answers a second read
    *  rejects with a `Retake`, the page left open, for `shoot` to take the
    *  frame again. */
@@ -2073,7 +2164,7 @@ export function createHeldClock(deps: {
       };
     return {
       error: new Error(
-        `${head}, and a second read too: a script on it is still running, as one that waits in a loop on performance.now() or Date.now() does, and on a held clock that loop never ends; ${facts}; record this page in real time with DEMOMAN_HELD_CLOCK=0`,
+        `${head}, and a second read too: a script on it is still running and has not let go of the page (one that waits in a loop on performance.now() or Date.now() is moved on, unless each pass of it is slow), or a loop in a web worker is waiting for time to pass, which on a held clock never ends; ${facts}; record this page in real time with DEMOMAN_HELD_CLOCK=0`,
       ),
       answers: false,
     };
@@ -2168,6 +2259,36 @@ export function createHeldClock(deps: {
     await shoot();
     behind += Math.max(0, held - Math.max(before, end));
   };
+  /** How far the page's clock stands ahead of held time, past its loops
+   *  (`CLOCK_READ_CAP`), and the script that gives it to every next document.
+   *  shortcut: read once a frame, so a page left in the frame it looped in is
+   *  not carried; upgrade if an app loops as it navigates. */
+  let movedOn = 0;
+  let movedScript: string | undefined;
+  const carryMoved = async (ms: number) => {
+    try {
+      const added = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `if (window.__demomanMoved) window.__demomanMoved.ms = Math.max(window.__demomanMoved.ms, ${ms});`,
+      });
+      movedOn = ms;
+      const last = movedScript;
+      movedScript = added.identifier as string | undefined;
+      // One left behind only says a smaller number.
+      if (last !== undefined)
+        await cdp
+          .send("Page.removeScriptToEvaluateOnNewDocument", {
+            identifier: last,
+          })
+          .catch(() => undefined);
+    } catch (e) {
+      movedOn = Number.POSITIVE_INFINITY; // said once
+      unpinned.push({
+        atMs: held,
+        what: `the page's clock was moved on past a loop, and could not be for its next page (${e instanceof Error ? e.message : String(e)}): a date there may be before one on the page it left`,
+      });
+    }
+  };
+
   const shootOnce = async (
     server: boolean,
     retake: boolean,
@@ -2195,6 +2316,7 @@ export function createHeldClock(deps: {
     }
     const pinned = failed as {
       said?: unknown;
+      moved?: unknown;
       video?: unknown;
       holding?: unknown;
       videos?: unknown;
@@ -2216,6 +2338,8 @@ export function createHeldClock(deps: {
     };
     for (const what of pinned.said)
       unpinned.push({ atMs: held, what: String(what) });
+    if (typeof pinned.moved === "number" && pinned.moved > movedOn)
+      await carryMoved(pinned.moved);
     holding = pinned.holding === true;
     if (Array.isArray(pinned.videos))
       for (const r of pinned.videos as {

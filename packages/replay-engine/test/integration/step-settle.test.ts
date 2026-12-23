@@ -436,6 +436,7 @@ describe("the step-settle probe in a real page", () => {
       // Not autoplay: a paused one is neither said nor paced.
       expect(await pin(0), "premise: not yet playing").toEqual({
         said: [],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],
@@ -446,6 +447,7 @@ describe("the step-settle probe in a real page", () => {
       );
       expect(await pin(33)).toEqual({
         said: ["a playing video runs on its own clock: it was not held"],
+        moved: 0,
         video: true,
         holding: false,
         videos: [],
@@ -453,6 +455,7 @@ describe("the step-settle probe in a real page", () => {
       });
       expect(await pin(66)).toEqual({
         said: [],
+        moved: 0,
         video: true,
         holding: false,
         videos: [],
@@ -493,6 +496,7 @@ describe("the step-settle probe in a real page", () => {
       await page.click("#spinbtn");
       expect(await saidAt(page, 1000)).toEqual({
         said: [],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],
@@ -514,6 +518,7 @@ describe("the step-settle probe in a real page", () => {
       await page.evaluate(PAGE_CAPTURE_RELEASE);
       expect(await saidAt(page, 1066)).toEqual({
         said: [],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],
@@ -530,6 +535,7 @@ describe("the step-settle probe in a real page", () => {
         said: [
           "spin on div: the page paused it, and it played on: the held clock does not see a script's pause",
         ],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],
@@ -599,6 +605,7 @@ describe("the step-settle probe in a real page", () => {
           "a video in a shadow root plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
           "a video in a frame plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
         ],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],
@@ -641,6 +648,7 @@ describe("the step-settle probe in a real page", () => {
         said: [
           "a video in a frame plays, or waits to start, on its own clock: it was not held, nor the take kept to real time for it",
         ],
+        moved: 0,
         video: false,
         holding: false,
         videos: [],

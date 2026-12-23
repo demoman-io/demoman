@@ -2,7 +2,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createHeldClock, GRANT_TASK_CAP } from "../../src/held-clock.js";
+import {
+  CLOCK_READ_CAP,
+  createHeldClock,
+  GRANT_TASK_CAP,
+  HELD_FRAMES_SCRIPT,
+} from "../../src/held-clock.js";
 import { createNetworkWatch } from "../../src/network-watch.js";
 import type { CdpSession } from "../../src/types.js";
 
@@ -83,6 +88,154 @@ it("moves past a page that runs tasks until time passes", async () => {
   // Page time was moved on, not run away with: it stands where it is held.
   expect(clock.now()).toBeCloseTo(400, 0);
   await page.close();
+}, 60_000);
+
+/** A page with the held frames script, as every document of a recording has. */
+async function heldPage() {
+  const page = await browser.newPage();
+  await page.addInitScript(HELD_FRAMES_SCRIPT);
+  await page.goto("data:text/html,<title>loops</title>");
+  const { clock, read } = await heldClock(page);
+  await clock.hold(Date.now());
+  await clock.sleep(100);
+  /** `read`, or why not: a loop that never ends leaves no answer. */
+  const answer = (expression: string) =>
+    Promise.race([
+      read(expression),
+      new Promise((r) => setTimeout(() => r("no answer in 5 s"), 5_000)),
+    ]);
+  return { page, clock, answer };
+}
+
+// One task that loops until time passes: the task cap above never sees it
+// end. Red: drop the reads' count from heldFramesScript, and each answers
+// "no answer in 5 s".
+it.each([
+  ["Date.now()", "Date.now()"],
+  ["performance.now()", "performance.now()"],
+  ["new Date()", "new Date().getTime()"],
+])(
+  "ends a script that loops on %s until time passes",
+  async (_, now) => {
+    const { page, clock, answer } = await heldPage();
+    // How far the page's clock stands from its animation frames' timestamps.
+    // Not 0: a document that starts off the frame grid is put on it.
+    const behind = async () => {
+      await answer(
+        `requestAnimationFrame((t) => { window.behind = performance.now() - t; })`,
+      );
+      await clock.sleep(100);
+      return (await answer("window.behind")) as number;
+    };
+    const before = await behind();
+    const heldAt = clock.now();
+    const waited = await answer(
+      `(() => { const from = ${now}; while (${now} < from + 700); return ${now} - from; })()`,
+    );
+    expect(waited).toBeGreaterThanOrEqual(700);
+    expect(waited).toBeLessThan(702);
+    // The recording's own time did not move for it.
+    expect(clock.now()).toBe(heldAt);
+
+    // The page's clocks still agree once it goes on: an animation measures its
+    // frames' time from a performance.now() of its own.
+    expect(Math.abs((await behind()) - before)).toBeLessThan(1);
+
+    // Said, once however often it loops.
+    await answer(
+      `(() => { const from = ${now}; while (${now} < from + 50); })()`,
+    );
+    await clock.sleep(100);
+    expect(clock.unpinned().map((u) => u.what)).toEqual([
+      "a script on the page waited in a loop for time to pass: the page's clock was moved on for it, and the wait is not in the video",
+    ]);
+    await page.close();
+  },
+  30_000,
+);
+
+// Red: count from the first read, or never start the count again.
+it("leaves the page's clock alone for a script that only reads it often", async () => {
+  const { page, clock, answer } = await heldPage();
+  const reads = `(() => { const from = performance.now(); for (let i = 0; i < ${CLOCK_READ_CAP - 10}; i++) performance.now(); return performance.now() - from; })()`;
+  expect(await answer(reads)).toBe(0);
+  await clock.sleep(100);
+  expect(await answer(reads)).toBe(0);
+  expect(clock.unpinned()).toEqual([]);
+  // The page still sees the dates it asks for, and its own Date.
+  expect(
+    await answer(
+      `[new Date(5).getTime(), new Date(2020, 1, 3).getDate(), typeof Date(), new Date() instanceof Date, new Date().constructor === Date].join()`,
+    ),
+  ).toBe("5,3,string,true,true");
+  await page.close();
+}, 30_000);
+
+// A loop that also works on each pass makes few passes a second, and the
+// run stops 15 s in. Counted in passes, which no machine's speed changes.
+// Red: move the clock on by the same step for every read (800,000 passes).
+it("ends a loop in few passes, however slow each one is", async () => {
+  const { page, answer } = await heldPage();
+  const passes = await answer(
+    `(() => { let n = 0; const from = performance.now(); while (performance.now() < from + 700) n++; return n; })()`,
+  );
+  expect(passes).toBeGreaterThan(CLOCK_READ_CAP - 10);
+  expect(passes).toBeLessThan(CLOCK_READ_CAP * 2);
+  await page.close();
+}, 30_000);
+
+// Red: say it for any move at all.
+it("does not call a script that read its clock a little too often a wait", async () => {
+  const { page, clock, answer } = await heldPage();
+  const moved = await answer(
+    `(() => { const from = performance.now(); for (let i = 0; i < ${CLOCK_READ_CAP + 100}; i++) performance.now(); return performance.now() - from; })()`,
+  );
+  // The fixture did go past the cap.
+  expect(moved).toBeGreaterThan(0);
+  expect(moved).toBeLessThan(1);
+  await clock.sleep(100);
+  expect(clock.unpinned()).toEqual([]);
+  await page.close();
+}, 30_000);
+
+// Red: keep the move in one document (the next page's Date is before the
+// last one's, and a frame's apart from its page's).
+it("carries a moved clock to the page's frames and to the next page", async () => {
+  const server = createServer((_, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end("<iframe srcdoc='a frame'></iframe>");
+  });
+  await new Promise<void>((r) => server.listen(0, () => r()));
+  const { port } = server.address() as AddressInfo;
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(HELD_FRAMES_SCRIPT);
+    await page.goto(`http://localhost:${port}/a`);
+    const { clock, read } = await heldClock(page);
+    await clock.hold(Date.now());
+    await clock.sleep(100);
+    const left = (await read(
+      `(() => { const from = Date.now(); while (Date.now() < from + 5000); return Date.now(); })()`,
+    )) as number;
+    const apart = (await read("frames[0].Date.now() - Date.now()")) as number;
+    expect(Math.abs(apart)).toBeLessThan(5);
+    await clock.sleep(100);
+    const heldAt = clock.now();
+    await read(`void (location.href = "/b")`);
+    for (let i = 0; i < 20; i++) {
+      await clock.sleep(100);
+      if ((await read("location.pathname")) === "/b") break;
+    }
+    expect(await read("location.pathname")).toBe("/b");
+    // The fixture did arrive before the held clock made up the loop's 5 s.
+    expect(clock.now() - heldAt).toBeLessThan(4000);
+    expect(await read("Date.now()")).toBeGreaterThan(left);
+    // The next page did not wait itself, so it says nothing.
+    expect(clock.unpinned()).toHaveLength(1);
+  } finally {
+    await page.close();
+    server.close();
+  }
 }, 60_000);
 
 // Red: end `release()` on an `advance` with no budget, and the blank page
