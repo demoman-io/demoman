@@ -280,6 +280,49 @@ describe("runScript's saved sessions", () => {
     );
   }, 60_000);
 
+  it("are written back without the sessionStorage keys the run added, and the log names them", async () => {
+    // A variable, since Playwright's types leave sessionStorage out.
+    const origin = {
+      origin: new URL(app.url).origin,
+      localStorage: [],
+      sessionStorage: [{ name: "token", value: "old" }],
+    };
+    const held: SessionFile = {
+      ...fileFor(SAVED),
+      state: { cookies: [], origins: [origin] },
+    };
+    await createSessionStore(sessionsHome).save(held);
+    const context = await stagedContext();
+    // Stands in for the app: it rotates its token and leaves a draft.
+    const appWrites = await context.addInitScript(() => {
+      sessionStorage.setItem("token", "rotated");
+      sessionStorage.setItem("new-poll", "half filled");
+    });
+    try {
+      const report = await runScript(
+        script() as never,
+        deps([held], async () => ({ ok: true, files: [] }), context),
+        () => undefined,
+      );
+      expect(report.outcome, JSON.stringify({ report, lines })).toBe(
+        "complete",
+      );
+    } finally {
+      await appWrites.dispose();
+    }
+    const after = await onDisk();
+    expect(after.refreshedAt, lines.join("\n")).not.toBeNull();
+    expect(after.state.origins).toEqual([
+      expect.objectContaining({
+        origin: origin.origin,
+        sessionStorage: [{ name: "token", value: "rotated" }],
+      }),
+    ]);
+    expect(lines).toContain(
+      `the run left new-poll (${origin.origin}) in sessionStorage, which the saved session for localhost does not hold, so it was not saved`,
+    );
+  }, 60_000);
+
   it("are not written back when the app stored a known secret in them", async () => {
     const sweep = createSecretSweep();
     sweep.add("DEMO", "hunter2-hunter2");

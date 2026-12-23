@@ -356,13 +356,17 @@ export function mergeStates(files: readonly SessionFile[]): StorageState {
  * the origins `saved` already holds. Every localhost port is one site, so on
  * 2026-10-21 a run of Actual Budget on 3001 saved its budget into the session
  * signed in on 4000, and the next run of either started somewhere else.
+ * sessionStorage only under the keys `saved` holds: Rallly keeps its
+ * half-filled poll there, and a run that left one opened the next run on it.
  */
 export function writeBackOf(
   state: StorageState,
   saved: SessionFile,
 ): StorageState {
   const slice = sliceForSite(state, saved.site);
-  type Origin = StorageState["origins"][number] & { sessionStorage?: unknown };
+  type Origin = StorageState["origins"][number] & {
+    sessionStorage?: { name: string; value: string }[];
+  };
   const held = new Map(
     (saved.state.origins as Origin[]).map((o) => [o.origin, o]),
   );
@@ -378,10 +382,18 @@ export function writeBackOf(
       ...fresh.flatMap((o) => {
         const was = held.get(o.origin);
         if (was === undefined) return [];
-        return o.sessionStorage === undefined &&
-          was.sessionStorage !== undefined
-          ? [{ ...o, sessionStorage: was.sessionStorage }]
-          : [o];
+        if (o.sessionStorage === undefined) {
+          return was.sessionStorage === undefined
+            ? [o]
+            : [{ ...o, sessionStorage: was.sessionStorage }];
+        }
+        const names = new Set(was.sessionStorage?.map((i) => i.name));
+        return [
+          {
+            ...o,
+            sessionStorage: o.sessionStorage.filter((i) => names.has(i.name)),
+          },
+        ];
       }),
       ...[...held.values()].flatMap((o) =>
         listed.has(o.origin) || o.sessionStorage === undefined

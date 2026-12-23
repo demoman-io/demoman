@@ -302,6 +302,49 @@ describe("states", () => {
       { ...saved[2], localStorage: [] },
     ]);
   });
+
+  it("keeps a run's sessionStorage only under the keys sign-in saved, so a draft does not reach the next run", () => {
+    const back = (sessionStorage: { name: string; value: string }[] | null) => {
+      // A variable, since Playwright's types leave sessionStorage out.
+      const origin = {
+        origin: "http://localhost:4000",
+        localStorage: [],
+        ...(sessionStorage === null ? {} : { sessionStorage }),
+      };
+      return writeBackOf(
+        {
+          cookies: [],
+          origins: [
+            {
+              ...origin,
+              sessionStorage: [
+                { name: "token", value: "rotated" },
+                { name: "new-poll", value: "half filled" },
+              ],
+            } as typeof origin,
+          ],
+        },
+        fileFor("localhost", { state: { cookies: [], origins: [origin] } }),
+      ).origins;
+    };
+    expect(back([{ name: "token", value: "old" }])).toEqual([
+      {
+        origin: "http://localhost:4000",
+        localStorage: [],
+        sessionStorage: [{ name: "token", value: "rotated" }],
+      },
+    ]);
+    // Sign-in saved none, or predates saving it: nothing here is a sign-in's.
+    for (const none of [[], null]) {
+      expect(back(none)).toEqual([
+        {
+          origin: "http://localhost:4000",
+          localStorage: [],
+          sessionStorage: [],
+        },
+      ]);
+    }
+  });
 });
 
 describe("sessionKeysGone", () => {
