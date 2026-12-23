@@ -219,6 +219,7 @@ const SCRIPT_STOPS: Record<ReplayStopReason, boolean> = {
   anchorFrameMismatch: true,
   redactedWithoutReplacement: true,
   unperformableStep: true,
+  targetCovered: true,
   dragEndOutOfView: true,
   dragNoDistance: true,
   useSelect: true,

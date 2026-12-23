@@ -129,6 +129,8 @@ const RECOVERABLE: Record<ReplayStopReason, boolean> = {
   // Breakages, refusals, and the reasons whose own advice is not "run it
   // again". `false` here is a decision, not an omission — see the docblock.
   mutating: false,
+  // The script's to fix: the same thing covers the target again.
+  targetCovered: false,
   // The script's to fix: the same drag fails the same way again.
   dragEndOutOfView: false,
   // The script's to fix: the same click opens the same dialog, or none.

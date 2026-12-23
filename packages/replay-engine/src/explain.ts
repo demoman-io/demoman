@@ -94,6 +94,8 @@ export const REASON_TEXT: Record<ReplayStopReason, string> = {
   // 2026-10-13, so a repeat is news worth saying.
   clickNotDelivered:
     "the browser put a click somewhere other than where it was sent, so the page never saw that click and the step did not happen — nothing is wrong with the steps; run it again, and say so if it repeats",
+  targetCovered:
+    "something floating over the page covers this step's target, so the click was not sent — close it first, or wait for it to go, then run it again",
   dialogNotOpened:
     "the step says how to answer a dialog, but its click opened none. Check the step clicks the button that asks, or drop `dialog`",
   dialogAnswerUnfit:

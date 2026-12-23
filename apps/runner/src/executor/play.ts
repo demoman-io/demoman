@@ -886,9 +886,11 @@ const notFound = (result: AuthoredResult): boolean =>
 
 /** A `select` step's stops, whose walk note names the label, the select
  *  and the move (`select.ts`); `unperformableStep` only with a note, which
- *  the walk writes for a select on something that is not one; and
- *  `twoTabsOpened`, whose note names the tabs (`tabs.ts`). */
+ *  the walk writes for a select on something that is not one;
+ *  `targetCovered`, whose note names the cover; and `twoTabsOpened`, whose
+ *  note names the tabs (`tabs.ts`). */
 const PICK_STOPS = new Set<ReplayStopReason>([
+  "targetCovered",
   "selectNotChanged",
   "optionMissing",
   "optionDisabled",
@@ -907,7 +909,8 @@ const PICK_STOPS = new Set<ReplayStopReason>([
  * runner's own — a target that did not load, which the reason alone would
  * call a step that could not be found; and, when the target's words are
  * inside a closed shadow root, that no run can reach it; and under a
- * `select` step's stops and `twoTabsOpened`, the walk's note (`PICK_STOPS`).
+ * `select` step's stops, `targetCovered` and `twoTabsOpened`, the walk's note
+ * (`PICK_STOPS`).
  */
 export function stopDetail(target: string, played: Played): string | undefined {
   const {

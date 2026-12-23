@@ -274,6 +274,10 @@ export const MOVES: Readonly<Record<string, string>> = {
     "unperformableStep",
   ),
   ...move(
+    "Something floating (a banner, a dialog) covers the target; `stopped.detail` quotes it. Nothing was clicked. Add a step that closes it, or a `waitFor` it to be `hidden`.",
+    "targetCovered",
+  ),
+  ...move(
     "A drag's end was off screen (a drag cannot scroll), or on its start. Fix the script.",
     "dragEndOutOfView",
     "dragNoDistance",
