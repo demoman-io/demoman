@@ -875,6 +875,13 @@ async function writeSessionBack(
       );
     }
     const slice = writeBackOf(read.state, loaded);
+    // Said, since an app that moved its sign-in to a new key loses it here.
+    const added = sessionKeysGone(read.state, slice);
+    if (added.length > 0) {
+      log(
+        `the run left ${added.join(", ")} in sessionStorage, which the saved session for ${site} does not hold, so it was not saved`,
+      );
+    }
     // A cookie past its own expiry is gone by the browser's clock, not by a
     // sign-out: counting it would stop every later write-back for good once
     // one short-lived cookie (OAuth state, CSRF) lapsed in the file.
