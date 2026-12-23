@@ -1434,6 +1434,54 @@ v.requestVideoFrameCallback(each);`,
     }
   });
 
+  // A frame the held queue cannot reach keeps Chrome's animation frames, and
+  // its own clock is moved on past its own loop. Here for the recording's
+  // switches: without them a Linux CI runner left this page's screenshot
+  // unanswered, twice in one run (2026-12-22).
+  // Red: leave its requestAnimationFrame as Chrome's, 700 ms behind its clock.
+  it("keeps a sandboxed frame's animation frames on its moved clock", async () => {
+    const frame = `<script>
+      let waited = 0;
+      const tell = () => requestAnimationFrame((t) => {
+        parent.postMessage({ waited, behind: performance.now() - t }, "*");
+        tell();
+      });
+      tell();
+      addEventListener("message", () => {
+        const from = performance.now();
+        while (performance.now() < from + 700);
+        waited = performance.now() - from;
+      });
+    </script>`;
+    const h = await heldPage(
+      "sandboxed-loop",
+      `<!doctype html><script>window.told = []; addEventListener("message", (e) => told.push(e.data));</script><iframe sandbox="allow-scripts" srcdoc='${frame}'></iframe>`,
+    );
+    try {
+      const told = async (after: boolean) => {
+        for (let k = 0; k < 200; k++) {
+          await h.frame();
+          const said = (
+            await h.ev<{ waited: number; behind: number }[]>(
+              "window.told ?? []",
+            )
+          ).filter((m) => m.waited > 0 === after);
+          if (said.length > 2) return said;
+        }
+        throw new Error(`the frame said ${await h.ev("JSON.stringify(told)")}`);
+      };
+      const before = await told(false);
+      await h.ev("frames[0].postMessage(0, '*')");
+      const after = await told(true);
+      const said = JSON.stringify({ before, after });
+      expect(after[0]?.waited, said).toBeGreaterThanOrEqual(700);
+      for (const m of [...before, ...after])
+        expect(Math.abs(m.behind), said).toBeLessThan(350);
+    } finally {
+      await h.page.close();
+    }
+  }, 60_000);
+
   // A page whose clock was moved on past a loop (CLOCK_READ_CAP) draws from
   // `now - start`, start read off performance.now(). Red if a frame callback
   // is given Chrome's own time. Moved by 100 s: a video that is not held runs

@@ -20,7 +20,7 @@ afterAll(async () => {
 });
 
 /** A held clock on `page`, wired as the runner wires one. */
-async function heldClock(page: Page, shoot = false) {
+async function heldClock(page: Page) {
   const session = await page.context().newCDPSession(page);
   const cdp = session as unknown as CdpSession;
   const on = (event: string, handler: (p: never) => void) => {
@@ -37,10 +37,7 @@ async function heldClock(page: Page, shoot = false) {
     network: await createNetworkWatch(wired, Date.now),
     scale: 1,
     realNow: Date.now,
-    capture: async () => {
-      if (shoot) await wired.send("Page.captureScreenshot", {});
-      return { bytes: new Uint8Array(), width: 1, height: 1 };
-    },
+    capture: async () => ({ bytes: new Uint8Array(), width: 1, height: 1 }),
     evaluate: async (source, arg, server) => {
       const r = (await wired.send("Runtime.evaluate", {
         expression: `(${source})(${JSON.stringify(arg)}, ${server})`,
@@ -94,11 +91,11 @@ it("moves past a page that runs tasks until time passes", async () => {
 }, 60_000);
 
 /** A page with the held frames script, as every document of a recording has. */
-async function heldPage(shoot = false) {
+async function heldPage() {
   const page = await browser.newPage();
   await page.addInitScript(HELD_FRAMES_SCRIPT);
   await page.goto("data:text/html,<title>loops</title>");
-  const { clock, read } = await heldClock(page, shoot);
+  const { clock, read } = await heldClock(page);
   await clock.hold(Date.now());
   await clock.sleep(100);
   /** `read`, or why not: a loop that never ends leaves no answer. */
@@ -200,39 +197,6 @@ it("does not call a script that read its clock a little too often a wait", async
   expect(clock.unpinned()).toEqual([]);
   await page.close();
 }, 30_000);
-
-// A frame the held queue cannot reach keeps Chrome's animation frames.
-// Red: leave its requestAnimationFrame as Chrome's, 700 ms behind its clock.
-it("keeps a sandboxed frame's animation frames on its moved clock", async () => {
-  // Chrome times the frame's animation frames as it draws them.
-  const { page, clock, answer } = await heldPage(true);
-  await answer(`(() => {
-    window.told = [];
-    addEventListener("message", (e) => told.push(e.data));
-    const f = document.createElement("iframe");
-    f.sandbox = "allow-scripts";
-    f.srcdoc = "<script>let waited = 0; const tell = () => requestAnimationFrame((t) => { parent.postMessage({ waited, behind: performance.now() - t }, '*'); tell(); }); tell(); addEventListener('message', () => { const from = performance.now(); while (performance.now() < from + 700); waited = performance.now() - from; });</" + "script>";
-    document.body.append(f);
-  })()`);
-  const told = async (after: boolean) => {
-    for (let i = 0; i < 50; i++) {
-      await clock.sleep(100);
-      const said = (
-        (await answer("told")) as { waited: number; behind: number }[]
-      ).filter((m) => m.waited > 0 === after);
-      if (said.length > 2) return said;
-    }
-    throw new Error(`the frame said ${JSON.stringify(await answer("told"))}`);
-  };
-  const before = await told(false);
-  await answer("frames[0].postMessage(0, '*')");
-  const after = await told(true);
-  const said = JSON.stringify({ before, after });
-  expect(after[0]?.waited, said).toBeGreaterThanOrEqual(700);
-  for (const m of [...before, ...after])
-    expect(Math.abs(m.behind), said).toBeLessThan(200);
-  await page.close();
-}, 60_000);
 
 // Red: keep the move in one document (the next page's Date is before the
 // last one's, and a frame's apart from its page's).
