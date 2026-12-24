@@ -132,7 +132,7 @@ describe.concurrent("a first page Chrome stops answering for", () => {
     expect(verdictLine(r.report)).toContain(
       "Chrome stopped answering while the first page loaded, so this was recorded again in a new browser.",
     );
-    expect(r.said).toContain("recording again in a new browser");
+    expect(r.said).toContain("it is recorded again in a new browser");
   }, 90_000);
 
   // Red if it restarts more than once, or hides that it did.

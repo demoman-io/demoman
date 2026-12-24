@@ -605,14 +605,14 @@ export async function runScript(
   if (gaveUp instanceof OpeningStall) {
     const refused = await cannotRestart(page, deps);
     if (refused === null) {
-      log(`${gaveUp.message}; recording again in a new browser`);
+      log(`${gaveUp.message}; it is recorded again in a new browser`);
       // The load may have rotated a token: the next browser signs in with
       // what is on disk, and the old token may be good only once.
       const lost: NonNullable<RunReport["notStored"]> = [];
       await keepSession(lost, false);
       for (const l of lost)
         log(
-          `the dropped attempt's session was not written back (${l.error}); recording again with the saved one`,
+          `the dropped attempt's session was not written back (${l.error}), so the second attempt signs in with the saved one`,
         );
       await library.removeTake(sceneId).catch((error: unknown) => {
         log(

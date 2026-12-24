@@ -48,7 +48,7 @@ it("signs the account in again after a restart finds its session lapsed", async 
   const said = JSON.stringify({ report, logs });
   // Premise: the run on the lapsed session stalled and was recorded again.
   expect(made?.hung, said).toEqual([stallStage]);
-  expect(logs.join("\n")).toContain("recording again in a new browser");
+  expect(logs.join("\n")).toContain("it is recorded again in a new browser");
   expect(report.outcome, said).toBe("complete");
   expect(report.signedIn?.account).toBe("seller");
   expect(signedInSince(SELLER)).toBe(2);
