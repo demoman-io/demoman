@@ -51,12 +51,11 @@ kbd {
   border-radius: var(--dm-r);
 }
 
-/* The logo (the lockup, brand/README.md): Mintlify draws it 28px tall, which set
-   the word at 35.4px while its box ran cap top to foot (790 of 1000 units). The
-   mark made the box an em tall (1080 units) on 2026-12-12, so 28 * 1080 / 790
-   keeps the word at that size. */
+/* The logo (the lockup, brand/README.md), its word at the 19px of demoman.io's
+   header: the box is 1132.6 units tall, 1000 to the em, so 19 * 1.1326. Mintlify's
+   own 28px drew it larger than the site's. */
 img.nav-logo {
-  height: 38.28px !important;
+  height: 21.52px !important;
   width: auto !important;
 }
 

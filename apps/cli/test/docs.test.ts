@@ -302,31 +302,31 @@ describe("no Mintlify starter left", () => {
 });
 
 describe("brand copies", () => {
-  // The logos are demoman.io's header lockup: brand/logomark.svg's mark
-  // beside brand/wordmark.svg's outlines, each filled with the theme's ink
-  // (internal/site/scripts/icons.mjs writes all three).
+  // The logos are demoman.io's header lockup: its aperture mark beside
+  // brand/wordmark.svg's outlines, each in the theme's ink
+  // (internal/site/scripts/icons.mjs draws them from the header itself).
   it.each([
     ["logo/light.svg", "#0a0a0a"],
     ["logo/dark.svg", "#f4f4f5"],
   ])("%s is the mark beside the wordmark, filled %s", (copy, fill) => {
     const wordmark = readFileSync(brand("wordmark.svg"), "utf8");
     const d = wordmark.match(/<path fill="currentColor" d="([^"]+)"/)?.[1];
-    const mark = readFileSync(brand("logomark.svg"), "utf8").match(
-      /<g fill="currentColor">([\s\S]*)<\/g>\s*<\/svg>/,
-    )?.[1];
-    // The premise: the outlines were found, all seven letters' worth, and
-    // the mark's pieces (the pixel play's one path, the triangle and its
-    // solid pixels, and its twelve loose pixels).
+    // The premise: the outlines were found, all seven letters' worth.
     expect(d?.match(/Z/g)?.length ?? 0).toBeGreaterThanOrEqual(7);
-    expect(mark?.match(/<path |<rect /g)?.length).toBe(13);
     const logo = readDocs(copy);
     expect(logo).toContain(`<path fill="${fill}" d="${d}"/>`);
-    expect(logo).toContain(`<g fill="${fill}">${mark}</g>`);
+    // The page, in the theme's ink, with the aperture cut out of it.
+    expect(logo).toMatch(
+      new RegExp(
+        `<svg [^>]*color="${fill}"[^>]*><defs><mask id="logo-aperture"`,
+      ),
+    );
+    expect(logo).toContain('fill="currentColor" mask="url(#logo-aperture)"');
   });
   // style.css sets the logo's height (Mintlify's own is 28px); the word's size is that
-  // height over the box's, in the lockup's 1000-unit em. It was 35.4px before the
-  // mark made the box an em tall (2026-12-12), and the height keeps it there.
-  it("draws the logo so its word stays at 35.4px", () => {
+  // height over the box's, in the lockup's 1000-unit em: 19px, as demoman.io's header
+  // sets it (the author, 2026-12-24; 35.4px until then, beside 14px text).
+  it("draws the logo so its word is the site header's 19px", () => {
     const height = Number(
       /img\.nav-logo\s*\{[^}]*height:\s*([\d.]+)px/.exec(
         readDocs("style.css"),
@@ -339,7 +339,7 @@ describe("brand copies", () => {
     );
     expect(height, "premise: style.css sizes img.nav-logo").toBeGreaterThan(0);
     expect(box, "premise: the logo's viewBox was read").toBeGreaterThan(0);
-    expect(Math.abs((height * 1000) / box - 35.44)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs((height * 1000) / box - 19)).toBeLessThanOrEqual(0.05);
   });
   it("docs.json points at those copies", () => {
     expect(docsJson().logo).toMatchObject({
