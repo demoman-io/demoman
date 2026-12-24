@@ -10,7 +10,7 @@ somewhere none of them owns.
 | `logomark.svg` | the mark: the pixel play, a play button whose left side breaks into square pixels that shrink and fade with distance, its tip rounded (the author's own drawing, 2026-12-12; the mascot folded into a square from 2026-11-22, two slashes and a slanted D from 2026-11-14), filled `currentColor`, centred on a square. Copied into the Studio (below) |
 | `icon.svg` | the same mark, asking for 32px where nothing sizes it. Copied into the Studio (below) |
 | `banner_light.svg`, `banner_dark.svg` | the README's header: the mascot alone, centred on a wide banner, dark for GitHub's light theme and light for its dark one (the folded mark until 2026-12-02) |
-| `logo.svg` | the app tile: the white mark on the near-black `#0a0a0a`, with a hairline ring. demoman.io's app icon at 512 (its tab icon is the mark on a 16-pixel grid, below) |
+| `logo.svg` | the app tile: the white mark on the near-black `#0a0a0a`, with a hairline ring. demoman.io's app icon at 512 (its tab icon is the aperture, below) |
 | `lockup_light.svg`, `lockup_dark.svg` | the lockup (below) centred on a 4:1 banner, for a place that wants the name beside the mark. Copied into the Studio (below) |
 | `wordmark.svg` | "Demoman" in Outfit 500 as outlines, filled `currentColor`: demoman.io's header wordmark, for places that cannot load the font. Written by the author's `internal/tools/make-wordmark.py`, which reads the site's copy of Outfit. Set into the lockups |
 | `mascot.svg` | the mascot: the standing figure (a play-button head, a square body, two legs), filled `currentColor`, on a square. The mark until 2026-11-14, and folded, the mark again since 2026-11-22; demoman.io's header unfolds the one into the other |
@@ -74,12 +74,10 @@ of the word.) The footer shows the standing figure, the mascot, kept as a
 character. The site copies no lockup or mark file.
 
 Its icons are drawn by `internal/site/scripts/icons.mjs`. The tab icon
-(`favicon.ico`, 16, 32 and 48) is the mark redrawn on a 16-pixel grid, one
-of its pixels per screen pixel at 16, the triangle snapped to whole pixels
-and only its five nearest loose pixels kept, in the drawing's orange
-`#E8553D`, with no tile. The touch and PWA icons are the white mark on the
+(`favicon.ico`, 16, 32 and 48) is the header's aperture in black and white
+(the author, 2026-12-14; the Studio's since 2026-12-23). The touch and PWA icons are the white mark on the
 near-black `#0a0a0a`, on a rounded tile with a hairline ring. demoman.io/docs takes the
-tile, not the orange tab icon (the author, 2026-12-12): its favicon is a byte
+tile, not the tab icon (the author, 2026-12-12): its favicon is a byte
 copy of the site's `icon-512.png` (the script makes it), held by
 `internal/site/test/product-docs.test.mjs`. The
 social card (`og.png`) carries the lockup on its left, and the headline over
