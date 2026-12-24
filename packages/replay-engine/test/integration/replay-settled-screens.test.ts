@@ -281,6 +281,25 @@ async function record(
           document.adoptedStyleSheets.length > 0,
       );
       const live = await rectsOf(page);
+      // An empty rect has no pixels to read: say what the page and the walk
+      // held, not getImageData's "source height is 0".
+      const empty = Object.keys(live).filter(
+        (k) =>
+          Math.round(live[k]?.width ?? 0) === 0 ||
+          Math.round(live[k]?.height ?? 0) === 0,
+      );
+      if (empty.length > 0)
+        throw new Error(
+          `nothing on the page to read for ${empty.join(", ")}: ${JSON.stringify(
+            {
+              reason: result.reason,
+              screens,
+              degradations: result.bundle?.degradations,
+              text: await page.evaluate(() => document.body.innerText),
+              focus: focusAtHold,
+            },
+          )}`,
+        );
       const decoder = await page.context().newPage();
       const decoded: { width: number; height: number }[] = [];
       const luma: Record<string, number[]>[] = [];
