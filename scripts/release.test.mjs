@@ -9,7 +9,6 @@ import { bump, newestSiteEntry, preflight, publishLine, releaseSteps, shippedEnt
 // cloned, the real homepage is read too, below.
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const current = JSON.parse(read("apps/cli/package.json")).version;
-const at = (v) => new RegExp(`v${v.replace(/\./g, "\\.")}<`, "g");
 const texts = {
   pkg: read("apps/cli/package.json"),
   registry: read("apps/cli/server.json"),
@@ -23,6 +22,7 @@ const texts = {
   <h2>A release</h2>
   <p>What changed.</p>
 </article>`,
+  home: `<h1>Home</h1><a class="v-badge" href="/changelog">${current} · A release <span></span></a>`,
 };
 
 test("bump sets the version in every file that carries it", () => {
@@ -40,15 +40,12 @@ test("bump sets the version in every file that carries it", () => {
 });
 
 // The docs test fails on a pinned entry that changed; pnpm release takes each pin.
-// The homepage names no version since 2026-12-08 (the hero's class line left with the parts'
-// labels), so a release sets none there: one that came back would go stale unseen. Read wherever
-// internal/ is cloned; CI has no internal/, and the skip says so rather than passing.
+// The badge is read off the real page wherever internal/ is cloned; CI has no internal/, and the
+// skip says so rather than passing.
 const sitePage = new URL("../internal/site/public/index.html", import.meta.url);
-test("the real homepage names no version for a release to leave behind", { skip: !existsSync(sitePage) && "internal/ is not cloned here" }, () => {
-  const page = readFileSync(sitePage, "utf8");
-  assert.match(page, /<h1>/, "premise: this is the homepage");
-  assert.doesNotMatch(page, at(current), `the homepage names v${current}, which no release sets`);
-  assert.doesNotMatch(page, /class="class-line/, "the hero's class line is back, and no release sets it");
+test("the real homepage's badge is one a release checks", { skip: !existsSync(sitePage) && "internal/ is not cloned here" }, () => {
+  const missing = preflight("9.9.9", { ...texts, home: readFileSync(sitePage, "utf8") });
+  assert.match(missing.at(-1), /index\.html's badge names \d+\.\d+\.\d+(-rc\.\d+)?, not 9\.9\.9$/);
 });
 
 test("a release pins the entry before it, and never retakes or drops a pin", () => {
@@ -76,12 +73,13 @@ test("bump names the file whose version line is gone", () => {
   assert.throws(() => bump("9.9.9", { ...texts, version: "export const V = 1;" }), /apps\/cli\/src\/version\.ts/);
 });
 
-test("preflight asks for both changelog entries", () => {
+test("preflight asks for both changelog entries and the homepage's badge", () => {
   assert.deepEqual(preflight(current, texts), [], "the tree's own release passes");
   const missing = preflight("9.9.9", texts);
-  assert.equal(missing.length, 2);
+  assert.equal(missing.length, 3);
   assert.match(missing[0], /changelog\.mdx has no <Update label="9\.9\.9">/);
   assert.match(missing[1], /changelog\.html's newest changelog entry is data-version="[^"]+", not "9\.9\.9"/);
+  assert.match(missing[2], /index\.html's badge names [^,]+, not 9\.9\.9$/);
 });
 
 test("strays are paths outside what the package ships", () => {

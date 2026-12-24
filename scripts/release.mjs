@@ -2,11 +2,11 @@
 // author's (internal/RELEASING.md).
 //   pnpm release <version>        e.g. 0.7.2 or 0.8.0-rc.1
 // Write both changelog entries for <version> first: the docs'
-// resources/changelog.mdx and the newest entry on the site's /changelog page
-// (the site lives in internal/, the author's private repo cloned here). Then this sets
+// resources/changelog.mdx and the newest entry on the site's /changelog page,
+// with the homepage's badge and release list beside it (the site lives in internal/, the author's private repo cloned here). Then this sets
 // the version everywhere, pins every earlier changelog entry as it shipped
 // (apps/cli/test/changelog-shipped.json), commits "release: demoman <version>" here and the
-// site's changelog in internal/, runs the gate one suite at a time, and prints
+// site's pages in internal/, runs the gate one suite at a time, and prints
 // the author's commands in order.
 // Running it again after a fix is safe: an unchanged bump commits nothing.
 // Last line: `release: <version> ready to publish` or `release: … stopped at …`.
@@ -24,10 +24,11 @@ const FILES = {
   changelog: "apps/docs/resources/changelog.mdx",
   shipped: "apps/cli/test/changelog-shipped.json",
   log: "internal/site/public/changelog.html",
+  home: "internal/site/public/index.html",
 };
-// The site's file, which commits in internal/ rather than here. (The homepage names no version
-// since 2026-12-08: the hero's class line left with the parts' labels.)
-const SITE = new Set(["log"]);
+// The site's files, which commit in internal/ rather than here. The homepage names the newest
+// release in its badge and its last three in its list, written by hand with the entry.
+const SITE = new Set(["log", "home"]);
 // What `npm publish` may ship (internal/RELEASING.md step 5).
 const SHIPPED = /^(dist\/|LICENSE$|THIRD_PARTY_NOTICES$|README\.md$|package\.json$)/;
 
@@ -54,6 +55,9 @@ export function preflight(version, texts) {
   const entry = newestSiteEntry(texts.log);
   if (entry?.version !== version)
     missing.push(`${FILES.log}'s newest changelog entry is ${entry ? `data-version="${entry.version}"` : "missing"}, not "${version}"`);
+  const badge = texts.home.match(/<a class="v-badge" href="\/changelog">(\S+) ·/)?.[1];
+  if (badge !== version)
+    missing.push(`${FILES.home}'s badge names ${badge ?? "no version"}, not ${version}`);
   return missing;
 }
 
