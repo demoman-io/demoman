@@ -238,6 +238,10 @@ export interface RunReport {
     /** The time zone and locale the page had, and whose they were. Absent
      *  when the run stopped before its stage was prepared. */
     region?: RunRegion;
+    /** Why the run was recorded a second time: Chrome stopped answering
+     *  while the first page loaded, before any step. Absent on every other
+     *  run. */
+    restarted?: string;
   };
   /** Never derived from `steps` — see `buildRunReport`'s docblock, rule 1. */
   outcome: "complete" | "stopped" | "refused";
@@ -1510,9 +1514,9 @@ export function verdictLine(report: RunReport): string {
       unstored.every((w) => w.what === "session") &&
       framesClause(report) === "" &&
       ownClockClause(report) === "";
-    return `${take}: ${said}. ${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, intact)}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
+    return `${take}: ${said}. ${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, intact)}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${restartedClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
   }
-  return `${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, framesClause(report) === "" && ownClockClause(report) === "")}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
+  return `${runVerdictLine(report)}${framesClause(report)}${ownClockClause(report)}${screensClause(report, framesClause(report) === "" && ownClockClause(report) === "")}${dialogsClause(report)}${tabsClause(report)}${recordingClause(report)}${restartedClause(report)}${lookClause(report)}${otherRepoClause(report)}`;
 }
 
 /**
@@ -1673,6 +1677,13 @@ function recordingClause(report: RunReport): string {
   }
   if (r.clock !== "real" || r.frameRateNotApplied === undefined) return "";
   return " Recorded in real time: the repo's 60 fps applies only on a held clock.";
+}
+
+/** The first attempt's browser stopped answering in the opening. */
+function restartedClause(report: RunReport): string {
+  return report.run.restarted === undefined
+    ? ""
+    : " Chrome stopped answering while the first page loaded, so this was recorded again in a new browser.";
 }
 
 /** The run joined a flow from a checkout of another repo. */

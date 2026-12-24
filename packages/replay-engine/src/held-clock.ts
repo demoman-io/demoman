@@ -110,6 +110,12 @@ class Retake extends Error {
   }
 }
 
+/** Why the clock gave up on a page (`HeldClock.failed`) whose read went
+ *  unanswered in the opening, before the recording's time began and so
+ *  before any step, though no script held it: the one stop a caller can
+ *  record again after without repeating an action (`restartable`). */
+export class OpeningStall extends Error {}
+
 /** The screenshot read, as the sentence names it: `shoot` stands its late
  *  answer in for a hung retake, and no other read's. */
 const SCREENSHOT = "its screenshot";
@@ -1592,6 +1598,12 @@ export function createHeldClock(deps: {
   /** Takes secrets out of an address the clock says (the network watch's
    *  `scrubUrl`). Default: kept. */
   scrubUrl?: (url: string) => string;
+  /** The caller records again in a new browser after an `OpeningStall`, so
+   *  an opening's unanswered read gives up at once. Default: the frame is
+   *  taken again first, which rescued none of 19 such hangs on GitHub's
+   *  Linux machines and took 45 s more each; a new browser recorded all 19
+   *  (2026-12-23). */
+  restartable?: boolean;
 }): HeldClock {
   const { cdp, network, realNow } = deps;
   const frameMs = deps.frameMs ?? HELD_FRAME_MS;
@@ -2092,7 +2104,9 @@ export function createHeldClock(deps: {
             // Answered while the page was asked again: the run goes on, and
             // its held time never moved, so the picture is the same.
             if (over) return;
-            if (retake && answers)
+            const restart =
+              deps.restartable === true && takeFrom === null && answers;
+            if (retake && answers && !restart)
               return reject(
                 new Retake(
                   error.message,
@@ -2105,7 +2119,7 @@ export function createHeldClock(deps: {
             // a script, or is gone, and is not stood in for.
             if (answers && spare?.() === true)
               return reject(new Spared(error.message));
-            fatal ??= error;
+            fatal ??= restart ? new OpeningStall(error.message) : error;
             void deps.abandon?.().catch(() => undefined); // its calls answer, closed
             reject(fatal);
           });

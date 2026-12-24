@@ -12,6 +12,7 @@ import {
   type HeldFrame,
   heldFramesScript,
   type NetworkWatch,
+  OpeningStall,
   PIN_ANIMATIONS,
   pinAnimationsScript,
   VIDEO_SEEK_WAIT_MS,
@@ -65,6 +66,8 @@ function setup(
     frameMs?: number;
     /** Logs each grant as `advance <to>`, rounded. */
     grants?: boolean;
+    /** Whether the caller records again after a hang in the opening. */
+    restartable?: boolean;
     /** What `__demomanVideosLanded` answers, given the held time and the
      *  real time; the video hold's calls log `seek <to>` (rounded),
      *  `landed` and `release <keys>`. */
@@ -141,6 +144,8 @@ function setup(
     realNow: () => real,
     scrubUrl: o.scrubUrl,
     ...(o.frameMs === undefined ? {} : { frameMs: o.frameMs }),
+    ...(o.restartable === undefined ? {} : { restartable: o.restartable }),
+    abandon: async () => void log.push("abandon"),
     capture: async () => {
       log.push("capture");
       if (o.shot) return o.shot();
@@ -1598,6 +1603,60 @@ describe("createHeldClock", () => {
             }),
     };
   };
+
+  // 19 of 19 recordings that hung here completed in a new browser, and no
+  // retake ever answered (GitHub's Linux machines, 2026-12-23). Red if the
+  // opening's hang waits for a retake first, or reads as any other stop.
+  it("gives up an opening at its first unanswered read when the caller records again", async () => {
+    vi.useFakeTimers();
+    const { clock, frames, budgets, log } = setup({
+      ...hangsOnce(1),
+      restartable: true,
+    });
+    await clock.hold(START);
+    const said = expect(clock.sleep(100)).rejects.toThrow(
+      /during the opening, 33 ms into its load: its screenshot went unanswered, though the page answered a second read/,
+    );
+    await vi.advanceTimersByTimeAsync(GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS);
+    await said;
+    expect(clock.failed()).toBeInstanceOf(OpeningStall);
+    expect(log).toContain("abandon");
+    expect(budgets()).toHaveLength(1);
+    expect(clock.retaken()).toEqual([]);
+    expect(frames).toHaveLength(0);
+  });
+
+  // Steps may have run by then, and a second recording would repeat them.
+  it("never gives up as an opening once the recording has started", async () => {
+    vi.useFakeTimers();
+    const { clock, frames } = setup({ ...hangsOnce(1), restartable: true });
+    await clock.hold(START);
+    clock.startTake();
+    const slept = clock.sleep(100);
+    await vi.advanceTimersByTimeAsync(GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS);
+    await slept;
+    expect(clock.failed()).toBeNull();
+    // Premise: the read did hang, and its retake was filed.
+    expect(clock.retaken()).toHaveLength(1);
+    expect(frames.length).toBeGreaterThan(0);
+  });
+
+  // A loop hangs a second recording just the same.
+  it("does not call an opening stalled when a script holds the page", async () => {
+    vi.useFakeTimers();
+    const { clock } = setup({
+      pin: () => new Promise(() => undefined) as never,
+      restartable: true,
+    });
+    await clock.hold(START);
+    const said = expect(clock.sleep(100)).rejects.toThrow(
+      /a script on it is still running/,
+    );
+    await vi.advanceTimersByTimeAsync(GRANT_EXPIRY_TIMEOUT_MS + SECOND_READ_MS);
+    await said;
+    expect(clock.failed()).not.toBeNull();
+    expect(clock.failed()).not.toBeInstanceOf(OpeningStall);
+  });
 
   // A retake on a sleep's last frame ran the clock a
   // frame past the sleep, and every later step a frame late. Red if the

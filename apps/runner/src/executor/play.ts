@@ -132,6 +132,8 @@ export type Prepared =
 export async function prepareStage(
   script: DemoScript,
   deps: PlayDeps,
+  /** Whether the caller records again after an `OpeningStall`. */
+  restartable = false,
 ): Promise<Prepared> {
   const { log } = deps;
   const verdict = heldClockAsked()
@@ -317,6 +319,7 @@ export async function prepareStage(
         recordedAt ?? 1,
         frameMs,
         () => launched.page.close({ runBeforeUnload: false }),
+        restartable,
       );
     } catch (error) {
       return {
@@ -367,6 +370,7 @@ async function holdClock(
   scale: number,
   frameMs: number,
   abandon: () => Promise<void>,
+  restartable: boolean,
 ): Promise<{ clock: HeldClock; network: NetworkWatch }> {
   // The watch stamps requests on the page's clock: before the
   // hold, a request opens at its start, 0.
@@ -382,6 +386,7 @@ async function holdClock(
     scale,
     frameMs,
     abandon,
+    restartable,
     scrubUrl,
     realNow: Date.now,
     capture: async () => {

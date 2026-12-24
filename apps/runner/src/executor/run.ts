@@ -5,6 +5,7 @@ import {
   authoredTotal,
   CAPTURE_SPAN_MIN_FRAMES,
   type HeldClock,
+  OpeningStall,
   type ReplayProgress,
   type ReplayStopReason,
 } from "@demoman/replay-engine";
@@ -298,10 +299,16 @@ export async function recordEncodeLosses(
   });
 }
 
+/** How long a stalled page gets to close before the run is recorded again. */
+const STALLED_PAGE_CLOSE_MS = 5_000;
+
 export async function runScript(
   script: DemoScript,
   deps: RunDeps,
   onProgress: (progress: ReplayProgress) => void,
+  /** Why the attempt before this one was dropped (`OpeningStall`); set by
+   *  this function alone, which records again once. */
+  restarted?: string,
 ): Promise<RunReport> {
   const { library, log } = deps;
   const times = stageTimes();
@@ -318,6 +325,7 @@ export async function runScript(
         : { versionRaisedFrom: deps.versionRaisedFrom }),
       steps: script.steps.length,
     },
+    ...(restarted === undefined ? {} : { restarted }),
   };
 
   // The executor's door refused an unknown `look.kit` before this was called,
@@ -408,7 +416,7 @@ export async function runScript(
   // unattended (v8 §491) stays with the runner's `replay` command, a CI
   // robot nobody asked in the moment.
 
-  const prepared = await prepareStage(script, deps);
+  const prepared = await prepareStage(script, deps, restarted === undefined);
   if (!prepared.ok) return noTake(prepared.reason, prepared.detail);
   run.recording = prepared.recording;
   if (prepared.browser !== undefined) run.browser = prepared.browser;
@@ -540,6 +548,30 @@ export async function runScript(
       );
     });
     throw error;
+  }
+  // Chrome sometimes never answers a screenshot while the first page loads,
+  // and the same script records in a new browser. No step had run, so none
+  // is repeated. Before anything of this attempt is stored or written back.
+  const gaveUp = prepared.held?.clock.failed();
+  if (gaveUp instanceof OpeningStall) {
+    log(`${gaveUp.message}; recording again in a new browser`);
+    await library.removeTake(sceneId).catch((error: unknown) => {
+      log(
+        `the dropped attempt's frames could not be removed from ${library.takeDir(sceneId)} (${messageOf(error)})`,
+      );
+    });
+    // The clock is closing this page. Its close is what makes the session
+    // launch a new browser, so it is waited for.
+    await withinDeadline(
+      page.close(),
+      "closing the stalled page",
+      STALLED_PAGE_CLOSE_MS,
+    ).catch((error: unknown) => {
+      log(
+        `the stalled page would not close (${messageOf(error)}); recording again on a new page of the same browser`,
+      );
+    });
+    return runScript(script, deps, onProgress, gaveUp.message);
   }
   const { result, signedOutAfter, landingNote, datesOnScreen, foundWeaker } =
     filmed;
