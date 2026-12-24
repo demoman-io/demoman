@@ -189,22 +189,18 @@ describe("header and frame", () => {
         const current = g.current as NonNullable<typeof g.current>;
 
         expect(figure.display, said).not.toBe("none");
-        expect(Math.abs(figure.height - 19), said).toBeLessThanOrEqual(1);
+        expect(Math.abs(figure.height - 20), said).toBeLessThanOrEqual(1);
         expect(g.disc?.display, said).toBe("none");
         expect(g.word?.display, said).toBe("none");
-        // The mark is the pixel play (brand/logomark.svg, 294.8 by 240 in its
-        // units, from x 182): 84% across and halfway down is the triangle's
-        // middle (x 430); 94% across and 12.5% down (x 460, y 110) is the
-        // corner above its tip, clear of every pixel (about 3px from the
-        // triangle at 19px), so it shows the bar.
-        const [ink, gutter] = await pixelsAt(page, [
+        // The mark is the site header's aperture (brand/logomark.svg), a page
+        // of 18 by 22 units: its middle column 11% down (y 3.5) is solid page
+        // above the aperture, and (6, 16) is the middle of a blade cut out of
+        // it, ink-free for a pixel all round, so it shows the bar.
+        const [ink, blade] = await pixelsAt(page, [
+          [figure.left + figure.width * 0.4, figure.top + figure.height * 0.11],
           [
-            figure.left + figure.width * 0.841,
-            figure.top + figure.height * 0.5,
-          ],
-          [
-            figure.left + figure.width * 0.943,
-            figure.top + figure.height * 0.125,
+            figure.left + (figure.width * 6) / 18,
+            figure.top + (figure.height * 16) / 22,
           ],
         ]);
         expect(
@@ -212,8 +208,8 @@ describe("header and frame", () => {
           `${said}; the figure paints ${JSON.stringify(ink)}`,
         ).toBeLessThanOrEqual(8);
         expect(
-          distance(gutter as Rgb, [244, 244, 245]),
-          `${said}; the corner above the tip paints ${JSON.stringify(gutter)}, as ink`,
+          distance(blade as Rgb, [244, 244, 245]),
+          `${said}; the aperture's blade paints ${JSON.stringify(blade)}, as ink`,
         ).toBeGreaterThan(100);
         xs.push(figure.left);
 

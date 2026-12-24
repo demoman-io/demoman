@@ -133,12 +133,12 @@
   gap: 28px;
 }
 /* The bare mark in place of the disc and the wordmark, as tall as the
-   site header's (the author, 2026-11-14): the pixel play, an em of the
-   header's 19px wordmark since 2026-12-12. Its span is `hidden` in the
-   markup, so the extension never shows it. */
+   site header's (the author, 2026-11-14): its aperture, 20px of ink,
+   since 2026-12-24. Its span is `hidden` in the markup, so the
+   extension never shows it. */
 [data-studio] .logomark {
   align-items: center;
-  height: 19px;
+  height: 20px;
   color: var(--ink);
 }
 [data-studio] .logomark .disc,
@@ -147,7 +147,7 @@
 }
 [data-studio] .logomark .figure {
   display: flex;
-  height: 19px;
+  height: 20px;
 }
 /* The site's nav: words in ink-2, the current page in ink, no pill. */
 [data-studio] .tabs {
@@ -1420,8 +1420,7 @@ input:is([type="text"], [type="search"], [type="number"], :not([type])):not(
    biome's noDescendingSpecificity holds them in ascending order. */
 [data-studio] .logomark .figure svg {
   width: auto;
-  height: 19px;
-  fill: currentColor;
+  height: 20px;
 }
 
 /* The library's bulk selection (spec 2026-10-30 flows-and-bulk-delete
