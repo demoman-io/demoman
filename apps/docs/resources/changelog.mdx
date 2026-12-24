@@ -3,6 +3,14 @@ title: "Changelog"
 description: "What changed in each release."
 ---
 
+<Update label="0.9.12" description="Closer zooms, and one size on every computer">
+  - New flows record at 1280x720 and 3x on every computer, so click zooms go closer. Recorded flows keep their size.
+  - A `select` step picks from a native dropdown, and a new tab plays in the same video. Saved flows that click one now stop with `useSelect`.
+  - The camera holds, pans or pulls back by where the next target is. Exports can use reduced motion, where it cuts instead.
+  - A click no longer lands on what covers its target; if the cover stays, the run stops with `targetCovered`.
+  - Fixes: waiting loops no longer stop a run, a first page Chrome stalls on is recorded again, runs end up to 6 seconds sooner, `sessionStorage` drafts no longer carry over, and the Studio stays editable during outside changes.
+</Update>
+
 <Update label="0.9.11" description="Resets that say what they reset">
   - A reset can end with a `demoman-reset:` line saying what it reset, or why it refused; a refusal fails that flow, and each refresh notes what was reset. Resets without the line still run, and say so. See Safe resets in the `app.json` reference.
   - A page's own video plays on the held clock, so one script records the same video; the run report names any it cannot hold.
