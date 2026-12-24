@@ -35,7 +35,7 @@ const SHIPPED = /^(dist\/|LICENSE$|THIRD_PARTY_NOTICES$|README\.md$|package\.jso
 export const isVersion = (v) => /^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(v ?? "");
 /** The site's newest changelog entry, as look.test.mjs reads it (its <time> carries a class first). */
 export function newestSiteEntry(html) {
-  const m = html.match(/<article class="entry" data-version="([^"]+)"[^>]*>[\s\S]*?<time[^>]* datetime="([^"]+)">/);
+  const m = html.match(/<article class="entry"[^>]* data-version="([^"]+)"[^>]*>[\s\S]*?<time[^>]* datetime="([^"]+)">/);
   return m && { version: m[1], datetime: m[2] };
 }
 

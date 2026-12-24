@@ -16,7 +16,7 @@ const texts = {
   license: read("apps/docs/resources/license.mdx"),
   changelog: read("apps/docs/resources/changelog.mdx"),
   shipped: read("apps/cli/test/changelog-shipped.json"),
-  log: `<article class="entry" data-version="${current}">
+  log: `<article class="entry" id="v${current}" data-version="${current}">
   <p class="v label">${current}</p>
   <time class="label" datetime="2026-11-07">Nov 7, 2026</time>
   <h2>A release</h2>
@@ -40,11 +40,13 @@ test("bump sets the version in every file that carries it", () => {
 });
 
 // The docs test fails on a pinned entry that changed; pnpm release takes each pin.
-// The badge is read off the real page wherever internal/ is cloned; CI has no internal/, and the
+// Both are read off the real pages wherever internal/ is cloned; CI has no internal/, and the
 // skip says so rather than passing.
-const sitePage = new URL("../internal/site/public/index.html", import.meta.url);
-test("the real homepage's badge is one a release checks", { skip: !existsSync(sitePage) && "internal/ is not cloned here" }, () => {
-  const missing = preflight("9.9.9", { ...texts, home: readFileSync(sitePage, "utf8") });
+const site = new URL("../internal/site/public/", import.meta.url);
+test("the real site's changelog and badge are ones a release can read", { skip: !existsSync(site) && "internal/ is not cloned here" }, () => {
+  const page = (name) => readFileSync(new URL(name, site), "utf8");
+  const missing = preflight("9.9.9", { ...texts, log: page("changelog.html"), home: page("index.html") });
+  assert.match(missing.at(-2), /newest changelog entry is data-version="\d+\.\d+\.\d+(-rc\.\d+)?", not "9\.9\.9"/);
   assert.match(missing.at(-1), /index\.html's badge names \d+\.\d+\.\d+(-rc\.\d+)?, not 9\.9\.9$/);
 });
 
