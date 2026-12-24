@@ -46,7 +46,7 @@ across the workspace for an asset:
 | Copy | Why it exists |
 | --- | --- |
 | `apps/studio/pages/public/images/logomark.svg`, `icon.svg`, `lockup_light.svg`, `lockup_dark.svg` | served inside the Studio's pages. The page bars still name them, but the Studio draws its own inline mark and hides them (`studio.css`, `.logomark`) |
-| `apps/docs/logo/light.svg`, `logo/dark.svg` | the docs site's logos at demoman.io/docs: demoman.io's header lockup, filled `#0a0a0a` for light mode and `#f4f4f5` for dark. `icons.mjs` writes them; the docs draw them 38.3px tall (`apps/docs/style.css`, `img.nav-logo`), which sets the word at the 35.4px it had before 2026-12-12 |
+| `apps/docs/logo/light.svg`, `logo/dark.svg` | the docs site's logos at demoman.io/docs: demoman.io's header lockup, the aperture mark (since 2026-12-24) beside `wordmark.svg`, in `#0a0a0a` for light mode and `#f4f4f5` for dark. `icons.mjs` draws them from the header itself; the docs draw them 21.5px tall (`apps/docs/style.css`, `img.nav-logo`), which sets the word at the header's 19px |
 
 Copies drift. Two tests hold them to this directory, each on the side that
 owns the copy, so each one keeps working after a split:
@@ -77,8 +77,8 @@ Its icons are drawn by `internal/site/scripts/icons.mjs`. The tab icon
 (`favicon.ico`, 16, 32 and 48) is the header's aperture in black and white
 (the author, 2026-12-14; the Studio's since 2026-12-23). The touch and PWA icons are the white mark on the
 near-black `#0a0a0a`, on a rounded tile with a hairline ring. demoman.io/docs takes the
-tile, not the tab icon (the author, 2026-12-12): its favicon is a byte
-copy of the site's `icon-512.png` (the script makes it), held by
+tab icon too (the tile until 2026-12-24): its favicon is the same drawing at 512
+(the script makes it), held by
 `internal/site/test/product-docs.test.mjs`. The
 social card (`og.png`) carries the lockup on its left, and the headline over
 the agent's terminal and the video it made on its right.
