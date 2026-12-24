@@ -126,8 +126,9 @@ describe.concurrent("a first page Chrome stops answering for", () => {
     expect(r.contexts[1]).not.toBe(r.contexts[0]);
     expect(r.loadedInto).toEqual(r.contexts);
     expect(r.takes).toHaveLength(1);
+    // How far into the load is the machine's: 133 ms here, 200 and 400 on CI's Macs.
     expect(r.report.run.restarted).toMatch(
-      /during the opening, 133 ms into its load: its screenshot went unanswered/,
+      /during the opening, \d+ ms into its load: its screenshot went unanswered/,
     );
     expect(verdictLine(r.report)).toContain(
       "Chrome stopped answering while the first page loaded, so this was recorded again in a new browser.",
