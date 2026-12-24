@@ -1059,10 +1059,8 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       }
       // No page of an earlier call may run while this one's sessions load.
       await session.retire();
-      let loaded = await sessions.load(
-        browser.launched.context,
-        choiceOf(choice),
-      );
+      let context = browser.launched.context;
+      let loaded = await sessions.load(context, choiceOf(choice));
       if (!loaded.ok) {
         const out = refusal(loaded.reason, loaded.detail);
         return out;
@@ -1078,11 +1076,12 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
           signedIn = { account: chosen.account.name, steps: r.steps, ms: r.ms };
         }
         sessions.forget();
+        // The run may have launched a new browser since the call began.
+        const now = await session.ensure();
+        if (!now.ok) return refusal(now.reason, now.detail);
+        context = now.launched.context;
         await session.retire();
-        loaded = await sessions.load(
-          browser.launched.context,
-          choiceOf(choice),
-        );
+        loaded = await sessions.load(context, choiceOf(choice));
         return loaded.ok ? null : refusal(loaded.reason, loaded.detail);
       };
       if (chosen !== null && !hasSession(loaded.files, chosen)) {
@@ -1162,6 +1161,13 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
               ? { pinnedNow: args.pinnedNow }
               : {}),
             ...(args.readDates === true ? { readDates: true } : {}),
+            ...(typeof args.beforeRestart === "function"
+              ? {
+                  beforeRestart: args.beforeRestart as NonNullable<
+                    RunDeps["beforeRestart"]
+                  >,
+                }
+              : {}),
             ...(region === undefined ? {} : { region }),
             ...(flowSize === undefined ? {} : { flowSize }),
             ...(flowSizeUnread === undefined ? {} : { flowSizeUnread }),
@@ -1200,7 +1206,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
               : {}),
             filmedCode,
             sessions: loaded.files,
-            sessionsContext: browser.launched.context,
+            sessionsContext: context,
             loadSessions: (context) => sessions.load(context, choiceOf(choice)),
             sessionStore,
             signinCommand,

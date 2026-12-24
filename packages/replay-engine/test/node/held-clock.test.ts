@@ -1604,7 +1604,7 @@ describe("createHeldClock", () => {
     };
   };
 
-  // 19 of 19 recordings that hung here completed in a new browser, and no
+  // All 69 recordings that hung here completed in a new browser, and no
   // retake ever answered (GitHub's Linux machines, 2026-12-23). Red if the
   // opening's hang waits for a retake first, or reads as any other stop.
   it("gives up an opening at its first unanswered read when the caller records again", async () => {

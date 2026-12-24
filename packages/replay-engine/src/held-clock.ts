@@ -1601,8 +1601,8 @@ export function createHeldClock(deps: {
   /** The caller records again in a new browser after an `OpeningStall`, so
    *  an opening's unanswered read gives up at once. Default: the frame is
    *  taken again first, which rescued none of 19 such hangs on GitHub's
-   *  Linux machines and took 45 s more each; a new browser recorded all 19
-   *  (2026-12-23). */
+   *  Linux machines and took 45 s more each; a new browser recorded all 69
+   *  of two trials (2026-12-23). */
   restartable?: boolean;
 }): HeldClock {
   const { cdp, network, realNow } = deps;
