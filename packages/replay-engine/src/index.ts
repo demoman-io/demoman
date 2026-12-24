@@ -164,6 +164,7 @@ export {
   type HeldFrame,
   type HeldVideo,
   heldFramesScript,
+  OpeningStall,
   PIN_ANIMATIONS,
   pinAnimationsScript,
   VIDEO_SEEK_WAIT_MS,

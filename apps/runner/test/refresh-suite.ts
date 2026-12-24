@@ -418,6 +418,8 @@ const lines: string[] = [];
 let inject:
   | ((answer: Record<string, unknown>) => Record<string, unknown>)
   | null = null;
+/** Hears a run's arguments before it starts. */
+let beforeRun: ((args: Record<string, unknown>) => Promise<void>) | null = null;
 /** Rewrites a saved export's answer before refresh reads it. */
 let injectExport:
   | ((answer: Record<string, unknown>) => Record<string, unknown>)
@@ -555,6 +557,7 @@ const deps = (): RefreshDeps => ({
     return {
       ...e,
       request: async (op, args, p) => {
+        if (op === "run") await beforeRun?.(args);
         const answer = await e.request(op, args, p);
         if (op === "run" && answer.ok) {
           // The scale its motion was really filmed at: the screencast's
@@ -1828,6 +1831,42 @@ export const replaceChain = () => {
       const ok = r.videos.filter((v) => v.outcome !== "failed");
       expect(ok).toHaveLength(1);
       expect(ok[0]?.notes.join(" ")).toContain("reset: tenant Acme Demo (dev)");
+    },
+    ONE_MS,
+  );
+
+  it(
+    "hands a run the reset for a second load of its first page, and says that one",
+    async () => {
+      html = ORIGINAL;
+      let resets = 0;
+      const answers: unknown[] = [];
+      beforeRun = async (args) => {
+        answers.push(await (args.beforeRestart as () => Promise<unknown>)());
+      };
+      let r: RefreshResult;
+      try {
+        r = await leavingRepo(() =>
+          refreshKept(
+            { repoRoot: repo, library: "throwaway", only: [A] },
+            {
+              ...deps(),
+              beforeFlow: async () => ({
+                ok: true,
+                note: `reset: number ${++resets}`,
+              }),
+            },
+          ),
+        );
+      } finally {
+        beforeRun = null;
+      }
+      // Red when the run cannot reset, or the note says the first reset's.
+      expect(answers).toEqual([{ ok: true, note: "reset: number 2" }]);
+      expect(resets).toBe(2);
+      const notes = byName(r, A).notes.join(" ");
+      expect(notes).toContain("reset: number 2");
+      expect(notes).not.toContain("reset: number 1");
     },
     ONE_MS,
   );

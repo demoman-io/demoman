@@ -6,7 +6,6 @@ import {
 } from "@demoman/replay-engine";
 import {
   chooseRunSize,
-  DEFAULT_RUN_SIZE,
   isHttpUrl,
   kitsForSnapshot,
   messageOf,
@@ -41,6 +40,10 @@ export async function snapshotOp(
       choice: SessionChoice | null,
     ) => Promise<SessionsLoaded>;
     signinCommand: string;
+    /** The size of the flow the call names (`flowSizeOf`), or why it could
+     *  not be read; both absent for a new flow. */
+    flowSize?: { width: number; height: number };
+    flowSizeUnread?: string;
   },
 ): Promise<Outcome> {
   const url = typeof args.url === "string" ? args.url : "";
@@ -79,12 +82,13 @@ export async function snapshotOp(
   if (!loaded.ok) return failure(loaded.reason, loaded.detail);
 
   // As a run chooses it (run.ts), so the targets listed are the layout the
-  // run films: a headless stand-in screen is not read as the author's.
+  // run films.
   const desktop = chooseRunSize({
     scriptViewport: undefined,
     device: undefined,
-    setting: DEFAULT_RUN_SIZE,
-    screen: await deps.session.screen(page),
+    flow: deps.flowSize,
+    flowUnread: deps.flowSizeUnread,
+    screen: deps.session.namedScreen(),
   });
   const occlusion = createNavigatingGuard({
     guard: createOcclusionGuard({ cdp, clock }),

@@ -205,10 +205,10 @@ describe("createLocalExecutor", () => {
     });
   });
 
-  // Before the first film, not after it: a headless server that cannot read
-  // the display records every take at its window's size, and the first call
-  // an agent makes is where it can tell the user how to fix that.
-  it("says, in status, the display headless films as, or why it cannot read one", async () => {
+  // Before the first film, not after it: a setting that does not read leaves
+  // new flows at the default size, and the first call an agent makes is where
+  // it can tell the user.
+  it("says, in status, the size a new flow records at, or why the setting does not read", async () => {
     const blind = createLocalExecutor({
       wallpapersDir: WALLPAPERS_DIR,
       home,
@@ -233,7 +233,7 @@ describe("createLocalExecutor", () => {
       expect(shown(a), JSON.stringify(a)).toEqual({
         unreadable: expect.stringContaining('DEMOMAN_DISPLAY is "nonsense"'),
       });
-      expect(JSON.stringify(shown(a))).toContain("--headed");
+      expect(JSON.stringify(shown(a))).toContain("records at 1280x720");
       expect(shown(b), JSON.stringify(b)).toEqual({
         width: 1710,
         height: 1107,

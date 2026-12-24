@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { fitH264Frame } from "@demoman/compositor";
+import { DEFAULT_RUN_SIZE } from "@demoman/run-core";
 import type { Display } from "./launch.js";
 import { noDisplay } from "./platform.js";
 
@@ -12,19 +14,11 @@ const JXA = `ObjC["import"]("AppKit");
 const s = $.NSScreen.screens.objectAtIndex(0);
 JSON.stringify({ width: s.frame.size.width, height: s.frame.size.height, scale: s.backingScaleFactor });`;
 
-/** Why headless records at its own window's size, and how to fix it: said
- *  in `status` before anything is recorded ("records") and on every size
- *  measured off the window ("recorded"), in the same words. The scale is not
- *  the screen's either way (`CAPTURE_SCALE`), so it is not said here. */
-export function displayUnreadSentence(
-  read: DisplayUnread,
-  tense: "records" | "recorded",
-): string {
-  const names = tense === "records" ? "names" : "named";
-  // --headed is refused where no window can open (`headlessFrom`).
-  const headed =
-    read.noWindow === true ? "" : ", or start Demoman with --headed";
-  return `Demoman could not read this computer's display (${read.failed}), so headless ${tense} at its own window size unless the script or its device ${names} one — set DEMOMAN_DISPLAY to <width>x<height>@<scale> (such as 1710x1107@2)${headed}`;
+/** Why pages see Chrome's stand-in screen, for the log. What is recorded does
+ *  not change: neither a run's size (`chooseRunSize`) nor its scale
+ *  (`CAPTURE_SCALE`) comes from this computer's display. */
+export function displayUnreadSentence(read: DisplayUnread): string {
+  return `Demoman could not read this computer's display (${read.failed}), so pages see the browser's own screen size; videos are not affected`;
 }
 
 /**
@@ -36,9 +30,32 @@ export function displayUnreadSentence(
 export const CAPTURE_SCALE = { desktop: 2, tablet: 2, phone: 3 } as const;
 
 /**
+ * The scale of a held desktop run whose page fits an H.264 frame at it
+ * (1280x816 is the tallest at that width). A held take's stills are its
+ * frames, and at 2x a 1280-wide page can be zoomed only 1.2x before it blurs,
+ * at 3x 1.8x (the author's choice, 2026-12-21). A larger page zooms further at
+ * 2x, and its 3x frames would be shrunk to fit; a real-time take's stills are
+ * 3x already. The flow keeps it if a later run records in real time, where
+ * the larger frames spend `CAPTURE_MOTION_BUDGET_BYTES` sooner (the run says
+ * when they do).
+ */
+export const HELD_DESKTOP_SCALE = 3;
+
+const fitsAtHeldScale = ({ width, height }: Size): boolean => {
+  const w = width * HELD_DESKTOP_SCALE;
+  const h = height * HELD_DESKTOP_SCALE;
+  // An odd side is only evened, not shrunk.
+  const fit = fitH264Frame(w, h);
+  return fit.width >= w - 1 && fit.height >= h - 1;
+};
+
+type Size = { width: number; height: number };
+
+/**
  * The one place a headless run's scale is decided: `DEMOMAN_DISPLAY`'s when
  * it is set and reads (how refresh passes a kept flow's scale, how a test
  * names a display, how someone opts out), else the flow's recorded scale,
+ * else `HELD_DESKTOP_SCALE` for a `held` desktop page (its size) that fits,
  * else `CAPTURE_SCALE` for the script's device. The take records what this
  * answers (`meta.capture.displayScale`), and the flow's next run reads it.
  */
@@ -46,20 +63,41 @@ export function captureScale(
   env: NodeJS.ProcessEnv,
   recorded?: number,
   device: keyof typeof CAPTURE_SCALE = "desktop",
+  held?: Size,
 ): number {
   const m = DISPLAY_SETTING.exec(env.DEMOMAN_DISPLAY?.trim() ?? "");
   const named = m === null ? 0 : Number(m[3]);
-  return named > 0 ? named : (recorded ?? CAPTURE_SCALE[device]);
+  if (named > 0) return named;
+  if (recorded !== undefined) return recorded;
+  return device === "desktop" && held !== undefined && fitsAtHeldScale(held)
+    ? HELD_DESKTOP_SCALE
+    : CAPTURE_SCALE[device];
 }
 
-/** The screen as headless records at it, for `status`: its size, at the
- *  scale headless records at (`captureScale`, no flow named), never the
- *  screen's, and so with no `scaleAssumed` advice about the screen's. */
-export function headlessDisplay(
-  read: Display,
+/** The size and scale headless records a new flow at, for `status`: the
+ *  screen `DEMOMAN_DISPLAY` names, else the default. */
+export function newFlowDisplay(
   env: NodeJS.ProcessEnv,
-): { width: number; height: number; scale: number } {
-  return { width: read.width, height: read.height, scale: captureScale(env) };
+  held: boolean,
+): { width: number; height: number; scale: number } | { unreadable: string } {
+  const named = namedDisplay(env);
+  if (named !== undefined && "failed" in named) {
+    const { width, height } = DEFAULT_RUN_SIZE;
+    return {
+      unreadable: `${named.failed}, so a new flow records at ${width}x${height}`,
+    };
+  }
+  const { width, height } = named ?? DEFAULT_RUN_SIZE;
+  return {
+    width,
+    height,
+    scale: captureScale(
+      env,
+      undefined,
+      "desktop",
+      held ? { width, height } : undefined,
+    ),
+  };
 }
 
 /** Why the display could not be read; `noWindow` where there is no display
@@ -291,6 +329,28 @@ async function readPowerShell(
  *  `1710x1107@2`. */
 const DISPLAY_SETTING = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)$/;
 
+/** The display `DEMOMAN_DISPLAY` names, `{ failed }` for a value that is not
+ *  one, undefined when it is unset. */
+export function namedDisplay(
+  env: NodeJS.ProcessEnv,
+): Display | DisplayUnread | undefined {
+  const setting = env.DEMOMAN_DISPLAY;
+  if (setting === undefined || setting === "") return undefined;
+  const m = DISPLAY_SETTING.exec(setting.trim());
+  const display =
+    m === null
+      ? null
+      : { width: Number(m[1]), height: Number(m[2]), scale: Number(m[3]) };
+  return display === null ||
+    display.width < 1 ||
+    display.height < 1 ||
+    display.scale <= 0
+    ? {
+        failed: `DEMOMAN_DISPLAY is "${setting}", not <width>x<height>@<scale> such as 1710x1107@2`,
+      }
+    : display;
+}
+
 /**
  * The display a visible window would open on, for a headless launch to stand
  * in for (`launch`'s `display`). `DEMOMAN_DISPLAY` names one outright: where
@@ -305,25 +365,8 @@ export function readDisplay(
   deps: { platform?: string; run?: RunCommand } = {},
 ): Promise<Display | DisplayUnread> {
   const platform = deps.platform ?? process.platform;
-  const setting = env.DEMOMAN_DISPLAY;
-  if (setting !== undefined && setting !== "") {
-    const m = DISPLAY_SETTING.exec(setting.trim());
-    const display =
-      m === null
-        ? null
-        : { width: Number(m[1]), height: Number(m[2]), scale: Number(m[3]) };
-    if (
-      display === null ||
-      display.width < 1 ||
-      display.height < 1 ||
-      display.scale <= 0
-    ) {
-      return Promise.resolve({
-        failed: `DEMOMAN_DISPLAY is "${setting}", not <width>x<height>@<scale> such as 1710x1107@2`,
-      });
-    }
-    return Promise.resolve(display);
-  }
+  const named = namedDisplay(env);
+  if (named !== undefined) return Promise.resolve(named);
   if (platform === "linux") {
     if (noDisplay(env)) {
       return Promise.resolve({

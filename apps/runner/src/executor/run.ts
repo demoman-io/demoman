@@ -5,6 +5,7 @@ import {
   authoredTotal,
   CAPTURE_SPAN_MIN_FRAMES,
   type HeldClock,
+  OpeningStall,
   type ReplayProgress,
   type ReplayStopReason,
 } from "@demoman/replay-engine";
@@ -114,10 +115,10 @@ export interface RunDeps {
   readDates?: boolean;
   /** The size the flow's latest video was recorded at, for a script that
    *  names no viewport or device (`flowSizeOf`); `chooseRunSize` reads it
-   *  before the screen. */
+   *  before the default. */
   flowSize?: { width: number; height: number };
   /** Why the flow's recorded size could not be read (`flowSizeOf`'s `why`):
-   *  the run asked the screen instead, and says so on `size.error`. */
+   *  the run was sized as a new flow's, and says so on `size.error`. */
   flowSizeUnread?: string;
   /** The scale the flow's latest video recorded motion at (`flowScaleOf`):
    *  a headless run already asked for it (`captureScale`); a visible window,
@@ -196,6 +197,9 @@ export interface RunDeps {
   ownKitWallpaper?: (
     branding: SceneBranding,
   ) => Promise<{ branding: SceneBranding; error: string | null }>;
+  /** Refresh's: resets the app's data, as before every recording of its
+   *  own, for a run that records again after an `OpeningStall`. */
+  beforeRestart?: () => Promise<{ ok: true } | { ok: false; detail: string }>;
   /** Tests only: the mux, so a test can make it throw. Defaults to
    *  `muxSpans`. */
   muxSpans?: typeof muxSpans;
@@ -298,10 +302,36 @@ export async function recordEncodeLosses(
   });
 }
 
+/** How long a stalled page gets to close before the run is recorded again. */
+const STALLED_PAGE_CLOSE_MS = 5_000;
+
+/** Readies a stalled run to be recorded again: its page closed, which is
+ *  what makes the session launch a new browser, and the app's data reset.
+ *  Null when it can be; else why not. */
+async function cannotRestart(
+  page: Page,
+  deps: Pick<RunDeps, "beforeRestart">,
+): Promise<string | null> {
+  try {
+    await withinDeadline(
+      page.close(),
+      "closing the stalled page",
+      STALLED_PAGE_CLOSE_MS,
+    );
+    const reset = await deps.beforeRestart?.();
+    return reset === undefined || reset.ok ? null : reset.detail;
+  } catch (error) {
+    return messageOf(error);
+  }
+}
+
 export async function runScript(
   script: DemoScript,
   deps: RunDeps,
   onProgress: (progress: ReplayProgress) => void,
+  /** Why the attempt before this one was dropped (`OpeningStall`); set by
+   *  this function alone, which records again once. */
+  restarted?: string,
 ): Promise<RunReport> {
   const { library, log } = deps;
   const times = stageTimes();
@@ -318,6 +348,7 @@ export async function runScript(
         : { versionRaisedFrom: deps.versionRaisedFrom }),
       steps: script.steps.length,
     },
+    ...(restarted === undefined ? {} : { restarted }),
   };
 
   // The executor's door refused an unknown `look.kit` before this was called,
@@ -408,7 +439,7 @@ export async function runScript(
   // unattended (v8 §491) stays with the runner's `replay` command, a CI
   // robot nobody asked in the moment.
 
-  const prepared = await prepareStage(script, deps);
+  const prepared = await prepareStage(script, deps, restarted === undefined);
   if (!prepared.ok) return noTake(prepared.reason, prepared.detail);
   run.recording = prepared.recording;
   if (prepared.browser !== undefined) run.browser = prepared.browser;
@@ -541,6 +572,57 @@ export async function runScript(
     });
     throw error;
   }
+  // A signed-in run's session goes back to its file; a signed-out one has
+  // nothing worth keeping. The bypass cookie leaves the browser either way.
+  const keepSession = async (
+    notStored: NonNullable<RunReport["notStored"]>,
+    signedOut: boolean,
+  ): Promise<void> => {
+    try {
+      await clearBypassCookies(launched.context, prepared.bypass);
+    } catch (error) {
+      notStored.push({
+        what: "session",
+        error: `the deployment protection bypass cookie could not be taken out of the browser (${messageOf(error)}), so the session was not written back`,
+      });
+      return;
+    }
+    if (signedOut) return;
+    await writeSessionBack(
+      page,
+      launched.context,
+      script.target,
+      { ...deps, sessions },
+      notStored,
+      log,
+      prepared.held?.clock,
+    );
+  };
+  // Chrome sometimes never answers a screenshot while the first page loads,
+  // and the same script records in a new browser. No step had run, so none
+  // is repeated. A run that cannot start clean stops as it would have.
+  const gaveUp = prepared.held?.clock.failed();
+  if (gaveUp instanceof OpeningStall) {
+    const refused = await cannotRestart(page, deps);
+    if (refused === null) {
+      log(`${gaveUp.message}; it is recorded again in a new browser`);
+      // The load may have rotated a token: the next browser signs in with
+      // what is on disk, and the old token may be good only once.
+      const lost: NonNullable<RunReport["notStored"]> = [];
+      await keepSession(lost, false);
+      for (const l of lost)
+        log(
+          `the dropped attempt's session was not written back (${l.error}), so the second attempt signs in with the saved one`,
+        );
+      await library.removeTake(sceneId).catch((error: unknown) => {
+        log(
+          `the dropped attempt's frames could not be removed from ${library.takeDir(sceneId)} (${messageOf(error)})`,
+        );
+      });
+      return runScript(script, deps, onProgress, gaveUp.message);
+    }
+    log(`the run was not recorded again: ${refused}`);
+  }
   const { result, signedOutAfter, landingNote, datesOnScreen, foundWeaker } =
     filmed;
   // Read before anything else touches the page: where the steps left it.
@@ -670,29 +752,7 @@ export async function runScript(
   // (`stopDetail`).
   const detail = stopDetail(script.target, filmed);
 
-  // A signed-in run's session goes back to its file; a signed-out one has
-  // nothing worth keeping.
-  let cleared = true;
-  try {
-    await clearBypassCookies(launched.context, prepared.bypass);
-  } catch (error) {
-    cleared = false;
-    notStored.push({
-      what: "session",
-      error: `the deployment protection bypass cookie could not be taken out of the browser (${messageOf(error)}), so the session was not written back`,
-    });
-  }
-  if (!signedOut && cleared) {
-    await writeSessionBack(
-      page,
-      launched.context,
-      script.target,
-      { ...deps, sessions },
-      notStored,
-      log,
-      prepared.held?.clock,
-    );
-  }
+  await keepSession(notStored, signedOut);
   // The page's last read is done: a held page is let go before the final
   // still, which renders in this browser. Said, not thrown: the take is whole.
   // One the clock gave up on is closed already.

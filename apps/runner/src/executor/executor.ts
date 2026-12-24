@@ -13,6 +13,7 @@ import {
 import { authoredTotal, type ReplayProgress } from "@demoman/replay-engine";
 import {
   checkScript,
+  DEFAULT_RUN_SIZE,
   isFlowId,
   isHttpUrl,
   lookForRun,
@@ -24,12 +25,7 @@ import {
 } from "@demoman/run-core";
 import type { SceneBranding } from "@demoman/scene-schema";
 import { chromium } from "playwright";
-import {
-  captureScale,
-  displayUnreadSentence,
-  headlessDisplay,
-  readDisplay,
-} from "../display.js";
+import { captureScale, newFlowDisplay, readDisplay } from "../display.js";
 import { installResolver } from "../page-agent.js";
 import { RUNNER_VERSION } from "../version.js";
 import { signInAccount } from "./account-signin.js";
@@ -57,6 +53,7 @@ import {
   resolveRecordingFrameRate,
 } from "./frame-rate.js";
 import { createGh, defaultGhRun } from "./gh.js";
+import { heldClockAsked } from "./held.js";
 import { rewriteKept } from "./keep.js";
 import {
   adoptKept,
@@ -479,31 +476,21 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       return { unreadable: messageOf(error) };
     }
   }
-  async function displayForStatus(): Promise<
-    { width: number; height: number; scale: number } | { unreadable: string }
-  > {
-    try {
-      const env = options.env ?? process.env;
-      const read = await readDisplay(env);
-      return "failed" in read
-        ? { unreadable: displayUnreadSentence(read, "records") }
-        : headlessDisplay(read, env);
-    } catch (error) {
-      return {
-        unreadable: displayUnreadSentence(
-          { failed: messageOf(error) },
-          "records",
-        ),
-      };
-    }
-  }
+  /** Whether a desktop run records on a held clock (`recordingOf`'s word on
+   *  the run itself): what its scale depends on. */
+  const recordsHeld = options.headless && heldClockAsked();
   const session = createBrowserSession({
     headless: options.headless,
     ...(options.standInDisplay === true
       ? {
           readDisplay: () => readDisplay(options.env ?? process.env),
           // A snapshot or probe with no browser up: no flow, no device.
-          defaultScale: captureScale(options.env ?? process.env),
+          defaultScale: captureScale(
+            options.env ?? process.env,
+            undefined,
+            "desktop",
+            recordsHeld ? DEFAULT_RUN_SIZE : undefined,
+          ),
         }
       : {}),
     ...(options.executablePath === undefined
@@ -995,6 +982,11 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         options.env ?? process.env,
         flowScale.scale,
         script.device,
+        // A flow whose recorded scale cannot be read is no new flow: its page
+        // may be any size, so it records at the constant.
+        recordsHeld && flowScale.why === undefined
+          ? (script.viewport ?? DEFAULT_RUN_SIZE)
+          : undefined,
       );
       if (flowScale.why !== undefined && into !== null) {
         log(
@@ -1067,10 +1059,8 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       }
       // No page of an earlier call may run while this one's sessions load.
       await session.retire();
-      let loaded = await sessions.load(
-        browser.launched.context,
-        choiceOf(choice),
-      );
+      let context = browser.launched.context;
+      let loaded = await sessions.load(context, choiceOf(choice));
       if (!loaded.ok) {
         const out = refusal(loaded.reason, loaded.detail);
         return out;
@@ -1086,11 +1076,12 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
           signedIn = { account: chosen.account.name, steps: r.steps, ms: r.ms };
         }
         sessions.forget();
+        // The run may have launched a new browser since the call began.
+        const now = await session.ensure();
+        if (!now.ok) return refusal(now.reason, now.detail);
+        context = now.launched.context;
         await session.retire();
-        loaded = await sessions.load(
-          browser.launched.context,
-          choiceOf(choice),
-        );
+        loaded = await sessions.load(context, choiceOf(choice));
         return loaded.ok ? null : refusal(loaded.reason, loaded.detail);
       };
       if (chosen !== null && !hasSession(loaded.files, chosen)) {
@@ -1107,9 +1098,9 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
       // Whatever the run did to the context's cookies, the next call starts
       // from the saved sessions again (final review 2).
       // A flow's later runs read the size its latest video was recorded at,
-      // unless the script names a viewport or device; a first run asks the
-      // screen. An unreadable record asks the screen too, and says so on the
-      // report's `size.error` (and in the log).
+      // unless the script names a viewport or device. An unreadable record
+      // is sized as a new flow's, and says so on the report's `size.error`
+      // (and in the log).
       let flowSize: { width: number; height: number } | undefined;
       let flowSizeUnread: string | undefined;
       if (
@@ -1122,7 +1113,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         flowSizeUnread = found.why;
         if (found.why !== undefined)
           log(
-            `flow "${into.name}": this run uses this screen's size instead: ${found.why}`,
+            `flow "${into.name}": this run is sized as a new flow's instead: ${found.why}`,
           );
       }
       // The time zone and locale this run pins, decided once here from the
@@ -1170,6 +1161,13 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
               ? { pinnedNow: args.pinnedNow }
               : {}),
             ...(args.readDates === true ? { readDates: true } : {}),
+            ...(typeof args.beforeRestart === "function"
+              ? {
+                  beforeRestart: args.beforeRestart as NonNullable<
+                    RunDeps["beforeRestart"]
+                  >,
+                }
+              : {}),
             ...(region === undefined ? {} : { region }),
             ...(flowSize === undefined ? {} : { flowSize }),
             ...(flowSizeUnread === undefined ? {} : { flowSizeUnread }),
@@ -1208,7 +1206,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
               : {}),
             filmedCode,
             sessions: loaded.files,
-            sessionsContext: browser.launched.context,
+            sessionsContext: context,
             loadSessions: (context) => sessions.load(context, choiceOf(choice)),
             sessionStore,
             signinCommand,
@@ -1392,8 +1390,42 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
     };
   }
 
-  const snapshotAs = (args: Record<string, unknown>) =>
-    pageCallAs(
+  /** The size a run of the flow `args.flow` names lays the page out at, for a
+   *  call that lists that run's targets; none for a new flow. */
+  async function sizeOfFlow(
+    args: Record<string, unknown>,
+  ): Promise<Pick<RunDeps, "flowSize" | "flowSizeUnread"> | { no: Outcome }> {
+    const id = args.flow;
+    if (id === undefined) return {};
+    const video =
+      typeof id === "string" && isVideoId(id) ? await videos.get(id) : null;
+    if (video !== null) {
+      const { size, why } = await flowSizeOf(videos, library, video);
+      return {
+        ...(size === undefined ? {} : { flowSize: size }),
+        ...(why === undefined ? {} : { flowSizeUnread: why }),
+      };
+    }
+    // A flow kept in the checkout that this library has not recorded yet.
+    if (typeof id === "string" && isFlowId(id)) {
+      const where = await projectFolder(args.project);
+      if ("kind" in where) return { no: failure(where.reason, where.detail) };
+      const repo = await readRepo(where.from);
+      const found = await findKept(repo.ok ? repo.repo.root : where.from, id);
+      if (found !== null && "kept" in found) {
+        const { viewport } = found.kept.script;
+        return viewport === undefined ? {} : { flowSize: viewport };
+      }
+    }
+    return {
+      no: failure("videoNotFound", `no flow has the id ${JSON.stringify(id)}`),
+    };
+  }
+
+  const snapshotAs = async (args: Record<string, unknown>) => {
+    const sized = await sizeOfFlow(args);
+    if ("no" in sized) return sized.no;
+    return pageCallAs(
       args,
       typeof args.url === "string" ? args.url : "",
       typeof args.account === "string" ? args.account : undefined,
@@ -1408,6 +1440,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
             log,
             loadSessions: (context) => sessions.load(context, choiceOf(choice)),
             signinCommand,
+            ...sized,
           });
         } finally {
           // As after a probe: what this page left does not reach the next call.
@@ -1415,6 +1448,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         }
       },
     );
+  };
 
   /** A probe as the account the call names, or else the one its script
    *  names, as a run of that script would play. Whatever its steps did to
@@ -1445,6 +1479,8 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
         },
       };
     }
+    const sized = await sizeOfFlow(args);
+    if ("no" in sized) return sized.no;
     return pageCallAs(args, script.target, named, async (choice, chosen) => {
       try {
         const browser = await session.ensure();
@@ -1465,6 +1501,7 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
           home,
           kits,
           recordingFrameRate,
+          ...sized,
         });
       } finally {
         sessions.forget();
@@ -1539,7 +1576,12 @@ export function createLocalExecutor(options: ExecutorOptions): LocalExecutor {
                 // why it cannot be read — before anything is recorded at
                 // its window's size.
                 ...(options.headless && options.standInDisplay === true
-                  ? { display: await displayForStatus() }
+                  ? {
+                      display: newFlowDisplay(
+                        options.env ?? process.env,
+                        recordsHeld,
+                      ),
+                    }
                   : {}),
                 pullRequests,
                 recordingFrameRate,

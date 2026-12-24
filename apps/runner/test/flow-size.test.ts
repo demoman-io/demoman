@@ -55,17 +55,18 @@ describe("flowSizeOf", () => {
     });
   });
 
-  // Turns red when the `from === "window"` line is removed: a fallback
-  // would be pinned for good. Premise: the report does carry a usable size.
-  it("does not carry a size measured from the window", async () => {
+  // A flow recorded where the screen could not be read keeps its size too:
+  // left out, its next run would change size with nothing saying so.
+  it("carries a size that was measured from the window", async () => {
     const report = { size: { width: 900, height: 519, from: "window" } };
-    expect(report.size.width).toBeGreaterThan(0);
     const { store, library } = world([take("a")], { a: { value: report } });
-    expect(await flowSizeOf(store, library, video)).toEqual({});
+    expect(await flowSizeOf(store, library, video)).toEqual({
+      size: { width: 900, height: 519 },
+    });
   });
 
   // Turns red when a missing or unreadable report is swallowed: the run would
-  // record at the screen with nothing in the log saying the flow's size was
+  // record at the default with nothing in the log saying the flow's size was
   // not read.
   it("says why when the latest report cannot be read", async () => {
     const missing = await flowSizeOf(
@@ -158,6 +159,35 @@ describe("flowScaleOf", () => {
   it("has nothing to carry for a flow with no video", async () => {
     const { store, library } = scenes([], {});
     expect(await flowScaleOf(store, library, video)).toEqual({});
+  });
+
+  // Turns red when a kept flow with no video here, or a listing that fails,
+  // answers as a new flow (`{}`) or throws.
+  it("reads the kept file of a flow with no video, and says why when it cannot", async () => {
+    const root = await mkdtemp(join(tmpdir(), "demoman-kept-scale-"));
+    const { store, library } = scenes([], {});
+    const kept = {
+      ...video,
+      kept: { root, file: `${FLOWS_DIR}/flow.json` },
+    } as VideoRecord;
+    try {
+      const said = await flowScaleOf(store, library, kept);
+      expect(said.scale).toBeUndefined();
+      expect(said.why).toContain("no file keeps flow v1");
+      await mkdir(join(root, FLOWS_DIR), { recursive: true });
+      await writeFile(join(root, FLOWS_DIR, "flow.json"), "{ not json");
+      const broken = await flowScaleOf(store, library, kept);
+      expect(broken.scale).toBeUndefined();
+      expect(broken.why).toContain("not valid JSON");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+    const failing = {
+      versions: async () => {
+        throw new Error("EIO");
+      },
+    } as unknown as VideoStore;
+    expect((await flowScaleOf(failing, library, kept)).why).toContain("EIO");
   });
 });
 

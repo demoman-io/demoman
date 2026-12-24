@@ -579,7 +579,8 @@ const DemoScriptShape = z.object({
   ),
   name: z.string().min(1).describe("The video's name"),
   target: z.url().describe("The page the run opens first, http or https"),
-  /** Absent means the run's own window size, recorded into the document. */
+  /** Absent: the flow's recorded size, else the run's default, recorded
+   *  into the document. */
   viewport: z
     .object({
       width: z.number().int().positive(),
@@ -587,7 +588,7 @@ const DemoScriptShape = z.object({
     })
     .optional()
     .describe(
-      "The window size in CSS px, `{ width, height }`. Absent: Demoman's own window",
+      "The window size in CSS px, `{ width, height }`. Absent: the size the flow was first recorded at, 1280x720 for a new one",
     ),
   /** A phone or tablet to film as (spec 2026-10-10 §3). Absent: the desktop.
    *  A device is a viewport, so naming both is refused. */

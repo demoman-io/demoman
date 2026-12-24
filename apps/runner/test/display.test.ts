@@ -2,29 +2,18 @@ import { describe, expect, it } from "vitest";
 import {
   CAPTURE_SCALE,
   captureScale,
-  displayUnreadSentence,
-  headlessDisplay,
+  newFlowDisplay,
   readDisplay,
   WINDOWS_SCREEN_TIMEOUT_MS,
 } from "../src/display.js";
 
-describe("headlessDisplay", () => {
-  // Final review, deferred Task 11: status showed the screen's scale and,
-  // on Linux, "1x is assumed … set DEMOMAN_DISPLAY to …@2", though headless
-  // records at its own scale whatever the screen's. Red if it passes the
-  // read through (its scale or its `scaleAssumed`).
-  it("reports the scale headless records at, and no advice about the screen's", () => {
-    const read = {
-      width: 1280,
-      height: 800,
-      scale: 1,
-      scaleAssumed: "1x is assumed: this desktop's scale could not be read",
-    };
-    // Premise: the screen's scale is not the one headless records at.
-    expect(captureScale({})).not.toBe(read.scale);
-    expect(headlessDisplay(read, {})).toEqual({
-      width: 1280,
-      height: 800,
+describe("newFlowDisplay", () => {
+  // Red if status goes back to naming this computer's screen, or its scale.
+  it("is the default size at headless's own scale, whatever this screen is", () => {
+    const size = { width: 1280, height: 720 };
+    expect(newFlowDisplay({}, true)).toEqual({ ...size, scale: 3 });
+    expect(newFlowDisplay({}, false)).toEqual({
+      ...size,
       scale: CAPTURE_SCALE.desktop,
     });
   });
@@ -255,18 +244,6 @@ DP-1 disconnected (normal left inverted right x axis y axis)
     });
   });
 
-  // --headed is refused where there is no display (headlessFrom), so the
-  // sentence must not suggest it there; elsewhere it still does.
-  it("does not suggest --headed where there is no display", async () => {
-    const none = await readDisplay({}, { platform: "linux" });
-    expect(none).toMatchObject({ noWindow: true });
-    if (!("failed" in none)) throw new Error("expected a failed read");
-    expect(displayUnreadSentence(none, "records")).not.toContain("--headed");
-    expect(
-      displayUnreadSentence({ failed: "osascript refused" }, "records"),
-    ).toContain("--headed");
-  });
-
   it("lets DEMOMAN_DISPLAY win on Linux too", async () => {
     const x = answering(XRANDR);
     expect(
@@ -483,7 +460,35 @@ describe("captureScale", () => {
     expect(captureScale({}, undefined, "phone")).toBe(3);
     expect(captureScale({}, undefined, "tablet")).toBe(2);
     expect(captureScale({})).toBe(2);
+    // They win over a held page's 3 as well.
+    const small = { width: 1280, height: 720 };
+    expect(captureScale({}, 2, "desktop", small)).toBe(2);
+    expect(
+      captureScale(
+        { DEMOMAN_DISPLAY: "1280x720@1" },
+        undefined,
+        "desktop",
+        small,
+      ),
+    ).toBe(1);
     // A setting that does not read names no scale (`readDisplay` says why).
     expect(captureScale({ DEMOMAN_DISPLAY: "wide" }, 1)).toBe(1);
+  });
+
+  // Red if a page whose 3x frames Chrome would refuse, so be shrunk, is
+  // recorded at 3x, or one that fits is not.
+  it.each([
+    [1280, 720, 3],
+    [1025, 641, 3],
+    [1280, 816, 3],
+    [1280, 817, 2],
+    [1440, 900, 2],
+    [1920, 1080, 2],
+  ])("records a held %ix%i desktop page at %ix", (width, height, scale) => {
+    expect(captureScale({}, undefined, "desktop", { width, height })).toBe(
+      scale,
+    );
+    // A tablet of any size keeps its own.
+    expect(captureScale({}, undefined, "tablet", { width, height })).toBe(2);
   });
 });

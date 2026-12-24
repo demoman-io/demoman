@@ -1,132 +1,73 @@
-/**
- * The size an agent run films at when its script names none.
- *
- * Until 2026-10-11 that was the hidden stage window's own content area —
- * `REPLAY_WINDOW` is 900x640 outer, about 900x519 of page — so every agent
- * video came out small and squat while a manual take, recorded in the
- * author's own window, came out at the screen's shape. The author's setting
- * (`ReplaySettings.runSize`) now picks it, measured off the screen the run
- * page is on: the page lays out as it would full screen, through the same
- * `Emulation.setDeviceMetricsOverride` a script's own `viewport` uses.
- */
-
-export const RUN_SIZES = ["screen", "16:9", "16:10"] as const;
-export type RunSizeSetting = (typeof RUN_SIZES)[number];
-export const DEFAULT_RUN_SIZE: RunSizeSetting = "screen";
-
-const RATIOS: Record<Exclude<RunSizeSetting, "screen">, [number, number]> = {
-  "16:9": [16, 9],
-  "16:10": [16, 10],
-};
-
 interface Viewport {
   width: number;
   height: number;
 }
 
 /**
- * What a run filmed at and why — in the run report and the snapshot answer,
- * so an agent can tell which layout its targets and its video describe.
- * `error` is set for `window`, the fallback when the screen could not be
- * read, which films at a size nobody chose and has to say so; and for a
- * scale that is not the flow's (a visible window records at its screen's,
- * `screenScaleNote`) or a flow's size or scale that could not be read.
+ * The size a new flow records at when nothing names one. Until 2026-12-21
+ * that was the screen of whichever computer recorded it first, so one script
+ * gave two machines two videos, and a wide screen gave small text: a page
+ * laid out at 1280 shows its text 1.37x as large in the video as one at
+ * 1710, and at 1920 smaller still (measured). This is the page's layout, not
+ * the video's resolution, which the export chooses.
  */
-export interface RunSize extends Viewport {
-  from: RunSizeSetting | "script" | "device" | "flow" | "window";
-  error: string | null;
-}
-
-/** A screen the caller knows is not the real one, and why: the CLI's headless
- *  browser when it could not read the display it stands in for. */
-export interface ScreenUnknown {
-  error: string;
-}
-
-export type ScreenSizeAnswer =
-  | { ok: true; viewport: Viewport }
-  | { ok: false; error: string };
+export const DEFAULT_RUN_SIZE = { width: 1280, height: 720 } as const;
 
 /**
- * The viewport for `setting` on `screen` (CSS px, `window.screen`'s
- * `width`/`height`). A ratio keeps the screen's width and derives the
- * height: the width is what a page's breakpoints read, so shrinking it
- * would hand a desktop app a narrower layout than the author's screen gets.
+ * What a run filmed at and why — in the run report and the snapshot answer,
+ * so an agent can tell which layout its targets and its video describe.
+ * `screen` is the one `DEMOMAN_DISPLAY` names, and in a report from before
+ * 2026-12-21 the computer's own. `error` is set for `window`, a snapshot
+ * whose browser refused the size asked for; for a scale that is not the
+ * flow's (a visible window records at its screen's, `screenScaleNote`); and
+ * for a flow's size or scale, or a `DEMOMAN_DISPLAY`, that could not be read.
  */
-export function viewportForScreen(
-  screen: Viewport | ScreenUnknown | undefined,
-  setting: RunSizeSetting,
-): ScreenSizeAnswer {
-  if (screen === undefined) {
-    return { ok: false, error: "the run page could not read its screen" };
-  }
-  if ("error" in screen) return { ok: false, error: screen.error };
-  const { width, height } = screen;
-  if (
-    !Number.isFinite(width) ||
-    !Number.isFinite(height) ||
-    width < 1 ||
-    height < 1
-  ) {
-    return {
-      ok: false,
-      error: `the screen reported ${width}x${height}, which no page can be recorded at`,
-    };
-  }
-  const w = Math.floor(width);
-  if (setting === "screen") {
-    return { ok: true, viewport: { width: w, height: Math.floor(height) } };
-  }
-  const [rw, rh] = RATIOS[setting];
-  return {
-    ok: true,
-    viewport: { width: w, height: Math.round((w * rh) / rw) },
-  };
+export interface RunSize extends Viewport {
+  from: "script" | "device" | "flow" | "screen" | "default" | "window";
+  error: string | null;
 }
-
-export type RunSizePlan =
-  | { kind: "fixed"; size: RunSize }
-  /** Film at the stage window's measured size, and report `error`. */
-  | { kind: "measure"; error: string };
 
 /**
  * Which size a run films at: the script's own `viewport`, else its device's,
  * else the size its flow's latest video was recorded at (decided on the first
- * run, then read), else the author's setting on this screen. Only a screen that cannot be read
- * leaves the window's own size — and then the reason goes with the plan.
+ * run, then read), else the screen `DEMOMAN_DISPLAY` names, else the default.
+ * `screen` is `{ failed }` for a setting that does not read: the run records
+ * at the default and says why.
  */
 export function chooseRunSize(input: {
   scriptViewport: Viewport | undefined;
   device: Viewport | undefined;
   flow?: Viewport | undefined;
-  setting: RunSizeSetting;
-  screen: Viewport | ScreenUnknown | undefined;
-}): RunSizePlan {
-  if (input.scriptViewport !== undefined) {
-    const { width, height } = input.scriptViewport;
-    return {
-      kind: "fixed",
-      size: { width, height, from: "script", error: null },
-    };
-  }
-  if (input.device !== undefined) {
-    const { width, height } = input.device;
-    return {
-      kind: "fixed",
-      size: { width, height, from: "device", error: null },
-    };
-  }
-  if (input.flow !== undefined) {
-    const { width, height } = input.flow;
-    return {
-      kind: "fixed",
-      size: { width, height, from: "flow", error: null },
-    };
-  }
-  const answer = viewportForScreen(input.screen, input.setting);
-  if (!answer.ok) return { kind: "measure", error: answer.error };
-  return {
-    kind: "fixed",
-    size: { ...answer.viewport, from: input.setting, error: null },
-  };
+  /** Why the flow's recorded size could not be read: the size is a new
+   *  flow's, and says so, or it would read as a flow's first run. */
+  flowUnread?: string | undefined;
+  screen: Viewport | { failed: string } | undefined;
+}): RunSize {
+  const at = ({ width, height }: Viewport, from: RunSize["from"]): RunSize => ({
+    width,
+    height,
+    from,
+    error: null,
+  });
+  if (input.scriptViewport !== undefined)
+    return at(input.scriptViewport, "script");
+  if (input.device !== undefined) return at(input.device, "device");
+  if (input.flow !== undefined) return at(input.flow, "flow");
+  const { screen, flowUnread } = input;
+  const size =
+    screen === undefined || "failed" in screen
+      ? at(DEFAULT_RUN_SIZE, "default")
+      : at(screen, "screen");
+  const why = [
+    ...(flowUnread === undefined
+      ? []
+      : [`The flow's recorded size could not be read (${flowUnread})`]),
+    ...(screen !== undefined && "failed" in screen ? [screen.failed] : []),
+  ];
+  return why.length === 0
+    ? size
+    : {
+        ...size,
+        error: `${why.join("; ")}, so ${size.width}x${size.height} was used.`,
+      };
 }

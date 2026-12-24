@@ -1,6 +1,6 @@
 import type { CdpSession } from "@demoman/replay-engine";
 import { describe, expect, it, vi } from "vitest";
-import type { RunSizePlan } from "../../src/replay/run-size.js";
+import type { RunSize } from "../../src/replay/run-size.js";
 import {
   landedElsewhere,
   type SnapshotReply,
@@ -54,10 +54,12 @@ function stage(
   };
 }
 
-/** The author's screen at its own size — what a run with no viewport films. */
-const SCREEN: RunSizePlan = {
-  kind: "fixed",
-  size: { width: 1512, height: 982, from: "screen", error: null },
+/** What a run with no viewport films here: a size that is not the default. */
+const SCREEN: RunSize = {
+  width: 1512,
+  height: 982,
+  from: "screen",
+  error: null,
 };
 const WALK = {
   title: "KitchenLink",
@@ -319,28 +321,6 @@ describe("snapshotOnStage on the desktop", () => {
       },
     });
     expect(s.measureViewport).not.toHaveBeenCalled();
-  });
-
-  // The fallback the run takes too: no override, the window measured, and
-  // the reason on the answer.
-  it("lays it out at the window's own size, measured and with the reason, when the screen is unreadable", async () => {
-    const { s, log } = ordered();
-    const outcome = await snapshotOnStage(s, "http://a/", null, null, {
-      kind: "measure",
-      error: "the screen reported 0x0, which no page can be recorded at",
-    });
-    expect(log.filter((c) => c.method.startsWith("Emulation."))).toEqual([]);
-    expect(outcome).toMatchObject({
-      ok: true,
-      value: {
-        size: {
-          width: 900,
-          height: 519,
-          from: "window",
-          error: "the screen reported 0x0, which no page can be recorded at",
-        },
-      },
-    });
   });
 
   // Forgiven, because a list of targets is still worth having — but the

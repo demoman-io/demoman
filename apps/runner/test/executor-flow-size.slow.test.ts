@@ -1,8 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fitH264Frame } from "@demoman/compositor";
-import type { RunReport } from "@demoman/run-core";
+import {
+  FLOWS_DIR,
+  type KeptVideo,
+  keptFileName,
+  type RunReport,
+  serializeKept,
+} from "@demoman/run-core";
 import { DEVICES } from "@demoman/scene-schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLocalExecutor } from "../src/executor/executor.js";
@@ -121,6 +128,28 @@ describe("a flow's later runs read its size", () => {
     });
     expect(await capturedWidth(again)).toBe(1280);
 
+    // What the agent copies targets from is that run's page, not a new
+    // flow's. Red when snapshot or probe stops reading `flow`.
+    const flow = first.videoVersion?.id;
+    const seen = { width: 1280, height: 800, from: "flow", error: null };
+    const sizeOf = async (op: "snapshot" | "probe", args: object) => {
+      const out = await large.request(op, { ...args });
+      if (!out.ok) throw new Error(JSON.stringify(out));
+      return (out.value as { size: unknown }).size;
+    };
+    expect(await sizeOf("snapshot", { url: app.url, flow })).toEqual(seen);
+    expect(await sizeOf("probe", { script: script(), flow })).toEqual(seen);
+    expect(await sizeOf("snapshot", { url: app.url })).toMatchObject({
+      width: 1600,
+      from: "screen",
+    });
+    expect(
+      await large.request("snapshot", {
+        url: app.url,
+        flow: "00000000-0000-4000-8000-000000000000",
+      }),
+    ).toMatchObject({ ok: false, reason: "videoNotFound" });
+
     // A script that names its own viewport wins, and is what the next run
     // reads (it is the latest video's size now).
     const named = await runOn(large, {
@@ -139,7 +168,7 @@ describe("a flow's later runs read its size", () => {
 
   // Turns red when `prepareStage` stops carrying `deps.flowSizeUnread` onto
   // `size.error` (play.ts `said`), or `runJob` stops passing it: the run
-  // would read as a first run at the screen's size, `error: null`.
+  // would read as a first run, `error: null`.
   it("says on size.error that the flow's recorded size could not be read", async () => {
     const small = onDisplay("1280x800@2");
     const large = onDisplay("1600x1000@2");
@@ -175,7 +204,7 @@ describe("a flow's later runs read its size", () => {
       from: "screen",
     });
     expect(unread.size?.error).toBe(
-      `The flow's recorded size could not be read (video ${latest}'s run report names a size that is not one ({"width":"wide","height":800,"from":"screen"})), so this run used this screen's.`,
+      `The flow's recorded size could not be read (video ${latest}'s run report names a size that is not one ({"width":"wide","height":800,"from":"screen"})), so 1600x1000 was used.`,
     );
   }, 200_000); // measured 17.8 s: 20 s x 10
 });
@@ -210,7 +239,7 @@ describe("a flow's later runs read its scale", () => {
 
   // Turns red when `runJob` stops passing `flowScaleOf`'s scale to
   // `captureScale` (executor.ts): the flow's second run records at 2.
-  it("records a flow first recorded at 1x at 1x, a new flow at 2, and a phone at 3", async () => {
+  it("records a flow first recorded at 1x at 1x, a new flow at 3, a large page at 2, and a phone at 3", async () => {
     const at1 = onDisplay("1280x800@1");
     const first = await runOn(at1, {
       callId: "flow-scale-1",
@@ -221,11 +250,18 @@ describe("a flow's later runs read its scale", () => {
     expect(await recordedScale(first)).toBe(1);
     const lines: string[] = [];
     const unset = unsetOn(home, lines);
-    // Premise: a new flow on this executor records at the constant.
+    const plain = await runOn(unset, {
+      callId: "flow-scale-new",
+      video: { new: newFlow("Flow at the default") },
+      script: script(),
+    });
+    expect(plain.size).toMatchObject({ width: 1280, height: 720 });
+    expect(await recordedScale(plain)).toBe(3);
+    // A page too large for its frames to fit at 3x.
     const fresh = await runOn(unset, {
       callId: "flow-scale-premise",
       video: { new: newFlow("Flow at the constant") },
-      script: script(),
+      script: script({ viewport: { width: 1440, height: 900 } }),
     });
     expect(await recordedScale(fresh)).toBe(2);
 
@@ -270,6 +306,82 @@ describe("a flow's later runs read its scale", () => {
     );
   }, 300_000); // measured 25.6 s: 30 s x 10
 
+  // A small page records a new flow at 3x. Neither of these is a new flow.
+  // Turns red when `runJob` stops reading the kept file's scale (the first
+  // run records at 3), or decides a held scale for a flow whose own could not
+  // be read (the last one does).
+  it("records a flow kept in the repo at its file's scale, and one whose scale cannot be read at 2", async () => {
+    const checkout = await mkdtemp(join(tmpdir(), "demoman-kept-scale-"));
+    const lines: string[] = [];
+    const unset = unsetOn(home, lines);
+    const flow = "1a2b3c4d-0000-4000-8000-0000000000a2";
+    const name = newFlow("Kept at 2x");
+    const kept: KeptVideo = {
+      keptVersion: 2,
+      flow,
+      deliver: "commit",
+      name,
+      script: script() as KeptVideo["script"],
+      scale: 2,
+      logo: null,
+      wallpaper: null,
+      outputs: [
+        {
+          path: "docs/kept.mp4",
+          fileType: "mp4",
+          aspect: "16:9",
+          quality: "share",
+        },
+      ],
+      report: null,
+    };
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: checkout });
+      await mkdir(join(checkout, FLOWS_DIR), { recursive: true });
+      await writeFile(
+        join(checkout, FLOWS_DIR, keptFileName(name)),
+        serializeKept(kept),
+      );
+      const adopted = await runOn(unset, {
+        callId: "flow-scale-kept",
+        project: checkout,
+        video: { id: flow },
+        script: script(),
+      });
+      expect(adopted.size).toMatchObject({ width: 1280, height: 720 });
+      expect(await recordedScale(adopted)).toBe(2);
+    } finally {
+      await rm(checkout, { recursive: true, force: true });
+    }
+
+    const fresh = await runOn(unset, {
+      callId: "flow-scale-lost-1",
+      video: { new: newFlow("Flow with a lost scale") },
+      script: script(),
+    });
+    // Premise: as a new flow it is one that records at 3x.
+    expect(await recordedScale(fresh)).toBe(3);
+    const library = createLibrary(home);
+    const takeId = fresh.provenance.takeId as string;
+    const doc = await library.getScene(takeId);
+    if (doc === null) throw new Error("no scene to take the scale from");
+    const { displayScale: _, ...capture } = doc.meta.capture;
+    await library.putScene({ ...doc, meta: { ...doc.meta, capture } });
+    const bundle = await library.frameStore(takeId).getBundle(takeId);
+    if (!bundle) throw new Error("no bundle to take the motion from");
+    await library
+      .frameStore(takeId)
+      .putBundle(takeId, { ...bundle, motionSpans: [] });
+    const lost = await runOn(unset, {
+      callId: "flow-scale-lost-2",
+      video: { id: fresh.videoVersion?.id },
+      script: script(),
+    });
+    // Premise: the scale could not be read, and the run says so.
+    expect(lines.join("\n")).toContain("this run records at 2x instead");
+    expect(await recordedScale(lost)).toBe(2);
+  }, 300_000); // about 15 s, as the case above: x 10 and room
+
   // The relaunch for scale happens at the door, before the run's saved
   // sessions load, so the new browser has them (and a relaunch after the
   // door is `prepareStage`'s reload). Turns red when the saved sessions do
@@ -290,7 +402,7 @@ describe("a flow's later runs read its scale", () => {
           name,
           target: `${app.url}/app`,
           ...(device === undefined
-            ? { viewport: { width: 1024, height: 640 } }
+            ? { viewport: { width: 1440, height: 900 } }
             : { device }),
           steps: [{ do: "waitForLoad" }, { do: "click", on: { text: "Next" } }],
         },

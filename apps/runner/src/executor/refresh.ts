@@ -894,7 +894,9 @@ async function filmOne(
   // said is the reset of the run that stands (the first, when the second fails).
   const resetNotes = new WeakMap<object, string>();
   const run = async (): Promise<Record<string, unknown>> => {
-    const reset: ResetOutcome = (await deps.beforeFlow?.()) ?? { ok: true };
+    const resetNow = async (): Promise<ResetOutcome> =>
+      (await deps.beforeFlow?.()) ?? { ok: true };
+    let reset = await resetNow();
     if (!reset.ok)
       return {
         outcome: "refusedBeforeRun",
@@ -914,6 +916,12 @@ async function filmOne(
       readDates: true,
       // What the committed video's camera recorded, for the zone band.
       earlierReceipt: job.earlier,
+      // The run loads the first page a second time when Chrome stalls on it.
+      beforeRestart: async () => {
+        const again = await resetNow();
+        if (again.ok) reset = again;
+        return again;
+      },
     });
     const answered: Record<string, unknown> = out.ok
       ? (out.value as Record<string, unknown>)

@@ -111,8 +111,8 @@ targets. Each entry is
   `waitFor … until: "visible"` target after the step that opens it.
   `shown: false`: transparent, hidden or a sliver now; `waitFor` waits.
 - `size` is `{ width, height, from, error }`: the size the page was laid out
-  at. `snapshot` measures it and `inFirstViewport` at this screen, a run its own: `from` is `screen`, `flow` (the flow's recorded size) or `device`. `from: "window"` with an `error`: Demoman could not read the
-  screen and listed the browser's smaller layout; tell the user any `error`.
+  at. `snapshot` measures it and `inFirstViewport` at a new flow's; pass `flow: { id }` to it and to `probe` for a flow you have, or its run may lay out another page: `from` is `default`, `screen` (`DEMOMAN_DISPLAY`), `flow` (the flow's recorded size) or `device`. `from: "window"`: the browser
+  refused that size and listed its own layout. Tell the user any `error`.
 - `positional: true`: the target is a `treePath` (shared or no name); snapshot
   again after the page changes. `value`: a field's text, never a password's.
   `unresolvable`: no target reaches it. `notExamined` above 0: pass `contains`
@@ -333,7 +333,7 @@ post again; tell the user to check the PR. Other reasons: section 7. An unsaved 
 - A `click` or `drag` takes `zoom`: `false` for none, or `{ "scale": 1.5 }` (over 1, at most 2.5).
 - `scrollTo` takes an optional `landing: { "top": <px> }`: the viewport y of
   the element's top edge once scrolled; absent is centred.
-- `viewport` absent means the flow's recorded size, or this screen's on a first run. Leave `viewport` out unless the user asked.
+- `viewport` absent means the flow's recorded size, or 1280x720 on a first run. Leave `viewport` out unless the user asked.
 - `device` is `"phone"` (393x852) or `"tablet"` (820x1180). Name a device or a
   `viewport`, not both. A phone demo: `snapshot` with the script's `device` and copy targets from that answer only; leave `look.canvas` at `auto` (portrait) or name `9:16`; no `hover` (refused): tap instead. `look` takes `branding` or `kit` (not both), plus `cursor`, `canvas` and
   `motion`; absent is the user's default brand kit. `kit` names one of

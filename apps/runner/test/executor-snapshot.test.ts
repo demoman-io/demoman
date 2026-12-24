@@ -160,6 +160,6 @@ describe("snapshotOp", () => {
       said.push(line);
     });
     expect(screen).toBeUndefined();
-    expect(said.join("\n")).toContain("screen size could not be read");
+    expect(said.join("\n")).toContain("screen could not be read");
   }, 60_000);
 });

@@ -418,7 +418,7 @@ describe("runScript", () => {
     ).toBe("complete");
   }, 180_000);
 
-  it("films a script that names no viewport at the screen's size, and says so", async () => {
+  it("films a script that names no viewport at the default size, and says so", async () => {
     const library = createLibrary(home);
     const { viewport: _none, ...noViewport } = script();
     const report = await runScript(
@@ -439,10 +439,13 @@ describe("runScript", () => {
       () => undefined,
     );
     expect(report.outcome, JSON.stringify({ report, lines })).toBe("complete");
-    // run.ts's own choice, not the script's: the screen the window is on.
     const size = report.size;
-    expect(size?.from, JSON.stringify(size)).toBe("screen");
-    expect(size?.error).toBeNull();
+    expect(size).toEqual({
+      width: 1280,
+      height: 720,
+      from: "default",
+      error: null,
+    });
     // The premise: that size is not the context's own 1024x640
     // (launch.ts's CONTEXT_VIEWPORT), so a run that never applied it would
     // decode to a different shape than the one asserted below.
@@ -464,10 +467,8 @@ describe("runScript", () => {
     expect(seen.colors, JSON.stringify(seen)).toBeGreaterThan(8);
   }, 180_000);
 
-  // Report before you forgive: a headless run that could not read the
-  // display it stands in for still films, at its own window, and its report
-  // says so — never `from: "screen"` for Chrome's stand-in.
-  it("says so when headless could not read the display, and films at its window", async () => {
+  // The same video on a machine whose display cannot be read, CI among them.
+  it("films at the default size when headless could not read the display", async () => {
     const why = "osascript refused: no window server";
     const blind = createBrowserSession({
       headless: true,
@@ -496,25 +497,17 @@ describe("runScript", () => {
         },
         () => undefined,
       );
-      // Premise: the page itself would have read a screen — Chrome's
-      // stand-in — so `from: "screen"` is what this would say without the
-      // reason.
-      const ensured = await blind.ensure();
-      if (!ensured.ok) throw new Error(JSON.stringify(ensured));
-      // A page of its own: a held run sends its page to about:blank as it
-      // ends, which can destroy the context mid-read.
-      const look = await ensured.launched.context.newPage();
-      const standIn = await look.evaluate(() => [screen.width, screen.height]);
-      await look.close();
-      expect(standIn[0], JSON.stringify(standIn)).toBeGreaterThan(0);
       expect(report.outcome, JSON.stringify({ report, lines })).toBe(
         "complete",
       );
-      expect(report.size?.from, JSON.stringify(report.size)).toBe("window");
-      expect(report.size?.error).toContain(
-        `Demoman could not read this computer's display (${why})`,
-      );
-      expect(report.size?.error).toContain("DEMOMAN_DISPLAY");
+      expect(report.size).toEqual({
+        width: 1280,
+        height: 720,
+        from: "default",
+        error: null,
+      });
+      // Premise: the read did fail, and the log says so.
+      expect(lines.join("\n")).toContain(why);
 
       // Ruling 3 (spec 2026-11-13 part 2): a script that names its own
       // viewport records at that size and at the constant's scale, with no
