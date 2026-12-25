@@ -1,0 +1,47 @@
+name: Windows Arm probe
+
+# Temporary: what Node reports on windows-11-arm under the x64 build that
+# setup-node installs (Windows design, part 9). Deleted with the gate-open PR.
+# `push` is limited to this file because workflow_dispatch alone cannot run a
+# workflow that is not on main yet.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows/pass]
+    paths:
+      - ".github/workflows/windows-arm-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: x64
+      - run: >-
+          node -e "const os=require('node:os');console.log('process.arch='+process.arch);console.log('os.machine()='+os.machine());console.log('PROCESSOR_ARCHITECTURE='+process.env.PROCESSOR_ARCHITECTURE);console.log('PROCESSOR_ARCHITEW6432='+process.env.PROCESSOR_ARCHITEW6432)"
+      # The first read answered x64 for all four (run 49332059737): x64
+      # emulation hides the machine from them. These ask Windows itself,
+      # spawned from that same x64 node the way Demoman would.
+      - shell: node {0}
+        run: |
+          const { execFileSync } = require("node:child_process");
+          const run = (cmd, args) => {
+            try {
+              return execFileSync(cmd, args, { encoding: "utf8", windowsHide: true }).trim();
+            } catch (e) {
+              return `failed (exit ${e.status}): ${String(e.message).split("\n")[0]}`;
+            }
+          };
+          const ps = (command) => run("powershell.exe", ["-NoProfile", "-Command", command]);
+          console.log(`PROCESSOR_IDENTIFIER=${process.env.PROCESSOR_IDENTIFIER}`);
+          console.log(`reg=${run("reg", ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "/v", "PROCESSOR_ARCHITECTURE"])}`);
+          console.log(`cim=${ps("(Get-CimInstance Win32_Processor).Architecture")}`);
+          console.log(`osArchitecture=${ps("[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture")}`);
+          console.log(`nativeMachine=${ps("Add-Type -Namespace W -Name K -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool IsWow64Process2(IntPtr p, out ushort pm, out ushort nm);'; [uint16]$p = 0; [uint16]$n = 0; [void][W.K]::IsWow64Process2([System.Diagnostics.Process]::GetCurrentProcess().Handle, [ref]$p, [ref]$n); '{0:x}' -f $n")}`);
